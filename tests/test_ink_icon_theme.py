@@ -85,14 +85,24 @@ class InkIconThemeTest(unittest.TestCase):
                                 self.assertTrue(path.resolve().is_relative_to(icons))
                                 root = ElementTree.parse(path).getroot()
                                 self.assertEqual(root.tag, SVG + "svg")
-                                if path.stem.endswith(("-symbolic", "-symbolic-rtl")):
-                                    self.assertIn(foreground, root.find(SVG + "style").text)
+                                if path.parent.name == "actions" or path.stem.endswith(("-symbolic", "-symbolic-rtl")):
+                                    style = root.find(SVG + "style")
+                                    self.assertEqual(style.attrib["id"], "current-color-scheme")
+                                    self.assertIn(f".ColorScheme-Text {{ color: {foreground}; }}", style.text)
+                                    self.assertEqual(root.find(SVG + "g").attrib["class"], "ColorScheme-Text")
                                 else:
                                     self.assertEqual(root.find(SVG + "g").attrib["color"], foreground)
                         self.assertEqual(required_icons - seen, set())
                     small = icons / "16x16/apps/org.kde.dolphin.svg"
                     large = icons / "scalable/apps/org.kde.dolphin.svg"
                     self.assertNotEqual(small.read_bytes(), large.read_bytes())
+
+                    status = icons / "16x16/status"
+                    charge_artwork = [(status / f"battery-{level:03d}-charging.svg").read_bytes()
+                                      for level in range(0, 101, 10)]
+                    self.assertEqual(len(set(charge_artwork)), len(charge_artwork))
+                    self.assertEqual((status / "battery-full-charging.svg").read_bytes(), charge_artwork[-1])
+                    self.assertEqual((status / "battery-charging.svg").read_bytes(), charge_artwork[7])
 
             presets = {"org.chengyu.light": "chengyu-ink", "org.chengyu.light-glass": "chengyu-ink",
                        "org.chengyu.dark": "chengyu-ink-dark", "org.chengyu.desktop": "chengyu-ink-dark"}
@@ -102,7 +112,11 @@ class InkIconThemeTest(unittest.TestCase):
             globals_config = ConfigParser()
             globals_config.read(prefix / "etc/xdg/kdeglobals")
             self.assertEqual(globals_config["Icons"]["Theme"], "chengyu-ink-dark")
-            self.assertTrue((share / "icons/hicolor/128x128/apps/chengyu-launcher.png").is_file())
+            hicolor = share / "icons/hicolor"
+            self.assertTrue((hicolor / "128x128/apps/chengyu-launcher.png").is_file())
+            fallback = hicolor / "scalable/apps/chengyu-launcher-symbolic.svg"
+            self.assertFalse(fallback.is_symlink())
+            self.assertEqual(fallback.read_bytes(), (share / "icons/chengyu-ink/16x16/apps/chengyu-launcher-symbolic.svg").read_bytes())
 
     @unittest.skipUnless(shutil.which("kreadconfig6") and shutil.which("kwriteconfig6"), "requires KDE configuration tools")
     def test_migrates_only_the_old_chengyu_cached_icon_default(self):

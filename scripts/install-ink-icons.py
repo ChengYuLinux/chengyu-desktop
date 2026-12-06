@@ -118,7 +118,7 @@ ROBOT = stroke("M13 22H51V48H13ZM32 12V22M9 29V41M55 29V41M22 40H42", 4.5) + dot
 BRIGHT = dot(32, 32, 10) + stroke("M32 8V15M32 49V56M8 32H15M49 32H56M15 15L20 20M44 44L49 49M49 15L44 20M20 44L15 49", 4.2)
 MOON = ink("M48 40C32 43 21 27 28 12C15 15 9 26 10 36C11 49 22 56 34 54C42 53 47 47 48 40Z")
 BATTERY_FRAME = stroke("M9 22H51V43H9ZM53 28H57V37H53", 4.7)
-CHARGE = ink("M33 9L22 34H31L28 55L44 29H34L39 9Z")
+CHARGING_BATTERY = stroke("M9 13H51V51H9ZM53 25H57V39H53", 4.7) + ink("M33 17L24 29H31L29 37L41 25H34L37 17Z")
 NETWORK = stroke("M8 25Q32 5 56 25M15 34Q32 20 49 34M23 42Q32 35 41 42", 4.7) + dot(32, 51, 3.5)
 ETHERNET = stroke("M18 15H46V30L39 38H25L18 30ZM25 15V22M32 15V22M39 15V22M32 38V53M17 53H47", 4.7)
 BLUETOOTH = stroke("M32 9V55L46 43L19 21M32 9L46 21L19 43", 5)
@@ -292,7 +292,6 @@ ICONS = [
     status("redshift-status-off redshift-status-on night-light-symbolic preferences-system-nightlight", MOON),
     status("battery battery-symbolic", BATTERY_FRAME + block(13, 26, 33, 13)),
     status("battery-missing battery-missing-symbolic battery-absent", BATTERY_FRAME + SLASH),
-    status("battery-charging battery-good-charging battery-good-charging-symbolic", BATTERY_FRAME + CHARGE),
     status("security-high object-locked object-locked-symbolic system-lock-screen system-lock-screen-symbolic", LOCK),
     status("object-unlocked object-unlocked-symbolic", stroke("M14 29H50V53H14ZM22 29V22A10 10 0 0 1 40 16M32 37V45", 4.8)),
     status("system-shutdown system-shutdown-symbolic", POWER),
@@ -417,10 +416,13 @@ def tray_variants():
         if level in power_names:
             alias = f"battery-{power_names[level]}"
             names += f" {alias} {alias}-symbolic"
-            if level != 70:  # The generic and good charging names already share one shape.
-                charging += f" {alias}-charging {alias}-charging-symbolic"
+            charging += f" {alias}-charging {alias}-charging-symbolic"
+        if level == 70:
+            charging += " battery-charging battery-charging-symbolic"
         yield status(names, shape)
-        yield status(charging, BATTERY_FRAME + CHARGE)
+        # Keep the charge indicator and the fill on separate rows at tray size.
+        charge_level = block(13, 41, round(level / 3), 5, 1.5) if level else ""
+        yield status(charging, CHARGING_BATTERY + charge_level)
 
 
 CONTEXT_PATHS = {
@@ -433,10 +435,10 @@ THEMES = (
 )
 
 
-def svg(shape, foreground, symbolic):
-    # KIconLoader substitutes ColorScheme-Text for symbolic artwork and Qt or
-    # GTK without KDE integration still render the configured fallback ink.
-    if symbolic:
+def svg(shape, foreground, follows_color_scheme):
+    # KIconLoader substitutes ColorScheme-Text. SVG loaders without KDE's
+    # palette integration render the foreground from the theme instead.
+    if follows_color_scheme:
         style = f'<style type="text/css" id="current-color-scheme">.ColorScheme-Text {{ color: {foreground}; }}</style>'
         attributes = 'class="ColorScheme-Text"'
     else:
@@ -454,6 +456,12 @@ def install(prefix):
                 raise ValueError(f"Duplicate or invalid icon name: {name}")
             known_names.add(name)
         groups[icon.context].append(icon)
+
+    # The desktop's own mark should also resolve with a third-party icon theme.
+    # Hicolor's index is supplied by the system, alongside our installed assets.
+    fallback = prefix / "share/icons/hicolor/scalable/apps/chengyu-launcher-symbolic.svg"
+    fallback.parent.mkdir(parents=True, exist_ok=True)
+    fallback.write_text(svg(SEAL, THEMES[0][-1], follows_color_scheme=True), encoding="utf-8")
 
     for theme, label, chinese_label, parent, foreground in THEMES:
         root = prefix / "share/icons" / theme
@@ -480,13 +488,13 @@ def install(prefix):
                     shape = icon.large if icon.large and (scalable or size * scale >= 48) else icon.shape
                     for name in icon.names:
                         path = target / f"{name}.svg"
-                        symbolic = name.endswith(("-symbolic", "-symbolic-rtl"))
-                        key = (shape, symbolic)
+                        follows_color_scheme = context == "Actions" or name.endswith(("-symbolic", "-symbolic-rtl"))
+                        key = (shape, follows_color_scheme)
                         path.unlink(missing_ok=True)
                         if key in rendered:
                             path.symlink_to(relpath(rendered[key], path.parent))
                         else:
-                            path.write_text(svg(shape, foreground, symbolic), encoding="utf-8")
+                            path.write_text(svg(shape, foreground, follows_color_scheme), encoding="utf-8")
                             rendered[key] = path
 
         ordinary = [directory for directory in paths if "@2" not in directory]
