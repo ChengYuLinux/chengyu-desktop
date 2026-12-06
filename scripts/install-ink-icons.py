@@ -435,16 +435,14 @@ THEMES = (
 )
 
 
-def svg(shape, foreground, follows_color_scheme):
+def svg(shape, foreground):
     # KIconLoader substitutes ColorScheme-Text. SVG loaders without KDE's
     # palette integration render the foreground from the theme instead.
-    if follows_color_scheme:
-        style = f'<style type="text/css" id="current-color-scheme">.ColorScheme-Text {{ color: {foreground}; }}</style>'
-        attributes = 'class="ColorScheme-Text"'
-    else:
-        style = ""
-        attributes = f'color="{foreground}"'
-    return f'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">\n{style}<g {attributes}>{shape}</g>\n</svg>\n'
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">\n'
+        f'<style type="text/css" id="current-color-scheme">.ColorScheme-Text {{ color: {foreground}; }}</style>'
+        f'<g class="ColorScheme-Text">{shape}</g>\n</svg>\n'
+    )
 
 
 def install(prefix):
@@ -461,7 +459,7 @@ def install(prefix):
     # Hicolor's index is supplied by the system, alongside our installed assets.
     fallback = prefix / "share/icons/hicolor/scalable/apps/chengyu-launcher-symbolic.svg"
     fallback.parent.mkdir(parents=True, exist_ok=True)
-    fallback.write_text(svg(SEAL, THEMES[0][-1], follows_color_scheme=True), encoding="utf-8")
+    fallback.write_text(svg(SEAL, THEMES[0][-1]), encoding="utf-8")
 
     for theme, label, chinese_label, parent, foreground in THEMES:
         root = prefix / "share/icons" / theme
@@ -488,14 +486,12 @@ def install(prefix):
                     shape = icon.large if icon.large and (scalable or size * scale >= 48) else icon.shape
                     for name in icon.names:
                         path = target / f"{name}.svg"
-                        follows_color_scheme = context == "Actions" or name.endswith(("-symbolic", "-symbolic-rtl"))
-                        key = (shape, follows_color_scheme)
                         path.unlink(missing_ok=True)
-                        if key in rendered:
-                            path.symlink_to(relpath(rendered[key], path.parent))
+                        if shape in rendered:
+                            path.symlink_to(relpath(rendered[shape], path.parent))
                         else:
-                            path.write_text(svg(shape, foreground, follows_color_scheme), encoding="utf-8")
-                            rendered[key] = path
+                            path.write_text(svg(shape, foreground), encoding="utf-8")
+                            rendered[shape] = path
 
         ordinary = [directory for directory in paths if "@2" not in directory]
         scaled = [directory for directory in paths if "@2" in directory]

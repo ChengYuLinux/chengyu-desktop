@@ -85,13 +85,10 @@ class InkIconThemeTest(unittest.TestCase):
                                 self.assertTrue(path.resolve().is_relative_to(icons))
                                 root = ElementTree.parse(path).getroot()
                                 self.assertEqual(root.tag, SVG + "svg")
-                                if path.parent.name == "actions" or path.stem.endswith(("-symbolic", "-symbolic-rtl")):
-                                    style = root.find(SVG + "style")
-                                    self.assertEqual(style.attrib["id"], "current-color-scheme")
-                                    self.assertIn(f".ColorScheme-Text {{ color: {foreground}; }}", style.text)
-                                    self.assertEqual(root.find(SVG + "g").attrib["class"], "ColorScheme-Text")
-                                else:
-                                    self.assertEqual(root.find(SVG + "g").attrib["color"], foreground)
+                                style = root.find(SVG + "style")
+                                self.assertEqual(style.attrib["id"], "current-color-scheme")
+                                self.assertIn(f".ColorScheme-Text {{ color: {foreground}; }}", style.text)
+                                self.assertEqual(root.find(SVG + "g").attrib["class"], "ColorScheme-Text")
                         self.assertEqual(required_icons - seen, set())
                     small = icons / "16x16/apps/org.kde.dolphin.svg"
                     large = icons / "scalable/apps/org.kde.dolphin.svg"
