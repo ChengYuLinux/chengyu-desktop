@@ -8,9 +8,9 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 
 import org.kde.kirigami as Kirigami
+import org.kde.ksvg as KSvg
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasmoid
 import org.kde.plasma.private.kicker as Kicker
@@ -23,6 +23,19 @@ Item {
     readonly property bool useCustomButtonImage: (Plasmoid.configuration.useCustomButtonImage
         && Plasmoid.configuration.customButtonImage.length !== 0)
     readonly property bool useChengyuIcon: !useCustomButtonImage && Plasmoid.configuration.icon === "chengyu-launcher"
+    readonly property string desktopTheme: KSvg.ImageSet.imageSetName
+    readonly property color chengyuIconColor: {
+        switch (desktopTheme) {
+        case "chengyu-light":
+        case "chengyu-light-glass":
+            return "#24221f"
+        case "chengyu-dark":
+        case "chengyu-dark-glass":
+            return "#f1e8d8"
+        default:
+            return Kirigami.Theme.textColor
+        }
+    }
 
     property string toolTipSubText: ""
     property Component dashWindowComponent
@@ -61,8 +74,12 @@ Item {
         anchors.fill: parent
 
         active: mouseArea.containsMouse
-        source: root.useCustomButtonImage ? Plasmoid.configuration.customButtonImage : Plasmoid.configuration.icon
-        visible: !imageFallback.visible && !root.useChengyuIcon
+        source: root.useChengyuIcon ? "chengyu-launcher-symbolic"
+            : (root.useCustomButtonImage ? Plasmoid.configuration.customButtonImage : Plasmoid.configuration.icon)
+        fallback: root.useChengyuIcon ? "chengyu-launcher" : "unknown"
+        visible: !imageFallback.visible
+        isMask: root.useChengyuIcon
+        color: root.useChengyuIcon ? root.chengyuIconColor : "transparent"
 
         // A custom icon could also be rectangular, but Kirigami.Icon only supports square ones.
         // If a square, custom, icon is given, we load it using Kirigami.Icon and round it to
@@ -71,14 +88,6 @@ Item {
 
         onSourceChanged: root.updateSizeHints()
         onVisibleChanged: root.updateSizeHints()
-    }
-
-    MultiEffect {
-        anchors.fill: parent
-        source: buttonIcon
-        visible: root.useChengyuIcon
-        colorization: 1.0
-        colorizationColor: Kirigami.Theme.textColor
     }
 
     Image {

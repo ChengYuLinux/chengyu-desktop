@@ -3,6 +3,9 @@ LookAndFeelPackage=org.chengyu.desktop
 AutomaticLookAndFeel=false
 widgetStyle=Breeze
 
+[Icons]
+Theme=chengyu-ink-dark
+
 [KDE Control Module Restrictions]
 kcm_activities=false
 kcm_colors=false

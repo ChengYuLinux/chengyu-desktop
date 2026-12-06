@@ -141,22 +141,14 @@ QQC2.ScrollView {
                         Layout.fillWidth: true
                         spacing: Kirigami.Units.gridUnit
 
-                        Rectangle {
+                        Kirigami.Icon {
                             Layout.alignment: Qt.AlignVCenter
                             Layout.preferredWidth: Kirigami.Units.iconSizes.huge
                             Layout.preferredHeight: Layout.preferredWidth
-                            radius: Kirigami.Units.cornerRadius * 2
-                            color: Kirigami.Theme.backgroundColor.hslLightness < 0.5
-                                ? Qt.lighter(Kirigami.Theme.backgroundColor, 1.28) : Qt.darker(Kirigami.Theme.highlightColor, 2.6)
-
-                            Image {
-                                anchors.fill: parent
-                                anchors.margins: Kirigami.Units.smallSpacing
-                                source: "qrc:/chengyu/about-system/chengyu-launcher.png"
-                                sourceSize.width: 128
-                                sourceSize.height: 128
-                                fillMode: Image.PreserveAspectFit
-                            }
+                            source: "chengyu-launcher-symbolic"
+                            fallback: "hwinfo"
+                            isMask: true
+                            color: Kirigami.Theme.textColor
                         }
 
                         ColumnLayout {

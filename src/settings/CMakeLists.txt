@@ -75,11 +75,9 @@ qt_add_resources(systemsettings "chengyu_settings_support"
     FILES images/chengyu-support-wechat.png
 )
 
-set(chengyu_about_logo "${CMAKE_CURRENT_SOURCE_DIR}/../../defaults/icons/chengyu-launcher.png")
-set_source_files_properties("${chengyu_about_logo}" PROPERTIES QT_RESOURCE_ALIAS "chengyu-launcher.png")
 qt_add_resources(systemsettings "chengyu_about_system"
     PREFIX "/chengyu/about-system"
-    FILES qml/AboutSystem.qml "${chengyu_about_logo}"
+    FILES qml/AboutSystem.qml
 )
 
 get_filename_component(chengyu_version_file "${CMAKE_CURRENT_SOURCE_DIR}/../../VERSION" ABSOLUTE)

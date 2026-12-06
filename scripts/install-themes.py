@@ -189,7 +189,7 @@ def main(prefix):
         install_text(package / "contents/defaults", base_defaults
                      .replace("ColorScheme=ChengyuDark", f"ColorScheme={scheme}")
                      .replace("name=chengyu-dark-glass", f"name={plasma_id}")
-                     .replace("Theme=breeze-dark", "Theme=breeze-dark" if dark else "Theme=breeze"))
+                     .replace("Theme=chengyu-ink-dark", "Theme=chengyu-ink-dark" if dark else "Theme=chengyu-ink"))
         install_text(share / "color-schemes" / f"{scheme}.colors", colors)
 
         tint = (material["Tint" if dark else "LightTint"] if glass
