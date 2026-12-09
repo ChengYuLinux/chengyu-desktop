@@ -30,7 +30,6 @@ class KJob;
 class SystemTray : public Plasma::Containment
 {
     Q_OBJECT
-    Q_PROPERTY(QString liquidEdgeWindowTitle READ liquidEdgeWindowTitle CONSTANT)
     Q_PROPERTY(QAbstractItemModel *systemTrayModel READ sortedSystemTrayModel CONSTANT)
     Q_PROPERTY(QAbstractItemModel *systemTraySourceModel READ systemTrayModel CONSTANT)
     Q_PROPERTY(QAbstractItemModel *activeTrayModel READ activeTrayModel CONSTANT)
@@ -41,7 +40,6 @@ public:
     ~SystemTray() override;
 
     void init() override;
-    QString liquidEdgeWindowTitle() const;
 
     void restoreContents(KConfigGroup &group) override;
 

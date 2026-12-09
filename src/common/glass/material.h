@@ -28,6 +28,55 @@ inline bool glassEnabled()
     return !isSession() || isCompatibleGlassTheme(plasmaTheme());
 }
 
+inline bool highContrastColorScheme()
+{
+    static const auto config = KSharedConfig::openConfig(QStringLiteral("kdeglobals"));
+    static const auto watcher = KConfigWatcher::create(config);
+    auto name = config->group(QStringLiteral("General")).readEntry("ColorScheme", QString());
+    name.remove(u' ').remove(u'-').remove(u'_');
+    return name.contains(u"HighContrast", Qt::CaseInsensitive);
+}
+
+inline bool liquidMaterialEnabled(QStringView theme)
+{
+    return liquidEdgeConfigured() && isLiquidEdgeTheme(theme) && !highContrastColorScheme();
+}
+
+struct InlineGlassMaterial {
+    bool liquid = false;
+    bool nativePalette = false;
+};
+
+inline const InlineGlassMaterial &inlineGlassMaterial()
+{
+    struct State {
+        InlineGlassMaterial material;
+        const KConfigWatcher::Ptr theme = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("plasmarc")));
+        const KConfigWatcher::Ptr colors = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("kdeglobals")));
+
+        State()
+        {
+            const auto update = [this] {
+                const auto name = plasmaTheme();
+                material = {liquidMaterialEnabled(name), isMacTahoeGlass(name)};
+            };
+            QObject::connect(theme.get(), &KConfigWatcher::configChanged, theme.get(), [update](const KConfigGroup &group) {
+                if (group.name() == u"Theme") {
+                    update();
+                }
+            });
+            QObject::connect(colors.get(), &KConfigWatcher::configChanged, colors.get(), [update](const KConfigGroup &group, const QByteArrayList &keys) {
+                if (group.name() == u"General" && keys.contains(QByteArrayLiteral("ColorScheme"))) {
+                    update();
+                }
+            });
+            update();
+        }
+    };
+    static State state;
+    return state.material;
+}
+
 inline QString appearanceFile(QStringView name)
 {
     const QString resource = QStringLiteral("chengyu/appearance/") + name;
@@ -73,7 +122,6 @@ struct ChromeMaterial {
     qreal opacity = 0.76;
     qreal dialogOpacity = 0.84;
     qreal popupOpacity = 0.86;
-    qreal dockRadius = 14;
     qreal popupRadius = 10;
     qreal liquidEdgeWidth = 8;
     qreal liquidEdgeDisplacement = 1.5;
@@ -96,7 +144,6 @@ inline const ChromeMaterial &chromeMaterial()
         result.opacity = materialNumber(material, QStringLiteral("Glass/Opacity"), result.opacity, 0, 1);
         result.dialogOpacity = materialNumber(material, QStringLiteral("Glass/DialogOpacity"), result.dialogOpacity, 0, 1);
         result.popupOpacity = materialNumber(material, QStringLiteral("Glass/PopupOpacity"), result.popupOpacity, 0, 1);
-        result.dockRadius = materialNumber(material, QStringLiteral("Glass/DockRadius"), result.dockRadius, 1, 32);
         result.popupRadius = materialNumber(material, QStringLiteral("Glass/PopupRadius"), result.popupRadius, 1, 32);
         result.liquidEdgeWidth = materialNumber(material, QStringLiteral("Glass/LiquidEdgeWidth"), result.liquidEdgeWidth, 6, 10);
         result.liquidEdgeDisplacement = materialNumber(material, QStringLiteral("Glass/LiquidEdgeDisplacement"), result.liquidEdgeDisplacement, 1, 2);
@@ -104,6 +151,20 @@ inline const ChromeMaterial &chromeMaterial()
         return result;
     }();
     return chrome;
+}
+
+// Composite a white reflection over a local fill, leaving the window backdrop untouched.
+inline QColor glassSheen(const QColor &fill)
+{
+    const auto strength = chromeMaterial().liquidEdgeHighlight;
+    const qreal base = fill.alphaF() * (1 - strength);
+    const qreal alpha = base + strength;
+    if (alpha <= 0) {
+        return fill;
+    }
+    return QColor::fromRgbF((fill.redF() * base + strength) / alpha,
+                            (fill.greenF() * base + strength) / alpha,
+                            (fill.blueF() * base + strength) / alpha, alpha);
 }
 
 inline QColor glassTint(bool light = false)

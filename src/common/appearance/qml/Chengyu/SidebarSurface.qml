@@ -11,13 +11,26 @@ Item {
     SystemPalette { id: windowPalette }
 
     Rectangle {
+        id: panel
         anchors.fill: parent
         anchors.leftMargin: Material.sidebarInset
         anchors.rightMargin: Material.sidebarInset
         anchors.topMargin: Material.sidebarInset
         anchors.bottomMargin: Material.sidebarBottomInset
         radius: Material.sidebarRadius
-        color: Material.sidebarSurface(root.surface, root.glass)
+        readonly property color fill: Material.sidebarSurface(root.surface, root.glass)
+        readonly property bool liquid: root.glass
+            && typeof chengyuLiquidMaterial !== "undefined" && chengyuLiquidMaterial
+            && GraphicsInfo.api !== GraphicsInfo.Software
+        color: fill
+        gradient: liquid ? sheen : null
+
+        Gradient {
+            id: sheen
+            GradientStop { position: 0.0; color: Material.glassSheen(panel.fill) }
+            GradientStop { position: Math.min(1, Material.liquidEdgeWidth / Math.max(1, panel.height)); color: panel.fill }
+            GradientStop { position: 1.0; color: panel.fill }
+        }
         border.width: 1 / Screen.devicePixelRatio
         border.pixelAligned: false
         border.color: Qt.alpha(Material.edge(root.surface), Material.sidebarEdgeOpacity)

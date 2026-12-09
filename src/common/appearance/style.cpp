@@ -76,6 +76,12 @@ public:
                     m_materialRefresh.start(0);
                 }
             });
+            const auto colors = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("kdeglobals")));
+            connect(colors.get(), &KConfigWatcher::configChanged, this, [this, colors](const KConfigGroup &group, const QByteArrayList &keys) {
+                if (group.name() == u"General" && keys.contains(QByteArrayLiteral("ColorScheme"))) {
+                    m_materialRefresh.start(0);
+                }
+            });
             connect(&m_materialRefresh, &QTimer::timeout, this, &GlassStyle::refreshMaterial);
             qApp->installEventFilter(this);
             m_materialRefresh.start(0);
@@ -834,12 +840,15 @@ private:
         auto *context = quick->rootContext();
         const QString propertyName = QStringLiteral("chengyuPlasmaTheme");
         const auto baseTint = m_glass ? QVariant(widgetTint()) : QVariant();
+        const bool liquid = m_glass && Chengyu::inlineGlassMaterial().liquid;
         if (context->contextProperty(propertyName).toString() != m_plasmaTheme
-            || context->contextProperty(QStringLiteral("chengyuPopupBaseTint")) != baseTint) {
+            || context->contextProperty(QStringLiteral("chengyuPopupBaseTint")) != baseTint
+            || context->contextProperty(QStringLiteral("chengyuLiquidMaterial")).toBool() != liquid) {
             context->setContextProperties({
                 {propertyName, m_plasmaTheme},
                 {QStringLiteral("chengyuDialogTint"), dialogTint()},
                 {QStringLiteral("chengyuPopupBaseTint"), baseTint},
+                {QStringLiteral("chengyuLiquidMaterial"), liquid},
             });
         }
         // The scene graph clears the texture directly and blends it as premultiplied alpha.
@@ -958,6 +967,9 @@ private:
         QScopedValueRollback refreshing(m_refreshingMaterial, true);
         const QString previousTheme = m_plasmaTheme;
         readMaterial();
+        const bool liquid = m_glass && Chengyu::inlineGlassMaterial().liquid;
+        const bool liquidChanged = m_liquidMaterial != liquid;
+        m_liquidMaterial = liquid;
         const QString path = colorSchemePath();
         if (!Chengyu::isSession() && Chengyu::isMacTahoeGlass(m_plasmaTheme)) {
             if (m_stockPalette) {
@@ -993,9 +1005,11 @@ private:
                 updateWindowMaterial(window);
             }
         }
-        if (m_sidebar.isEnabled()) {
+        const bool hasSidebar = m_sidebar.isEnabled();
+        if (hasSidebar || liquidChanged) {
             for (auto *widget : QApplication::allWidgets()) {
-                if (m_sidebar.rootFor(widget)) {
+                if ((liquidChanged && widget->isVisible() && widget->style() == this)
+                    || (hasSidebar && m_sidebar.rootFor(widget))) {
                     widget->update();
                 }
             }
@@ -1027,6 +1041,7 @@ private:
     std::optional<QPalette> m_stockPalette;
     QVariant m_stockSchemePath;
     bool m_glass = true;
+    bool m_liquidMaterial = false;
     bool m_refreshingMaterial = false;
     bool m_terminalSchemePending = false;
     KConfigWatcher::Ptr m_watcher;

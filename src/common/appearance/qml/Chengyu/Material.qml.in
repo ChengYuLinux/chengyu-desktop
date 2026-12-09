@@ -10,6 +10,9 @@ QtObject {
     readonly property color darkDialogTint: Qt.rgba(@Tint@, @DialogOpacity@)
     readonly property color lightDialogTint: Qt.rgba(@LightTint@, @DialogOpacity@)
 
+    readonly property real liquidEdgeWidth: @LiquidEdgeWidth@
+    readonly property real liquidEdgeHighlight: @LiquidEdgeHighlight@
+
     readonly property int popupRadius: @PopupRadius@
     readonly property int sidebarRadius: @SidebarRadius@
     readonly property int sidebarRowRadius: @SidebarRowRadius@
@@ -29,6 +32,17 @@ QtObject {
         if (base.a >= 1 || base.r !== target.r || base.g !== target.g || base.b !== target.b)
             return target
         return Qt.alpha(target, Math.max(0, (target.a - base.a) / (1 - base.a)))
+    }
+
+    function glassSheen(fill: color): color {
+        const strength = liquidEdgeHighlight
+        const base = fill.a * (1 - strength)
+        const alpha = base + strength
+        if (alpha <= 0)
+            return fill
+        return Qt.rgba((fill.r * base + strength) / alpha,
+                       (fill.g * base + strength) / alpha,
+                       (fill.b * base + strength) / alpha, alpha)
     }
 
     function isLightSurface(surface: color): bool {

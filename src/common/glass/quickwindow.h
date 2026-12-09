@@ -60,6 +60,7 @@ inline void setupQuickWindowMaterial(QQuickWindow *window, QQmlContext *context,
             {QStringLiteral("chengyuWindowForeground"), session || glass ? QVariant(macTahoe ? palette.color(QPalette::WindowText) : glassForeground(light)) : QVariant()},
             {QStringLiteral("chengyuDialogTint"), dialog},
             {QStringLiteral("chengyuPopupBaseTint"), glass ? QVariant(surface) : QVariant()},
+            {QStringLiteral("chengyuLiquidMaterial"), glass && liquidMaterialEnabled(theme)},
             {QStringLiteral("chengyuSectionDivider"), session || glass ? QVariant(surfaceEdge(surface, true)) : QVariant()},
         });
         if (useClearColor) {
@@ -81,6 +82,13 @@ inline void setupQuickWindowMaterial(QQuickWindow *window, QQmlContext *context,
     QObject::connect(watcher.get(), &KConfigWatcher::configChanged, window, [watcher, update](const KConfigGroup &group) {
         if (group.name() == u"Theme") {
             update();
+        }
+    });
+    const auto colors = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("kdeglobals")));
+    QObject::connect(colors.get(), &KConfigWatcher::configChanged, window, [colors, update, window](const KConfigGroup &group, const QByteArrayList &keys) {
+        if (group.name() == u"General" && keys.contains(QByteArrayLiteral("ColorScheme"))) {
+            update();
+            window->update();
         }
     });
     class PaletteWatcher final : public QObject

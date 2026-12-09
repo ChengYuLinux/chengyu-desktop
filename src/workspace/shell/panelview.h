@@ -171,7 +171,7 @@ public:
     };
     Q_ENUM(LengthMode)
 
-    explicit PanelView(ShellCorona *corona, QScreen *targetScreen, const Plasma::Containment *initialContainment, QWindow *parent = nullptr);
+    explicit PanelView(ShellCorona *corona, QScreen *targetScreen = nullptr, QWindow *parent = nullptr);
     ~PanelView() override;
 
     bool hasConfig();

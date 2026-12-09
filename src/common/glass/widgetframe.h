@@ -77,8 +77,9 @@ inline void drawGlassControl(QPainter &painter,
     case GlassControlSurface::Overlay:
         break;
     }
+    const auto &material = inlineGlassMaterial();
     QColor sheen = selected ? option.palette.color(QPalette::Highlight)
-                            : isMacTahoeGlass(plasmaTheme()) ? option.palette.color(QPalette::WindowText) : glassForeground();
+                            : material.nativePalette ? option.palette.color(QPalette::WindowText) : glassForeground();
     sheen.setAlphaF(selected ? 0.30 : !enabled ? 0.035 : hovered && !passive ? 0.16 : passive ? 0.05 : 0.10);
     const QColor edge = focused && enabled && !passive ? option.palette.color(QPalette::Highlight) : surfaceEdge(surface, passive || !enabled);
 
@@ -86,7 +87,12 @@ inline void drawGlassControl(QPainter &painter,
     const QRectF bounds(option.rect);
     const QRectF outline = bounds.adjusted(inset, inset, -inset, -inset);
     QLinearGradient fill(bounds.topLeft(), bounds.bottomLeft());
-    fill.setColorAt(0, sheen);
+    const bool liquid = enabled && !selected && surface.alphaF() < 1 && material.liquid;
+    fill.setColorAt(0, liquid ? glassSheen(sheen) : sheen);
+    if (liquid) {
+        const qreal edgeEnd = qMin<qreal>(0.5, chromeMaterial().liquidEdgeWidth / qMax<qreal>(1, bounds.height()));
+        fill.setColorAt(edgeEnd, sheen);
+    }
     sheen.setAlphaF(sheen.alphaF() * 0.45);
     fill.setColorAt(1, sheen);
 

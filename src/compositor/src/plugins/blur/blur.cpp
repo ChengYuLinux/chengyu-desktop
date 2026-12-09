@@ -10,7 +10,6 @@
 // KConfigSkeleton
 #include "blurconfig.h"
 
-#include "chengyuliquidedge.h"
 #include "core/rendertarget.h"
 #include "core/renderviewport.h"
 #include "effect/effecthandler.h"
@@ -43,6 +42,7 @@
 #include <QTime>
 #include <QTimer>
 #include <QWindow>
+#include <array>
 #include <cmath> // for ceil()
 #include <cstdlib>
 
@@ -101,30 +101,87 @@ static bool isChengyuSettingsSurface(const Window *window)
 }
 
 
-static qreal liquidEdgeRadius(ChengyuLiquidEdgeRole role)
+static std::optional<BorderRadius> liquidMaskCorners(const RegionF &shape)
 {
-    switch (role) {
-    case ChengyuLiquidEdgeRole::Dock:
-        return Chengyu::chromeMaterial().dockRadius;
-    case ChengyuLiquidEdgeRole::TrayPopup:
-        return Chengyu::chromeMaterial().popupRadius;
-    case ChengyuLiquidEdgeRole::None:
-        return 0;
+    const RectF bounds = shape.boundingRect();
+    const auto missing = RegionF(bounds) - shape;
+    if (missing.isEmpty()) {
+        return BorderRadius{};
     }
-    Q_UNREACHABLE();
+    // A rounded rectangle can lose pixels only in its corner tiles. Each cutout
+    // must grow monotonically toward its outer corner, excluding holes and islands.
+    const qreal limit = std::min(bounds.width(), bounds.height()) * 0.5;
+    if (missing.rects().size() > 128 || limit <= 0) {
+        return std::nullopt;
+    }
+    const std::array anchors{bounds.topLeft(), bounds.topRight(), bounds.bottomRight(), bounds.bottomLeft()};
+    const std::array<QPointF, 4> directions{{{1, 1}, {-1, 1}, {-1, -1}, {1, -1}}};
+    std::array<qreal, 4> radii{};
+    for (const auto &cut : missing.rects()) {
+        bool matched = false;
+        for (size_t i = 0; i < anchors.size(); ++i) {
+            const auto origin = anchors[i];
+            const auto direction = directions[i];
+            const RectF tile = RectF(origin, origin + direction * limit).normalized();
+            if (!tile.contains(cut)) {
+                continue;
+            }
+            const QPointF far(direction.x() > 0 ? cut.right() : cut.left(),
+                              direction.y() > 0 ? cut.bottom() : cut.top());
+            const RectF anchored = RectF(origin, far).normalized();
+            if (!missing.contains(anchored)) {
+                return std::nullopt;
+            }
+            radii[i] = std::max({radii[i], anchored.width(), anchored.height()});
+            matched = true;
+            break;
+        }
+        if (!matched) {
+            return std::nullopt;
+        }
+    }
+    return BorderRadius(radii[0], radii[1], radii[2], radii[3]);
 }
 
-static BorderRadius blurMaskCorners(const RegionF &shape, const RectF &bounds, qreal radius)
+static Region snappedBlitRegion(const RenderViewport &viewport, const Region &damage,
+                               const Rect &logicalBounds, const Rect &deviceBounds)
 {
-    // The applet can remove any border where it meets a screen or panel edge.
-    // The region remains the clip. Rounded corners only steer the lens.
-    const auto corner = [&](const QPointF &point, const QPointF &inset) {
-        return shape.contains(point + inset) ? 0.0 : radius;
+    if (damage.contains(deviceBounds)) {
+        return Region(logicalBounds);
+    }
+
+    // Invert the exact mapping used by blitFromRenderTarget: round(logical * scale)
+    // and then apply the untransformed render target offset. Inverting the
+    // unsnapped viewport can discard a complete texel column at fractional scale.
+    const auto offset = viewport.renderOffset() - viewport.scaledRenderRect().topLeft();
+    const qreal scale = viewport.scale();
+    // Division can round a half-pixel tie across the logical endpoint.
+    const auto lower = [scale](int device) {
+        const int edge = std::ceil((device - 0.5) / scale);
+        if (std::round((edge - 1) * scale) >= device) {
+            return edge - 1;
+        }
+        return std::round(edge * scale) < device ? edge + 1 : edge;
     };
-    return BorderRadius(corner(bounds.topLeft(), {0.5, 0.5}),
-                        corner(bounds.topRight(), {-0.5, 0.5}),
-                        corner(bounds.bottomRight(), {-0.5, -0.5}),
-                        corner(bounds.bottomLeft(), {0.5, -0.5}));
+    const auto upper = [scale](int device) {
+        const int edge = std::floor((device + 0.5) / scale);
+        if (std::round((edge + 1) * scale) <= device) {
+            return edge + 1;
+        }
+        return std::round(edge * scale) > device ? edge - 1 : edge;
+    };
+
+    Region result;
+    const auto clipped = damage & deviceBounds;
+    for (const Rect &device : clipped.rects()) {
+        const Rect local = device.translated(-offset);
+        const Rect logical(QPoint(lower(local.left()), lower(local.top())),
+                           QPoint(upper(local.right()), upper(local.bottom())));
+        if (!logical.isEmpty()) {
+            result |= logical & logicalBounds;
+        }
+    }
+    return result;
 }
 
 static QMatrix4x4 colorTransformMatrix(qreal saturation, qreal contrast)
@@ -193,7 +250,7 @@ BlurEffect::BlurEffect()
     }
     configureRoundedPass(m_roundedOnscreenPass, "lensWidth");
 
-    if (Chengyu::liquidEdgeRequested()) {
+    if (Chengyu::liquidEdgeConfigured() && !effects->openglContext()->isSoftwareRenderer()) {
         QFile vertexFile(roundedVertex);
         QFile fragmentFile(roundedFragment);
         if (vertexFile.open(QIODevice::ReadOnly) && fragmentFile.open(QIODevice::ReadOnly)) {
@@ -202,6 +259,8 @@ BlurEffect::BlurEffect()
         }
         if (m_liquidOnscreenPass.shader) {
             configureRoundedPass(m_liquidOnscreenPass, "lens");
+            m_liquidOnscreenPass.sampleStepLocation = m_liquidOnscreenPass.shader->uniformLocation("sampleStep");
+            m_liquidOnscreenPass.clipCornersLocation = m_liquidOnscreenPass.shader->uniformLocation("clipCorners");
         } else {
             qCWarning(KWIN_BLUR) << "Failed to load the optional liquid edge shader; using standard blur";
         }
@@ -278,8 +337,17 @@ BlurEffect::BlurEffect()
     }
 
     m_valid = true;
-    if (m_liquidOnscreenPass.shader) {
-        watchLiquidPlasmaShell();
+    if (Chengyu::isSession() || Chengyu::liquidEdgeConfigured()) {
+        const auto colors = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("kdeglobals")));
+        connect(colors.get(), &KConfigWatcher::configChanged, this, [this, colors](const KConfigGroup &group, const QByteArrayList &keys) {
+            if (group.name() == u"General" && keys.contains(QByteArrayLiteral("ColorScheme"))) {
+                updateGlassMode();
+                effects->addRepaintFull();
+            }
+        });
+    }
+    if (m_liquidOnscreenPass.shader && Chengyu::isSession()) {
+        watchLiquidThemePreview();
     }
 }
 
@@ -367,70 +435,43 @@ void BlurEffect::updateGlassMode()
     const auto theme = Chengyu::plasmaTheme();
     m_chengyuGlass = Chengyu::isSession() && Chengyu::isGlass(theme);
     m_macTahoeGlass = Chengyu::isMacTahoeGlass(theme);
-    m_liquidEdge = m_liquidOnscreenPass.shader && !m_liquidThemePreview && Chengyu::isCompatibleGlassTheme(theme);
+    m_suppressRoundedLens = Chengyu::isLiquidEdgeTheme(theme) && Chengyu::highContrastColorScheme();
+    m_liquidEdge = m_liquidOnscreenPass.shader && !m_liquidThemePreview && Chengyu::isLiquidEdgeTheme(theme) && !m_suppressRoundedLens;
     for (auto &[window, data] : m_windows) {
         data.blurItem->setPixelsToExpandRepaintsBelowOpaqueRegions(usesLightGlassBlur(window->window()) ? glassRepaintPadding : m_expandSize);
         data.blurItem->setReadsBehindOpaqueRegion(m_chengyuGlass && data.content.has_value() && isChengyuSettingsSurface(window->window()));
     }
 }
 
-void BlurEffect::watchLiquidPlasmaShell()
+void BlurEffect::watchLiquidThemePreview()
 {
     auto bus = QDBusConnection::sessionBus();
     const QString service = QStringLiteral("org.kde.plasmashell");
     auto *watcher = new QDBusServiceWatcher(service, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &, const QString &owner) {
-        resolveLiquidPlasmaShell(owner);
+        setLiquidThemePreview({});
+        if (!owner.isEmpty()) {
+            fetchLiquidThemePreview(owner);
+        }
     });
-    if (Chengyu::isSession()) {
-        bus.connect(service, QStringLiteral("/PlasmaShell"), QStringLiteral("org.kde.PlasmaShell"),
-                    QStringLiteral("chengyuThemePreviewChanged"), this, SLOT(setLiquidThemePreview(QString)));
-    }
-    resolveLiquidPlasmaShell(service);
+    bus.connect(service, QStringLiteral("/PlasmaShell"), QStringLiteral("org.kde.PlasmaShell"),
+                QStringLiteral("chengyuThemePreviewChanged"), this, SLOT(setLiquidThemePreview(QString)));
+    fetchLiquidThemePreview(service);
 }
 
-void BlurEffect::resolveLiquidPlasmaShell(const QString &owner)
+void BlurEffect::fetchLiquidThemePreview(const QString &owner)
 {
-    const auto revision = ++m_liquidOwnerRevision;
-    m_liquidPlasmaShellPid = 0;
-    for (auto &[window, data] : m_windows) {
-        updateLiquidWindowRole(window, data);
-    }
-    setLiquidThemePreview({});
-    if (owner.isEmpty()) {
-        return;
-    }
-
-    const auto bus = QDBusConnection::sessionBus();
-    auto request = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
-                                                  QStringLiteral("org.freedesktop.DBus"), QStringLiteral("GetConnectionUnixProcessID"));
-    request << owner;
-    auto *pidCall = new QDBusPendingCallWatcher(bus.asyncCall(request, 1500), this);
-    connect(pidCall, &QDBusPendingCallWatcher::finished, this, [this, revision](QDBusPendingCallWatcher *call) {
-        const QDBusPendingReply<quint32> reply = *call;
+    auto request = QDBusMessage::createMethodCall(owner, QStringLiteral("/PlasmaShell"), QStringLiteral("org.kde.PlasmaShell"),
+                                                  QStringLiteral("chengyuThemePreview"));
+    request.setAutoStartService(false);
+    auto *pending = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(request, 1500), this);
+    connect(pending, &QDBusPendingCallWatcher::finished, this, [this, revision = m_liquidPreviewRevision](QDBusPendingCallWatcher *call) {
+        const QDBusPendingReply<QString> reply = *call;
         call->deleteLater();
-        if (revision != m_liquidOwnerRevision || reply.isError()) {
-            return;
-        }
-        m_liquidPlasmaShellPid = reply.value();
-        for (auto &[window, data] : m_windows) {
-            updateLiquidWindowRole(window, data);
+        if (!reply.isError() && revision == m_liquidPreviewRevision) {
+            setLiquidThemePreview(reply.value());
         }
     });
-
-    if (Chengyu::isSession()) {
-        auto previewRequest = QDBusMessage::createMethodCall(owner, QStringLiteral("/PlasmaShell"), QStringLiteral("org.kde.PlasmaShell"),
-                                                            QStringLiteral("chengyuThemePreview"));
-        previewRequest.setAutoStartService(false);
-        auto *previewCall = new QDBusPendingCallWatcher(bus.asyncCall(previewRequest, 1500), this);
-        connect(previewCall, &QDBusPendingCallWatcher::finished, this, [this, revision, previewRevision = m_liquidPreviewRevision](QDBusPendingCallWatcher *call) {
-            const QDBusPendingReply<QString> reply = *call;
-            call->deleteLater();
-            if (!reply.isError() && revision == m_liquidOwnerRevision && previewRevision == m_liquidPreviewRevision) {
-                setLiquidThemePreview(reply.value());
-            }
-        });
-    }
 }
 
 void BlurEffect::setLiquidThemePreview(const QString &theme)
@@ -444,22 +485,13 @@ void BlurEffect::setLiquidThemePreview(const QString &theme)
     }
 }
 
-void BlurEffect::updateLiquidWindowRole(EffectWindow *window, BlurEffectData &data)
-{
-    if (window->window()->isDeleted()) {
-        return;
-    }
-    const auto radius = liquidEdgeRadius(chengyuLiquidEdgeRole(window->window(), m_liquidPlasmaShellPid));
-    if (qFuzzyCompare(data.liquidEdgeRadius, radius)) {
-        return;
-    }
-    data.liquidEdgeRadius = radius;
-    data.liquidMask = {};
-    window->addRepaintFull();
-}
-
 void BlurEffect::updateBlurRegion(EffectWindow *w)
 {
+    // The surface request can disappear during close. Keep its last valid mask until the fade ends.
+    if (m_liquidEdge && w->window()->isDeleted() && m_windows.contains(w)) {
+        return;
+    }
+
     std::optional<RegionF> content;
     std::optional<RegionF> frame;
 
@@ -511,18 +543,12 @@ void BlurEffect::updateBlurRegion(EffectWindow *w)
         if (!data.blurItem) {
             data.blurItem = std::make_unique<BackgroundEffectItem>(w->windowItem());
         }
-        if (m_liquidPlasmaShellPid && !data.liquidEdgeRadius) {
-            updateLiquidWindowRole(w, data);
-        }
         data.blurItem->setPixelsToExpandRepaintsBelowOpaqueRegions(usesLightGlassBlur(w->window()) ? glassRepaintPadding : m_expandSize);
         // The Qt settings surfaces can still advertise their old opaque region while switching material.
         data.blurItem->setReadsBehindOpaqueRegion(m_chengyuGlass && content.has_value() && isChengyuSettingsSurface(w->window()));
         data.blurItem->setEffectBoundingRect(blurRegion(w).boundingRect());
     } else {
         if (auto it = m_windows.find(w); it != m_windows.end()) {
-            if (w->window()->isDeleted() && it->second.liquidEdgeRadius > 0) {
-                return;
-            }
             effects->makeOpenGLContextCurrent();
             m_windows.erase(it);
         }
@@ -540,14 +566,15 @@ void BlurEffect::slotWindowAdded(EffectWindow *w)
             }
         });
     }
-    if (surf && m_liquidOnscreenPass.shader) {
-        const auto refreshRole = [this, w] {
+    if (m_liquidOnscreenPass.shader) {
+        connect(w->window(), &Window::frameGeometryChanged, this, [this, w] {
             if (auto it = m_windows.find(w); it != m_windows.end()) {
-                updateLiquidWindowRole(w, it->second);
+                // A window can leave a view and return to the same rect without a draw on that view.
+                for (auto &[view, render] : it->second.render) {
+                    render.resetLiquidCapture();
+                }
             }
-        };
-        connect(w->window(), &Window::captionNormalChanged, this, refreshRole);
-        connect(w->window(), &Window::windowClassChanged, this, refreshRole);
+        });
     }
     if (auto internal = w->internalWindow()) {
         internal->installEventFilter(this);
@@ -779,13 +806,14 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
 
     // Compute the effective blur shape. Note that if the window is transformed, so will be the blur shape.
     RegionF blurShape = blurRegion(w);
-    const bool liquidEdge = m_liquidEdge && blurInfo.liquidEdgeRadius > 0;
-    if (liquidEdge && blurInfo.liquidMask != blurShape) {
-        const auto bounds = blurShape.boundingRect();
-        const qreal radius = std::min(blurInfo.liquidEdgeRadius, std::min(bounds.width(), bounds.height()) * 0.5);
-        blurInfo.liquidMaskCorners = blurMaskCorners(blurShape, bounds, radius);
+    const BorderRadius cornerRadius = w->window()->borderRadius();
+    const bool hasDecorationCorners = !cornerRadius.isNull();
+    if (m_liquidEdge && !w->window()->isDeleted() && blurInfo.liquidMask != blurShape) {
+        blurInfo.liquidMaskCorners = liquidMaskCorners(blurShape);
         blurInfo.liquidMask = blurShape;
     }
+    const bool liquidCandidate = m_liquidEdge && !blurShape.isEmpty() && blurInfo.liquidMask == blurShape
+        && blurInfo.liquidMaskCorners.has_value();
     if (data.xScale() != 1 || data.yScale() != 1) {
         blurShape.scale(data.xScale(), data.yScale());
     }
@@ -795,7 +823,8 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
 
     blurShape.translate(w->pos());
 
-    const Rect backgroundRect = blurShape.boundingRect().rounded();
+    const RectF blurBounds = blurShape.boundingRect();
+    const Rect backgroundRect = blurBounds.rounded();
     const Rect scaledBackgroundRect = backgroundRect.scaled(viewport.scale()).rounded();
     const Rect deviceBackgroundRect = viewport.mapToDeviceCoordinates(backgroundRect).rounded();
     const auto opacity = w->opacity() * data.opacity();
@@ -836,6 +865,7 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
     if (renderInfo.framebuffers.size() != (iterations + 1) || renderInfo.textures[0]->size() != backgroundRect.size() || renderInfo.textures[0]->internalFormat() != textureFormat) {
         renderInfo.framebuffers.clear();
         renderInfo.textures.clear();
+        renderInfo.resetLiquidCapture();
 
         glClearColor(0, 0, 0, 0);
         for (size_t i = 0; i <= iterations; ++i) {
@@ -861,10 +891,27 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
     }
 
     // Fetch the pixels behind the shape that is going to be blurred.
-    const Region dirtyRegion = viewport.mapFromDeviceCoordinatesContained(deviceRegion) & backgroundRect;
-    for (const Rect &dirtyRect : dirtyRegion.rects()) {
-        renderInfo.framebuffers[0]->blitFromRenderTarget(renderTarget, viewport, dirtyRect, dirtyRect.translated(-backgroundRect.topLeft()));
+    // The new lens only samples an initialized capture contained in one output.
+    const Rect snappedCapture = liquidCandidate ? viewport.mapToRenderTargetTexture(backgroundRect) : Rect{};
+    const bool contained = liquidCandidate && !snappedCapture.isEmpty() && viewport.renderRect().contains(blurBounds)
+        && viewport.renderRect().contains(RectF(backgroundRect)) && viewport.deviceRect().contains(deviceBackgroundRect)
+        && viewport.deviceRect().contains(snappedCapture);
+    const Rect captureRect = contained ? snappedCapture : Rect{};
+    if (renderInfo.liquidCaptureRect != captureRect) {
+        renderInfo.resetLiquidCapture(captureRect);
     }
+    const Region dirtyRegion = contained ? snappedBlitRegion(viewport, deviceRegion, backgroundRect, snappedCapture)
+                                         : viewport.mapFromDeviceCoordinatesContained(deviceRegion) & backgroundRect;
+    for (const Rect &dirtyRect : dirtyRegion.rects()) {
+        if (contained && viewport.scale() < 1 && viewport.mapToRenderTargetTexture(dirtyRect).isEmpty()) {
+            continue;
+        }
+        const bool copied = renderInfo.framebuffers[0]->blitFromRenderTarget(renderTarget, viewport, dirtyRect, dirtyRect.translated(-backgroundRect.topLeft()));
+        if (contained && (!copied || !renderInfo.liquidCaptureComplete)) {
+            renderInfo.recordLiquidBlit(viewport.mapToRenderTargetTexture(dirtyRect), dirtyRect, copied);
+        }
+    }
+    const bool liquidEdge = contained && renderInfo.hasLiquidCapture(backgroundRect);
 
     // Upload the geometry: the first 6 vertices are used when downsampling and upsampling offscreen,
     // the remaining vertices are used when rendering on the screen.
@@ -1025,8 +1072,7 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
 
     const float modulation = opacity * opacity;
 
-    const BorderRadius cornerRadius = w->window()->borderRadius();
-    if (liquidEdge || !cornerRadius.isNull()) {
+    if (liquidEdge || hasDecorationCorners) {
         const auto &pass = liquidEdge ? m_liquidOnscreenPass : m_roundedOnscreenPass;
         ShaderManager::instance()->pushShader(pass.shader.get());
 
@@ -1045,12 +1091,12 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
             w->frameGeometry().width() * data.xScale(),
             w->frameGeometry().height() * data.yScale(),
         };
-        const auto maskBounds = blurShape.boundingRect();
-        const RectF nativeBox = (liquidEdge ? maskBounds : transformedRect)
+        const bool useMaskCorners = liquidEdge && !hasDecorationCorners;
+        const RectF nativeBox = (useMaskCorners ? blurShape.boundingRect() : transformedRect)
                                     .scaled(viewport.scale())
                                     .rounded()
                                     .translated(-scaledBackgroundRect.topLeft());
-        const BorderRadius radius = liquidEdge ? blurInfo.liquidMaskCorners.scaled(std::min(data.xScale(), data.yScale())) : cornerRadius;
+        const BorderRadius radius = useMaskCorners ? blurInfo.liquidMaskCorners->scaled(std::min(data.xScale(), data.yScale())) : cornerRadius;
         const BorderRadius nativeCornerRadius = radius.scaled(viewport.scale()).rounded();
         const float scale = float(viewport.scale());
         pass.shader->setUniform(pass.mvpMatrixLocation, projectionMatrix);
@@ -1062,9 +1108,18 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
         pass.shader->setUniform(pass.opacityLocation, modulation);
         if (liquidEdge) {
             const auto &chrome = Chengyu::chromeMaterial();
-            pass.shader->setUniform(pass.lensLocation, QVector3D(chrome.liquidEdgeWidth * scale, chrome.liquidEdgeDisplacement * scale, chrome.liquidEdgeHighlight));
+            const float band = std::min(float(chrome.liquidEdgeWidth) * scale, float(std::min(nativeBox.width(), nativeBox.height())) * 0.25f);
+            const float displacement = std::min(float(chrome.liquidEdgeDisplacement) * scale, band * 0.25f);
+            pass.shader->setUniform(pass.lensLocation, QVector3D(band, displacement, chrome.liquidEdgeHighlight));
+            pass.shader->setUniform(pass.sampleStepLocation, QVector2D(1.0 / scaledBackgroundRect.width(), -1.0 / scaledBackgroundRect.height()));
+            pass.shader->setUniform(pass.clipCornersLocation, hasDecorationCorners);
+            if (!blurInfo.liquidPassReported && KWIN_BLUR().isDebugEnabled()) {
+                qCDebug(KWIN_BLUR) << "Liquid edge drawn" << int(w->window()->windowType())
+                                   << w->window()->resourceClass() << backgroundRect;
+                blurInfo.liquidPassReported = true;
+            }
         } else {
-            pass.shader->setUniform(pass.lensLocation, 8 * scale);
+            pass.shader->setUniform(pass.lensLocation, m_suppressRoundedLens ? 0.0f : 8 * scale);
         }
 
         read->colorAttachment()->bind();

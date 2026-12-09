@@ -29,6 +29,39 @@ struct BlurRenderData
     /// contains not blurred background behind the window, it's cached.
     std::vector<std::unique_ptr<GLTexture>> textures;
     std::vector<std::unique_ptr<GLFramebuffer>> framebuffers;
+    Rect liquidCaptureRect;
+    Region liquidSourceCoverage;
+    Region liquidDestinationCoverage;
+    bool liquidCaptureComplete = false;
+
+    void resetLiquidCapture(const Rect &capture = {})
+    {
+        liquidCaptureRect = capture;
+        liquidSourceCoverage = {};
+        liquidDestinationCoverage = {};
+        liquidCaptureComplete = false;
+    }
+
+    void recordLiquidBlit(const Rect &source, const Rect &destination, bool copied)
+    {
+        if (copied) {
+            liquidSourceCoverage |= source;
+            liquidDestinationCoverage |= destination;
+        } else {
+            liquidSourceCoverage -= source;
+            liquidDestinationCoverage -= destination;
+            liquidCaptureComplete = false;
+        }
+    }
+
+    bool hasLiquidCapture(const Rect &destination)
+    {
+        if (!liquidCaptureComplete) {
+            liquidCaptureComplete = liquidSourceCoverage.contains(liquidCaptureRect)
+                && liquidDestinationCoverage.contains(destination);
+        }
+        return liquidCaptureComplete;
+    }
 };
 
 struct BlurEffectData
@@ -46,9 +79,9 @@ struct BlurEffectData
     std::unordered_map<RenderView *, BlurRenderData> render;
 
     std::unique_ptr<BackgroundEffectItem> blurItem;
-    qreal liquidEdgeRadius = 0;
     RegionF liquidMask;
-    BorderRadius liquidMaskCorners;
+    std::optional<BorderRadius> liquidMaskCorners;
+    bool liquidPassReported = false;
 };
 
 class BlurEffect : public KWin::Effect
@@ -98,9 +131,8 @@ private:
     bool shouldBlur(const EffectWindow *w, int mask, const WindowPaintData &data) const;
     void updateBlurRegion(EffectWindow *w);
     void updateGlassMode();
-    void watchLiquidPlasmaShell();
-    void resolveLiquidPlasmaShell(const QString &owner);
-    void updateLiquidWindowRole(EffectWindow *window, BlurEffectData &data);
+    void watchLiquidThemePreview();
+    void fetchLiquidThemePreview(const QString &owner);
     bool usesLightGlassBlur(const Window *window) const;
     void blur(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, int mask, const Region &deviceRegion, WindowPaintData &data);
     GLTexture *ensureNoiseTexture();
@@ -125,6 +157,8 @@ private:
         int boxLocation;
         int cornerRadiusLocation;
         int lensLocation;
+        int sampleStepLocation;
+        int clipCornersLocation;
         int opacityLocation;
     };
     RoundedOnscreenPass m_roundedOnscreenPass;
@@ -160,10 +194,9 @@ private:
     bool m_valid = false;
     bool m_chengyuGlass = false;
     bool m_macTahoeGlass = false;
+    bool m_suppressRoundedLens = false;
     bool m_liquidEdge = false;
     bool m_liquidThemePreview = false;
-    quint32 m_liquidPlasmaShellPid = 0;
-    quint64 m_liquidOwnerRevision = 0;
     quint64 m_liquidPreviewRevision = 0;
 #if KWIN_BUILD_X11
     long net_wm_blur_region = 0;
