@@ -12,6 +12,7 @@
 #include <QDBusContext>
 #include <QDBusMessage>
 #include <QObject>
+#include <QVariantMap>
 
 #include "virtualdesktopsdbustypes.h"
 
@@ -58,6 +59,7 @@ public Q_SLOTS: // METHODS
     bool setCurrentDesktop(int desktop);
     QString supportInformation();
     QString activeOutputName();
+    QVariantMap osdPreviewPosition(int position, const QString &outputName, int width, int height);
     Q_NOREPLY void showDebugConsole();
 
     /**

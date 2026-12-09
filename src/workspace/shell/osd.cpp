@@ -12,10 +12,14 @@
 
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDBusReply>
 #include <QDebug>
+#include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlContext>
+#include <QPointer>
 #include <QScreen>
 #include <QTimer>
 #include <QWindow>
@@ -23,6 +27,7 @@
 #include <KLocalizedQmlContext>
 #include <KRuntimePlatform>
 #include <PlasmaQuick/PlasmaQuick>
+#include <PlasmaQuick/PlasmaShellWaylandIntegration>
 #include <klocalizedstring.h>
 
 #include <algorithm> // std::ranges::sort
@@ -238,22 +243,9 @@ bool Osd::init()
         return true;
     }
 
-    QQmlComponent osdComponent(m_engine.get(), "org.kde.plasma.workspace.osd", "Osd");
-
-    if (osdComponent.status() != QQmlComponent::Ready) {
-        qCWarning(PLASMASHELL) << "Failed to load OSD QML file" << osdComponent.errorString();
-        return false;
-    }
-
-    auto qmlContext = new QQmlContext(m_engine.get(), this);
-    auto i18ncontext = new KLocalizedQmlContext(qmlContext);
-    qmlContext->setContextObject(i18ncontext);
-    QQmlEngine::setContextForObject(i18ncontext, qmlContext);
-
-    m_osdObject = std::unique_ptr<QObject>(osdComponent.create(qmlContext));
-
+    m_osdObject = createOsdObject();
     if (!m_osdObject) {
-        qCWarning(PLASMASHELL) << "Failed to create OSD object" << osdComponent.errorString();
+        return false;
     }
 
     m_timeout = m_osdObject->property("timeout").toInt();
@@ -265,6 +257,112 @@ bool Osd::init()
     }
 
     return true;
+}
+
+std::unique_ptr<QObject> Osd::createOsdObject()
+{
+    QQmlComponent osdComponent(m_engine.get(), "org.kde.plasma.workspace.osd", "Osd");
+    if (osdComponent.status() != QQmlComponent::Ready) {
+        qCWarning(PLASMASHELL) << "Failed to load OSD QML file" << osdComponent.errorString();
+        return {};
+    }
+
+    auto context = std::make_unique<QQmlContext>(m_engine.get());
+    auto *i18nContext = new KLocalizedQmlContext(context.get());
+    context->setContextObject(i18nContext);
+    QQmlEngine::setContextForObject(i18nContext, context.get());
+
+    std::unique_ptr<QObject> object(osdComponent.create(context.get()));
+    if (object) {
+        context.release()->setParent(object.get());
+    } else {
+        qCWarning(PLASMASHELL) << "Failed to create OSD object" << osdComponent.errorString();
+    }
+    return object;
+}
+
+void Osd::previewOsd(int position, const QString &outputName)
+{
+    // A separate surface keeps this position and timeout out of the regular OSD.
+    m_previewObject = createOsdObject();
+    auto *preview = qobject_cast<QWindow *>(m_previewObject.get());
+    if (!preview) {
+        m_previewObject.reset();
+        return;
+    }
+
+    preview->setTitle(i18nc("@title:window", "OSD Position Preview"));
+    preview->setProperty("icon", u"preferences-desktop-display"_s);
+    preview->setProperty("osdValue", preview->title());
+    preview->setProperty("showingProgress", false);
+
+    // Coalesce geometry changes for this window and discard superseded replies.
+    auto *reposition = new QTimer(preview);
+    reposition->setSingleShot(true);
+    const auto schedule = [reposition]() {
+        reposition->start();
+    };
+    connect(preview, &QWindow::widthChanged, reposition, schedule);
+    connect(preview, &QWindow::heightChanged, reposition, schedule);
+    connect(preview, &QWindow::screenChanged, reposition, schedule);
+    const auto watchScreen = [reposition, schedule](QScreen *screen) {
+        connect(screen, &QScreen::geometryChanged, reposition, schedule);
+        connect(screen, &QScreen::availableGeometryChanged, reposition, schedule);
+    };
+    for (auto *screen : QGuiApplication::screens()) {
+        watchScreen(screen);
+    }
+    connect(qGuiApp, &QGuiApplication::screenAdded, reposition, [watchScreen, schedule](QScreen *screen) {
+        watchScreen(screen);
+        schedule();
+    });
+    connect(qGuiApp, &QGuiApplication::screenRemoved, reposition, schedule);
+
+    connect(reposition, &QTimer::timeout, preview, [preview, position, outputName, schedule, pending = QPointer<QDBusPendingCallWatcher>()]() mutable {
+        delete pending.data();
+        const QSize requestedSize = preview->size();
+        if (requestedSize.isEmpty()) {
+            return;
+        }
+        auto request = QDBusMessage::createMethodCall(u"org.kde.KWin"_s, u"/KWin"_s, u"org.kde.KWin"_s, u"osdPreviewPosition"_s);
+        request.setArguments({position, outputName, requestedSize.width(), requestedSize.height()});
+        pending = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(request, 1000), preview);
+        connect(pending, &QDBusPendingCallWatcher::finished, pending, &QObject::deleteLater);
+        connect(pending, &QDBusPendingCallWatcher::finished, preview, [preview, requestedSize, schedule](QDBusPendingCallWatcher *call) {
+            const QDBusPendingReply<QVariantMap> reply = *call;
+            if (reply.isError()) {
+                preview->hide();
+                return;
+            }
+
+            const auto placement = reply.value();
+            const QString targetName = placement.value(u"outputName"_s).toString();
+            const auto screens = QGuiApplication::screens();
+            const auto target = std::ranges::find(screens, targetName, &QScreen::name);
+            if (target == screens.end()) {
+                // The output may have disappeared after KWin computed the coordinates.
+                preview->hide();
+                return;
+            }
+            if (preview->screen() != *target) {
+                preview->setScreen(*target);
+            }
+            const QSize areaSize(placement.value(u"maxWidth"_s).toInt(), placement.value(u"maxHeight"_s).toInt());
+            preview->setMaximumSize(areaSize);
+            if (preview->size() != requestedSize.boundedTo(areaSize)) {
+                schedule();
+                return;
+            }
+
+            const QPoint point(placement.value(u"x"_s).toInt(), placement.value(u"y"_s).toInt());
+            PlasmaShellWaylandIntegration::get(preview)->setPosition(point);
+            preview->show();
+        });
+    });
+    schedule();
+    QTimer::singleShot(preview->property("timeout").toInt(), preview, [this]() {
+        m_previewObject.reset();
+    });
 }
 
 void Osd::showProgress(const QString &icon, const int percent, const int maximumPercent, const QString &additionalText, bool showOnMobile)

@@ -45,6 +45,7 @@ public Q_SLOTS:
     void powerProfileChanged(const QString &profile);
     void showText(const QString &icon, const QString &text);
     void hide();
+    void previewOsd(int position, const QString &outputName);
 
 Q_SIGNALS:
     void osdProgress(const QString &icon, const int percent, const int maximumPercent, const QString &additionalText);
@@ -52,6 +53,7 @@ Q_SIGNALS:
 
 private:
     bool init();
+    std::unique_ptr<QObject> createOsdObject();
 
     void showProgress(const QString &icon, const int percent, const int maximumPercent, const QString &additionalText = QString(), bool showOnMobile = true);
     void showOsd();
@@ -59,6 +61,7 @@ private:
     ShellCorona *const m_corona;
     std::shared_ptr<QQmlEngine> m_engine;
     std::unique_ptr<QObject> m_osdObject = nullptr;
+    std::unique_ptr<QObject> m_previewObject;
     QTimer *m_osdTimer = nullptr;
     int m_timeout = 0;
 

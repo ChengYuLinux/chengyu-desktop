@@ -6,10 +6,12 @@
 
 #include "kwinoptions.h"
 #include "kwinoptionsdata.h"
+#include "utils/envvar.h"
 
 #include <KPluginFactory>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusPendingCall>
 #include <qqml.h>
 
 K_PLUGIN_FACTORY_WITH_JSON(KWinOptionsFactory, "kcm_kwinoptions.json", registerPlugin<KWinOptions>(); registerPlugin<KWinOptionsData>();)
@@ -39,7 +41,17 @@ void KWinOptions::save()
 
 bool KWinOptions::isPiPEnabled() const
 {
-    return qEnvironmentVariableIsSet("KWIN_WAYLAND_SUPPORT_XX_PIP_V1");
+    return KWin::environmentVariableBoolValue("KWIN_WAYLAND_SUPPORT_XX_PIP_V1").value_or(true);
+}
+
+void KWinOptions::previewOsd(int position, const QString &outputName) const
+{
+    auto message = QDBusMessage::createMethodCall(QStringLiteral("org.kde.plasmashell"),
+                                                  QStringLiteral("/org/kde/osdService"),
+                                                  QStringLiteral("org.kde.osdService"),
+                                                  QStringLiteral("previewOsd"));
+    message.setArguments({position, outputName});
+    QDBusConnection::sessionBus().asyncCall(message);
 }
 
 KWinOptionsSettings *KWinOptions::kwinSettings() const
