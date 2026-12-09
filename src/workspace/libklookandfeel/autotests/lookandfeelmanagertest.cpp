@@ -35,7 +35,6 @@ private Q_SLOTS:
     void testIcons();
     void testPlasmaTheme();
     void testCursorTheme();
-    void testSplashScreen();
     void testWindowSwitcher();
     void testSave();
 
@@ -160,21 +159,6 @@ void LookAndFeelManagerTest::testCursorTheme()
     QCOMPARE(cgd.readEntry("cursorTheme", QString()), QStringLiteral("customTestValue"));
 }
 
-void LookAndFeelManagerTest::testSplashScreen()
-{
-    m_lookAndFeel->setSplashScreen(QStringLiteral("customTestValue"));
-
-    KConfig config(QStringLiteral("ksplashrc"));
-    KConfigGroup cg(&config, u"KSplash"_s);
-    QCOMPARE(cg.readEntry("Theme", QString()), QString());
-    QCOMPARE(cg.readEntry("Engine", QString()), QString());
-
-    KConfig configDefault(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/kdedefaults/ksplashrc", KConfig::SimpleConfig);
-    KConfigGroup cgd(&configDefault, u"KSplash"_s);
-    QCOMPARE(cgd.readEntry("Theme", QString()), QStringLiteral("customTestValue"));
-    QCOMPARE(cgd.readEntry("Engine", QString()), QStringLiteral("KSplashQML"));
-}
-
 void LookAndFeelManagerTest::testWindowSwitcher()
 {
     m_lookAndFeel->setWindowSwitcher(QStringLiteral("customTestValue"));
@@ -227,15 +211,6 @@ void LookAndFeelManagerTest::testSave()
     cgd = KConfigGroup(&inputConfigDefault, u"Mouse"_s);
     QCOMPARE(cg.readEntry("cursorTheme", QString()), QString());
     QCOMPARE(cgd.readEntry("cursorTheme", QString()), QStringLiteral("customTestValue"));
-
-    KConfig splashConfig(QStringLiteral("ksplashrc"));
-    KConfig splashConfigDefault(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/kdedefaults/ksplashrc", KConfig::SimpleConfig);
-    cg = KConfigGroup(&splashConfig, u"KSplash"_s);
-    cgd = KConfigGroup(&splashConfigDefault, u"KSplash"_s);
-    QCOMPARE(cg.readEntry("Theme", QString()), QString());
-    QCOMPARE(cg.readEntry("Engine", QString()), QString());
-    QCOMPARE(cgd.readEntry("Theme", QString()), QStringLiteral("customTestValue"));
-    QCOMPARE(cgd.readEntry("Engine", QString()), QStringLiteral("KSplashQML"));
 
     KConfig kwinConfig(QStringLiteral("kwinrc"));
     KConfig kwinConfigDefault(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/kdedefaults/kwinrc", KConfig::SimpleConfig);

@@ -14,8 +14,6 @@ const blacklist = {
     "ksmserver ksmserver": [],
     "ksmserver-logout-greeter ksmserver-logout-greeter": [],
 
-    // KDE Plasma splash screen has to be animated only by the login effect.
-    "ksplashqml ksplashqml": [],
 
     "spectacle org.kde.spectacle": ["region-editor"],
 };

@@ -51,7 +51,6 @@
   <listitem><para>Icons: Icons used throughout &plasma; and applications</para></listitem>
   <listitem><para>Cursors: Mouse pointers</para></listitem>
   <listitem><para>Task Switcher: Overlay for switching between open windows, typically invoked with the keyboard shortcut Alt+Tab</para></listitem>
-  <listitem><para>Splash Screen: Loading screen shown during &plasma; startup</para></listitem>
   <listitem><para>Login Screen: Screen with a user selector and password prompt shown when the computer is started up</para></listitem>
   <listitem><para>Lock Screen: Screen with a user password prompt shown when the computer is locked</para></listitem>
   <listitem><para>Wallpaper: A desktop background image</para></listitem>

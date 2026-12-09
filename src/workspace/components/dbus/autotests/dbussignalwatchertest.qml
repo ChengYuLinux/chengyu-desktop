@@ -14,8 +14,8 @@ import org.kde.plasma.workspace.dbus as DBus
 TestCase {
     id: root
 
-    readonly property string service: "org.kde.KSplash"
-    readonly property string path: "/KSplash"
+    readonly property string service: "org.kde.plasma.tests.MockDBusService"
+    readonly property string path: "/MockDBusService"
     readonly property string iface: service
 
     signal pong()

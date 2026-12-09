@@ -10,8 +10,6 @@
 #include "startupfeedback.h"
 // Qt
 #include <QApplication>
-#include <QDBusConnectionInterface>
-#include <QDBusServiceWatcher>
 #include <QFile>
 #include <QSize>
 #include <QStandardPaths>
@@ -67,7 +65,6 @@ StartupFeedbackEffect::StartupFeedbackEffect()
     , m_type(BouncingFeedback)
     , m_cursorSize(24)
     , m_configWatcher(KConfigWatcher::create(KSharedConfig::openConfig("klaunchrc", KConfig::NoGlobals)))
-    , m_splashVisible(false)
 {
 #if KWIN_BUILD_X11
     connect(m_startupInfo, &KStartupInfo::gotNewStartup, this, [](const KStartupInfoId &id, const KStartupInfoData &data) {
@@ -91,17 +88,6 @@ StartupFeedbackEffect::StartupFeedbackEffect()
         reconfigure(ReconfigureAll);
     });
     reconfigure(ReconfigureAll);
-
-    m_splashVisible = QDBusConnection::sessionBus().interface()->isServiceRegistered(QStringLiteral("org.kde.KSplash"));
-    auto serviceWatcher = new QDBusServiceWatcher(QStringLiteral("org.kde.KSplash"), QDBusConnection::sessionBus(), QDBusServiceWatcher::WatchForOwnerChange, this);
-    connect(serviceWatcher, &QDBusServiceWatcher::serviceRegistered, this, [this] {
-        m_splashVisible = true;
-        stop();
-    });
-    connect(serviceWatcher, &QDBusServiceWatcher::serviceUnregistered, this, [this] {
-        m_splashVisible = false;
-        gotRemoveStartup({}); // Start the next feedback
-    });
 }
 
 StartupFeedbackEffect::~StartupFeedbackEffect()
@@ -235,7 +221,7 @@ void StartupFeedbackEffect::gotStartupChange(const QString &id, const QIcon &ico
 
 void StartupFeedbackEffect::start(const Startup &startup)
 {
-    if (m_type == NoFeedback || m_splashVisible || effects->isCursorHidden()) {
+    if (m_type == NoFeedback || effects->isCursorHidden()) {
         return;
     }
 

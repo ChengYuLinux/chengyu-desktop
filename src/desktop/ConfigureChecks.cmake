@@ -13,7 +13,7 @@ endif()
 
 check_function_exists(statvfs HAVE_STATVFS)
 check_include_files(limits.h HAVE_LIMITS_H)
-check_include_files(sys/time.h HAVE_SYS_TIME_H)     # ksmserver, ksplashml, sftp
+check_include_files(sys/time.h HAVE_SYS_TIME_H)     # ksmserver, sftp
 check_include_files("sys/stat.h;sys/vfs.h" HAVE_SYS_VFS_H) # statvfs for plasma/solid
 check_include_files("sys/stat.h;sys/statvfs.h" HAVE_SYS_STATVFS_H) # statvfs for plasma/solid
 check_include_files(sys/param.h HAVE_SYS_PARAM_H)

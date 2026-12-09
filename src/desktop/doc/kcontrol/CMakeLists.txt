@@ -5,7 +5,6 @@ ecm_optional_add_subdirectory(kcmaccess)
 ecm_optional_add_subdirectory(kcm_recentFiles)
 ecm_optional_add_subdirectory(kcmstyle)
 ecm_optional_add_subdirectory(solid-actions)
-ecm_optional_add_subdirectory(splashscreen)
 ecm_optional_add_subdirectory(cookies)
 ecm_optional_add_subdirectory(baloo)
 

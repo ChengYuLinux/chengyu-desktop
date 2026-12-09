@@ -10,10 +10,6 @@ Theme=chengyu-ink-dark
 [plasmarc][Theme]
 name=chengyu-dark-glass
 
-[ksplashrc][KSplash]
-Engine=KSplashQML
-Theme=org.chengyu.desktop
-
 [kwinrc][org.kde.kdecoration2]
 library=org.chengyu.decoration
 theme=Chengyu

@@ -14,6 +14,6 @@ Item {
     DBus.DBusServiceWatcher {
         id: watcher
         busType: DBus.BusType.Session
-        watchedService: "org.kde.KSplash"
+        watchedService: "org.kde.plasma.tests.MockDBusService"
     }
 }

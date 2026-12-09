@@ -179,8 +179,6 @@ def main(prefix):
         colors = colors_source.read_text()
         package = share / "plasma/look-and-feel" / package_id
         shutil.copytree(BASE, package, dirs_exist_ok=True)
-        shutil.copyfile(DEFAULTS / "icons/chengyu-launcher.png",
-                        package / "contents/splash/chengyu-launcher.png")
         metadata = json.loads((BASE / "metadata.json").read_text())
         metadata["KPlugin"].update({"Id": package_id, "Name": f"Chengyu {name}", "Name[zh_CN]": f"澄屿{chinese}"})
         install_text(package / "metadata.json", json.dumps(metadata, ensure_ascii=False, indent=4) + "\n")
