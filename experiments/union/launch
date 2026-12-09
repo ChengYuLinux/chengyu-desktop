@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+import argparse
+import configparser
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+LOCAL = HERE / ".local"
+THEME = "chengyu-dark-glass-preview"
+STYLE_ROOT = Path("/usr/share/union/styles/breeze")
+
+
+def config(path):
+    data = configparser.ConfigParser(interpolation=None, delimiters=("=",))
+    data.optionxform = str
+    with path.open() as source:
+        data.read_file(source)
+    return data
+
+
+def prepare(settings_build):
+    subprocess.run(["cmake", "-S", HERE, "-B", LOCAL / "audit"], check=True)
+    subprocess.run(["cmake", "--build", LOCAL / "audit", "--parallel", "2"], check=True)
+    binary = LOCAL / "bin/chengyu-systemsettings"
+    if settings_build is not None:
+        subprocess.run(["cmake", "--build", settings_build, "--target", "systemsettings", "--parallel", "2"], check=True)
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(settings_build / binary.name, binary)
+    elif not binary.is_file():
+        print("Settings needs the opt-in Chengyu build. See README.md for --settings-build or a private binary.", file=sys.stderr)
+
+
+def stage_theme(directory):
+    subprocess.run([sys.executable, ROOT / "scripts/install-themes.py", directory], check=True)
+    target = directory / "share/union/styles" / THEME
+    shutil.copytree(STYLE_ROOT, target)
+    metadata_path = target / "metadata.json"
+    metadata = json.loads(metadata_path.read_text())
+    metadata.update(name="Chengyu Dark Glass Preview", description="Opt-in Chengyu dark glass controls")
+    metadata_path.write_text(json.dumps(metadata, indent=4) + "\n")
+
+    material = config(ROOT / "defaults/appearance/glass.ini")["Glass"]
+    def color(rgb, opacity):
+        channels = ", ".join(str(channel) for channel in rgb)
+        return f"rgba({channels}, {opacity})"
+
+    tint = [int(channel) for channel in material["Tint"].split(",")]
+    edges = bytes.fromhex(material["EdgeOnDark"])
+    values = {
+        "POPUP": color(tint, material["PopupOpacity"]),
+        "CONTROL": color(tint, material["DialogOpacity"]),
+        "EDGE": color(edges, material["EdgeOpacity"]),
+        "DIVIDER": color(edges, material["DividerOpacity"]),
+        "FOREGROUND": "#" + material["Foreground"],
+        "RADIUS": material["SidebarRadius"],
+        "ROW_RADIUS": material["SidebarRowRadius"],
+    }
+    css = (HERE / "theme.css.in").read_text()
+    for key, value in values.items():
+        css = css.replace(f"@{key}@", value)
+    rules = target / "contents/css"
+    (rules / "chengyu-dark-glass.css").write_text(css)
+    with (rules / "style.css").open("a") as entry:
+        entry.write('\n@import "chengyu-dark-glass.css";\n')
+
+
+def run(args):
+    audit = LOCAL / "audit/libunion-preview-audit.so"
+    if not audit.is_file():
+        raise ValueError("Missing style auditor. Run ./launch prepare first.")
+    if not STYLE_ROOT.is_dir() or Path("/usr/lib/libUnion.so.6").resolve().name != "libUnion.so.6.8.3":
+        raise ValueError(f"Expected the installed Union 6.8.3 library and Breeze CSS at {STYLE_ROOT}.")
+
+    env = dict(os.environ)
+    wayland = Path(env.get("WAYLAND_DISPLAY", "wayland-0"))
+    if not wayland.is_absolute():
+        if not env.get("XDG_RUNTIME_DIR"):
+            raise ValueError("Run from a Wayland session with XDG_RUNTIME_DIR set.")
+        wayland = Path(env["XDG_RUNTIME_DIR"]) / wayland
+    if not wayland.is_socket():
+        raise ValueError(f"Wayland socket is unavailable at {wayland}.")
+
+    prefix = args.prefix.resolve()
+    if args.target == "settings":
+        binary = args.settings_binary or LOCAL / "bin/chengyu-systemsettings"
+        if not binary.is_file():
+            raise ValueError("Provide the opt-in Chengyu System Settings binary with --settings-binary, or run ./launch prepare --settings-build DIR.")
+    else:
+        if not all((prefix / "bin" / name).is_file() for name in ("dolphin", "konsole")):
+            raise ValueError(f"Chengyu application wrappers are missing from {prefix / 'bin'}.")
+        private_binary = prefix / "libexec/chengyu-suite" / args.target
+        binary = private_binary if private_binary.is_file() else Path("/usr/bin") / args.target
+        if not binary.is_file():
+            raise ValueError(f"Chengyu application binary is missing at {binary}.")
+
+    # A portal helper launched by the private bus may still be shutting down.
+    with tempfile.TemporaryDirectory(prefix="chengyu-union-", ignore_cleanup_errors=True) as temp:
+        session = Path(temp)
+        stage_theme(session)
+        for subdir in ("home", "config", "cache", "state", "runtime"):
+            (session / subdir).mkdir(mode=0o700)
+
+        style = ("ChengyuDolphin" if args.target == "dolphin" else "ChengyuTerminal") if args.baseline else "Union"
+        palette = config(session / "share/color-schemes/ChengyuDark.colors")
+        palette["General"]["ColorScheme"] = "ChengyuDark"
+        palette["KDE"].update({
+            "widgetStyle": "Breeze" if args.target == "settings" else style,
+            "unionStyle": THEME,
+            "LookAndFeelPackage": "org.chengyu.desktop",
+        })
+        palette["Icons"] = {"Theme": "chengyu-ink-dark"}
+        with (session / "config/kdeglobals").open("w") as globals_file:
+            palette.write(globals_file, space_around_delimiters=False)
+        (session / "config/plasmarc").write_text("[Theme]\nname=chengyu-dark-glass\n")
+        (session / "config/konsolerc").write_text("[Desktop Entry]\nDefaultProfile=ChengyuGlass.profile\n")
+        (session / "share/konsole/ChengyuGlass.profile").write_bytes((ROOT / "defaults/konsole/ChengyuGlass.profile").read_bytes())
+
+        for key in ("DISPLAY", "WAYLAND_SOCKET", "SESSION_MANAGER", "DBUS_SESSION_BUS_ADDRESS", "LD_PRELOAD",
+                    "QT_QUICK_CONTROLS_CONF", "QT_QUICK_CONTROLS_STYLE", "QT_QUICK_CONTROLS_FALLBACK_STYLE",
+                    "QT_STYLE_OVERRIDE", "CHENGYU_SESSION", "CHENGYU_EXPERIMENT_USE_UNION", "XAUTHORITY"):
+            env.pop(key, None)
+        env.update(
+            HOME=str(session / "home"),
+            HISTFILE=str(session / "home/.bash_history"),
+            XDG_CONFIG_HOME=str(session / "config"),
+            XDG_CONFIG_DIRS="/etc/xdg",
+            XDG_CACHE_HOME=str(session / "cache"),
+            XDG_STATE_HOME=str(session / "state"),
+            XDG_DATA_HOME=str(session / "share"),
+            XDG_DATA_DIRS=f"{prefix}/share:/usr/local/share:/usr/share",
+            XDG_RUNTIME_DIR=str(session / "runtime"),
+            XDG_SESSION_TYPE="wayland",
+            XDG_CURRENT_DESKTOP="KDE",
+            WAYLAND_DISPLAY=str(wayland),
+            QT_QPA_PLATFORM="wayland",
+            QT_QPA_PLATFORMTHEME="kde",
+            QT_PLUGIN_PATH=str(prefix / "lib/plugins"),
+            QML_IMPORT_PATH=str(prefix / "lib/qml"),
+            QML2_IMPORT_PATH=str(prefix / "lib/qml"),
+            CHENGYU_PREFIX=str(prefix),
+        )
+        target_env = {
+            "LD_PRELOAD": str(audit),
+            "CHENGYU_UNION_TARGET": args.target,
+            "CHENGYU_UNION_BASELINE": "1" if args.baseline else "0",
+            "CHENGYU_UNION_RESULT": str(session / "style-result"),
+        }
+        if args.capture:
+            target_env["CHENGYU_UNION_CAPTURE"] = str(args.capture.resolve())
+
+        command = [str(binary.resolve())]
+        if args.target == "settings" or args.baseline:
+            env["CHENGYU_SESSION"] = "1"
+        if args.target == "settings":
+            if not args.baseline:
+                env["CHENGYU_EXPERIMENT_USE_UNION"] = "1"
+        else:
+            env["QT_STYLE_OVERRIDE"] = style
+            command += ["-style", style]
+            if args.target == "konsole":
+                command += ["--separate", "-p", "ColorScheme=chengyu-dark-glass"]
+            else:
+                command += ["--new-window"]
+        command += args.application_args
+        assignments = [f"{key}={value}" for key, value in target_env.items()]
+        result = subprocess.run(["dbus-run-session", "--", "env", *assignments, *command], env=env, cwd=session / "home")
+        if result.returncode == 0 and not (session / "style-result").is_file():
+            raise ValueError("The target exited before confirming the active style.")
+        return result.returncode
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Run an isolated Chengyu Dark Glass Union 6.8.3 preview",
+                                     epilog="Pass application arguments after -- (for example: settings -- kcm_kwinoptions).")
+    parser.add_argument("target", choices=("prepare", "settings", "dolphin", "konsole"))
+    parser.add_argument("--baseline", action="store_true", help="compare with ordinary Chengyu style in the same isolation")
+    parser.add_argument("--prefix", type=Path, default=Path("/opt/chengyu-desktop"))
+    parser.add_argument("--settings-binary", type=Path, help="private Chengyu Settings binary with the opt-in selector")
+    parser.add_argument("--settings-build", type=Path, help="existing Chengyu Settings CMake build to build and copy with prepare")
+    parser.add_argument("--capture", type=Path, help="save the visible client window to a PNG and exit")
+    options = sys.argv[1:]
+    separator = options.index("--") if "--" in options else len(options)
+    args = parser.parse_args(options[:separator])
+    args.application_args = options[separator + 1:]
+    if args.target == "prepare":
+        prepare(args.settings_build)
+        return 0
+    return run(args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Union preview: {error}")

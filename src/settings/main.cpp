@@ -53,7 +53,9 @@ int main(int argc, char *argv[])
 
     QApplication application(argc, argv);
     QApplication::setStyle(Chengyu::createAppearanceStyle(Chengyu::Application::Settings));
-    QQuickStyle::setStyle(QStringLiteral("Chengyu"));
+    QQuickStyle::setStyle(qEnvironmentVariableIntValue("CHENGYU_EXPERIMENT_USE_UNION") == 1
+                              ? QStringLiteral("org.kde.union")
+                              : QStringLiteral("Chengyu"));
     // The ki18n application domain must be set before we make any i18n() calls.
     KLocalizedString::setApplicationDomain(QByteArrayLiteral("systemsettings"));
 
