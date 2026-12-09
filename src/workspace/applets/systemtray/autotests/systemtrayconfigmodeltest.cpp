@@ -38,6 +38,8 @@ private Q_SLOTS:
     void testSourceRowsMoved();
     void testDataChangedWithoutOrderRoles();
     void testMoveWithDuplicateItemIds();
+    void testUnrankedDuplicateAfterRemoval();
+    void testManualOrderItemIdReads();
 };
 
 QStringList SystemTrayConfigModelTest::rows(const SystemTrayConfigModel &model)
@@ -395,6 +397,46 @@ void SystemTrayConfigModelTest::testMoveWithDuplicateItemIds()
     QCOMPARE(moveSpy.count(), 1);
     QCOMPARE(orderSpy.count(), 1);
     QCOMPARE(layoutSpy.count(), 0);
+}
+
+void SystemTrayConfigModelTest::testUnrankedDuplicateAfterRemoval()
+{
+    MockTrayModel source({
+        {u"dup"_s, u"ApplicationStatus"_s, u"First"_s},
+        {u"dup"_s, u"Hardware"_s, u"Second"_s},
+        {u"other"_s, u"ApplicationStatus"_s, u"Other"_s},
+    });
+    SystemTrayConfigModel model;
+    model.setSourceModel(&source);
+    model.setGroupedByCategory(false);
+    model.setOrder({u"dup"_s});
+    QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    QSignalSpy resetSpy(&model, &QAbstractItemModel::modelReset);
+    QCOMPARE(names(model), (QStringList{u"First"_s, u"Other"_s, u"Second"_s}));
+
+    QPersistentModelIndex second(model.index(2, 0));
+    source.remove(0);
+    QCOMPARE(names(model), (QStringList{u"Second"_s, u"Other"_s}));
+    QCOMPARE(second.row(), 0);
+    QCOMPARE(resetSpy.count(), 0);
+}
+
+void SystemTrayConfigModelTest::testManualOrderItemIdReads()
+{
+    for (const int count : {128, 512}) {
+        MockTrayModel source(MockTrayModel::uniqueItems(count));
+        SystemTrayConfigModel model;
+        model.setSourceModel(&source);
+        model.setGroupedByCategory(false);
+        source.takeItemIdReads();
+
+        const QStringList order = MockTrayModel::reverseOrder(count);
+        model.setOrder(order);
+        // One pass collects eligible rows and one assigns occurrence ranks.
+        const int reads = source.takeItemIdReads();
+        QVERIFY2(reads <= 2 * count, qPrintable(QStringLiteral("%1 ItemId reads for %2 rows").arg(reads).arg(count)));
+        QCOMPARE(rows(model), order);
+    }
 }
 
 QTEST_MAIN(SystemTrayConfigModelTest)

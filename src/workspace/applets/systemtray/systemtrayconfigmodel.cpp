@@ -5,7 +5,6 @@
 */
 
 #include "systemtrayconfigmodel.h"
-#include "sortedsystemtraymodel.h"
 #include "systemtraymodel.h"
 
 #include <algorithm>
@@ -110,15 +109,14 @@ QHash<int, QByteArray> SystemTrayConfigModel::roleNames() const
 
 QStringList SystemTrayConfigModel::order() const
 {
-    return m_order;
+    return m_itemOrder.order();
 }
 
 void SystemTrayConfigModel::setOrder(const QStringList &order)
 {
-    if (order == m_order) {
+    if (!m_itemOrder.setOrder(order)) {
         return;
     }
-    m_order = order;
     update();
     Q_EMIT orderChanged();
 }
@@ -207,11 +205,12 @@ QList<QPersistentModelIndex> SystemTrayConfigModel::sortedEntries(int excludeFir
         }
     }
 
-    std::stable_sort(entries.begin(), entries.end(), [this](const QPersistentModelIndex &left, const QPersistentModelIndex &right) {
+    const auto ranks = isGroupedByCategory() ? SystemTrayItemOrder::SourceRanks{} : m_itemOrder.rankRows(m_sourceModel);
+    std::stable_sort(entries.begin(), entries.end(), [this, &ranks](const QPersistentModelIndex &left, const QPersistentModelIndex &right) {
         if (isGroupedByCategory()) {
             return SortedSystemTrayModel::compareByCategory(left, right) < 0;
         }
-        return SortedSystemTrayModel::compare(left, right, m_order) < 0;
+        return SortedSystemTrayModel::compare(left, right, ranks.values) < 0;
     });
 
     return entries;
@@ -281,7 +280,7 @@ QStringList SystemTrayConfigModel::mergedOrder() const
 
     QStringList order;
     auto next = shown.cbegin();
-    for (const QString &itemId : m_order) {
+    for (const QString &itemId : m_itemOrder.order()) {
         if (remaining.value(itemId) > 0) {
             --remaining[itemId];
             order.append(*next++);

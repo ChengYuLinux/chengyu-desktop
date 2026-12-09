@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "sortedsystemtraymodel.h"
+
 #include <QAbstractListModel>
 #include <QPersistentModelIndex>
 #include <QPointer>
@@ -53,7 +55,7 @@ private:
 
     QPointer<QAbstractItemModel> m_sourceModel;
     QList<QPersistentModelIndex> m_rows;
-    QStringList m_order;
+    SystemTrayItemOrder m_itemOrder;
     bool m_groupedByCategory = true;
     QString m_filterText;
 };

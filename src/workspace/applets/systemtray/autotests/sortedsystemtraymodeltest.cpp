@@ -4,7 +4,9 @@
     SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 */
 
+#include <QAbstractItemModelTester>
 #include <QFile>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -40,6 +42,8 @@ private Q_SLOTS:
     void testCustomOrderIgnoredWhenGrouped();
     void testPreviewDiscardsOnClose();
     void testAppliedPreviewReloadsAfterRestart();
+    void testDuplicateRanksAfterSourceChanges();
+    void testManualOrderItemIdReads();
 };
 
 void SortedSystemTrayModelTest::init()
@@ -276,6 +280,71 @@ void SortedSystemTrayModelTest::testAppliedPreviewReloadsAfterRestart()
     QCOMPARE(settings.itemOrder(), manual);
     source.append(temporary);
     QCOMPARE(itemIds(proxy), manual);
+}
+
+void SortedSystemTrayModelTest::testDuplicateRanksAfterSourceChanges()
+{
+    SystemTraySettings settings(m_config);
+    MockTrayModel source({
+        {u"dup"_s, u"ApplicationStatus"_s, u"First"_s},
+        {u"dup"_s, u"ApplicationStatus"_s, u"Second"_s},
+        {u"listed"_s, u"ApplicationStatus"_s, u"Listed"_s},
+        {u"dup"_s, u"Hardware"_s, u"Third"_s},
+        {u"other"_s, u"ApplicationStatus"_s, u"Other"_s},
+    });
+    SortedSystemTrayModel proxy(&settings);
+    proxy.setSourceModel(&source);
+    QAbstractItemModelTester tester(&proxy, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    QSignalSpy resetSpy(&proxy, &QAbstractItemModel::modelReset);
+    QSignalSpy layoutSpy(&proxy, &QAbstractItemModel::layoutChanged);
+
+    const auto names = [&proxy]() {
+        QStringList result;
+        for (int row = 0; row < proxy.rowCount(); ++row) {
+            result.append(proxy.index(row, 0).data().toString());
+        }
+        return result;
+    };
+
+    QObject editor;
+    proxy.previewOrder(&editor, {u"dup"_s, u"listed"_s, u"dup"_s});
+    QCOMPARE(names(), (QStringList{u"First"_s, u"Listed"_s, u"Second"_s, u"Other"_s, u"Third"_s}));
+    QCOMPARE(layoutSpy.count(), 1);
+    QCOMPARE(layoutSpy.takeFirst().at(1).value<QAbstractItemModel::LayoutChangeHint>(), QAbstractItemModel::VerticalSortHint);
+
+    QPersistentModelIndex second(proxy.index(2, 0));
+    source.insert(0, {u"dup"_s, u"Hardware"_s, u"Inserted"_s});
+    QCOMPARE(names(), (QStringList{u"Inserted"_s, u"Listed"_s, u"First"_s, u"Other"_s, u"Second"_s, u"Third"_s}));
+    QCOMPARE(second.data().toString(), u"Second"_s);
+
+    source.remove(0);
+    QCOMPARE(names(), (QStringList{u"First"_s, u"Listed"_s, u"Second"_s, u"Other"_s, u"Third"_s}));
+    QCOMPARE(second.row(), 2);
+
+    source.setItemId(0, u"unlisted"_s);
+    QCOMPARE(names(), (QStringList{u"Second"_s, u"Listed"_s, u"Third"_s, u"First"_s, u"Other"_s}));
+    QCOMPARE(second.row(), 0);
+    QCOMPARE(resetSpy.count(), 0);
+}
+
+void SortedSystemTrayModelTest::testManualOrderItemIdReads()
+{
+    for (const int count : {128, 512}) {
+        MockTrayModel source(MockTrayModel::uniqueItems(count));
+        SortedSystemTrayModel proxy(nullptr);
+        proxy.setSourceModel(&source);
+        QCOMPARE(proxy.rowCount(), count);
+        source.takeItemIdReads();
+
+        QObject editor;
+        const QStringList order = MockTrayModel::reverseOrder(count);
+        proxy.previewOrder(&editor, order);
+        // Measure the sort itself. Reading proxy rows for the assertion below
+        // would also read ItemId, so do it after taking the count.
+        const int reads = source.takeItemIdReads();
+        QVERIFY2(reads <= count, qPrintable(QStringLiteral("%1 ItemId reads for %2 rows").arg(reads).arg(count)));
+        QCOMPARE(itemIds(proxy), order);
+    }
 }
 
 QTEST_MAIN(SortedSystemTrayModelTest)

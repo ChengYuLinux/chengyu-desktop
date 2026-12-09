@@ -7,6 +7,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <utility>
 
 #include "../systemtraymodel.h"
 
@@ -26,9 +27,45 @@ public:
 
     void append(const Item &item)
     {
-        beginInsertRows(QModelIndex(), m_items.size(), m_items.size());
-        m_items.append(item);
+        insert(m_items.size(), item);
+    }
+
+    void insert(int row, const Item &item)
+    {
+        beginInsertRows(QModelIndex(), row, row);
+        m_items.insert(row, item);
         endInsertRows();
+    }
+
+    void setItemId(int row, const QString &id)
+    {
+        m_items[row].itemId = id;
+        Q_EMIT dataChanged(index(row, 0), index(row, 0), {static_cast<int>(BaseModel::BaseRole::ItemId)});
+    }
+
+    int takeItemIdReads() const
+    {
+        return std::exchange(m_itemIdReads, 0);
+    }
+
+    static QList<Item> uniqueItems(int count)
+    {
+        QList<Item> items;
+        items.reserve(count);
+        for (int row = 0; row < count; ++row) {
+            items.append({QString::number(row), QStringLiteral("ApplicationStatus"), QString::number(row)});
+        }
+        return items;
+    }
+
+    static QStringList reverseOrder(int count)
+    {
+        QStringList order;
+        order.reserve(count);
+        for (int row = count - 1; row >= 0; --row) {
+            order.append(QString::number(row));
+        }
+        return order;
     }
 
     void remove(int row)
@@ -66,6 +103,7 @@ public:
         case Qt::DisplayRole:
             return item.name.isEmpty() ? item.itemId : item.name;
         case static_cast<int>(BaseModel::BaseRole::ItemId):
+            ++m_itemIdReads;
             return item.itemId;
         case static_cast<int>(BaseModel::BaseRole::Category):
             return item.category;
@@ -85,4 +123,5 @@ public:
 
 private:
     QList<Item> m_items;
+    mutable int m_itemIdReads = 0;
 };

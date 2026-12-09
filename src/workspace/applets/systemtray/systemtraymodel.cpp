@@ -423,21 +423,49 @@ QHash<int, QByteArray> StatusNotifierModel::roleNames() const
 void StatusNotifierModel::addSource(const QString &source)
 {
     StatusNotifierItemSource *sni = m_sniHost->itemForService(source);
-    connect(sni, &StatusNotifierItemSource::dataUpdated, this, [=, this]() {
-        dataUpdated(source);
+    if (!sni) {
+        return;
+    }
+    connect(sni, &StatusNotifierItemSource::dataUpdated, this, [this, source](StatusNotifierItemSource::Changes changes) {
+        using Change = StatusNotifierItemSource::Change;
+        QList<int> roles;
+        if (changes.testFlag(Change::Status)) {
+            roles.append({static_cast<int>(BaseRole::Status), static_cast<int>(Role::Status)});
+        }
+        if (changes.testFlag(Change::Icons)) {
+            roles.append({Qt::DecorationRole, static_cast<int>(Role::Icon), static_cast<int>(Role::IconName),
+                          static_cast<int>(Role::AttentionIcon), static_cast<int>(Role::AttentionIconName), static_cast<int>(Role::OverlayIconName)});
+        }
+        if (changes.testFlag(Change::Details)) {
+            roles.append({static_cast<int>(Role::AttentionMovieName), static_cast<int>(Role::IconThemePath), static_cast<int>(Role::ItemIsMenu),
+                          static_cast<int>(Role::ToolTipSubTitle), static_cast<int>(Role::ToolTipTitle), static_cast<int>(Role::WindowId)});
+        }
+        if (changes.testFlag(Change::Title)) {
+            roles.append({Qt::DisplayRole, static_cast<int>(Role::Title)});
+        }
+        if (changes.testFlag(Change::Id)) {
+            roles.append({static_cast<int>(BaseRole::ItemId), static_cast<int>(Role::Id)});
+        }
+        if (changes.testFlag(Change::Category)) {
+            roles.append({static_cast<int>(BaseRole::Category), static_cast<int>(Role::Category)});
+        }
+        if (changes.testAnyFlags(Change::Id | Change::Status)) {
+            roles.append(static_cast<int>(BaseRole::EffectiveStatus));
+        }
+        dataUpdated(source, roles);
     });
 
-    auto insertRow = [this, source]() {
-        int count = rowCount();
-        beginInsertRows(QModelIndex(), count, count);
+    const auto insertRow = [this, source]() {
+        const int position = rowCount();
+        beginInsertRows(QModelIndex(), position, position);
         m_items.append(source);
         endInsertRows();
     };
 
-    if (!sni->isValid() || !sni->id().isEmpty()) {
+    if (sni->propertiesAreReady()) {
         insertRow();
     } else {
-        connect(sni, &StatusNotifierItemSource::dataUpdated, this, insertRow, Qt::SingleShotConnection);
+        connect(sni, &StatusNotifierItemSource::propertiesReady, this, insertRow, Qt::SingleShotConnection);
     }
 }
 
@@ -451,12 +479,12 @@ void StatusNotifierModel::removeSource(const QString &source)
     }
 }
 
-void StatusNotifierModel::dataUpdated(const QString &sourceName)
+void StatusNotifierModel::dataUpdated(const QString &sourceName, const QList<int> &roles)
 {
     int idx = indexOfSource(sourceName);
 
     if (idx >= 0) {
-        Q_EMIT dataChanged(index(idx, 0), index(idx, 0));
+        Q_EMIT dataChanged(index(idx, 0), index(idx, 0), roles);
     }
 }
 
