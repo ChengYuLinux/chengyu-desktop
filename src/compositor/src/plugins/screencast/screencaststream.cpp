@@ -128,6 +128,7 @@ void ScreenCastStream::onStreamStateChanged(pw_stream_state old, pw_stream_state
 
     switch (state) {
     case PW_STREAM_STATE_ERROR:
+        m_bufferRetryTimer.stop();
         qCWarning(KWIN_SCREENCAST) << objectName() << "Stream error: " << error_message;
         break;
     case PW_STREAM_STATE_PAUSED:
@@ -137,6 +138,8 @@ void ScreenCastStream::onStreamStateChanged(pw_stream_state old, pw_stream_state
         }
         m_vsync->disarm();
         m_pendingContents = Contents();
+        m_bufferRetryTimer.stop();
+        m_bufferWait.reset();
         m_source->pause();
         break;
     case PW_STREAM_STATE_STREAMING:
@@ -374,6 +377,12 @@ ScreenCastStream::ScreenCastStream(ScreenCastSource *source, std::shared_ptr<Pip
         _this->onStreamParamChanged(id, param);
     };
 
+    m_bufferRetryTimer.setSingleShot(true);
+    connect(&m_bufferRetryTimer, &QTimer::timeout, this, [this]() {
+        if (!m_closed && !m_captureStopPending && pw_stream_get_state(m_pwStream, nullptr) == PW_STREAM_STATE_STREAMING) {
+            m_vsync->arm(std::chrono::steady_clock::now().time_since_epoch());
+        }
+    });
     m_vsync->setRefreshRate(framerate());
     connect(m_vsync.get(), &VsyncSource::vblankOccurred, this, [this](std::chrono::nanoseconds timestamp) {
         record(timestamp, std::exchange(m_pendingContents, Contents{}));
@@ -498,6 +507,7 @@ void ScreenCastStream::close()
 
     m_closed = true;
     m_vsync->disarm();
+    m_bufferRetryTimer.stop();
 
     disconnect(m_cursor.changedConnection);
     m_cursor.changedConnection = {};
@@ -515,6 +525,7 @@ void ScreenCastStream::stopAfterCaptureFailure(const QString &errorMessage)
         return;
     }
     m_captureStopPending = true;
+    m_bufferRetryTimer.stop();
     qCWarning(KWIN_SCREENCAST) << objectName() << errorMessage;
     m_vsync->disarm();
     m_pendingContents = {};
@@ -549,8 +560,9 @@ void ScreenCastStream::scheduleRecord(Contents contents)
     }
 
     m_pendingContents |= contents;
-
-    m_vsync->arm(std::chrono::steady_clock::now().time_since_epoch());
+    if (!m_bufferRetryTimer.isActive()) {
+        m_vsync->arm(std::chrono::steady_clock::now().time_since_epoch());
+    }
 }
 
 pw_buffer *ScreenCastStream::dequeueBuffer()
@@ -583,36 +595,44 @@ pw_buffer *ScreenCastStream::dequeueBuffer()
         return pwBuffer;
     }
 
-    // If we do not have a usable dequeued buffer, fetch a new one from the stream
-    pw_buffer *pwBuffer = pw_stream_dequeue_buffer(m_pwStream);
-    if (!pwBuffer) {
-        return nullptr;
-    }
-
-    if (!pwBuffer->user_data) {
-        qCWarning(KWIN_SCREENCAST) << objectName() << "Received stream buffer that does not contain user data";
-        pw_stream_return_buffer(m_pwStream, pwBuffer);
-        stopAfterCaptureFailure(i18n("Failed to initialize the PipeWire capture buffer"));
-        return nullptr;
-    }
-
-    if (!isBufferUsable(pwBuffer)) {
+    // Hold buffers whose release fences are pending and try any other
+    // buffers already returned by the consumer before deferring the frame.
+    while (pw_buffer *pwBuffer = pw_stream_dequeue_buffer(m_pwStream)) {
+        if (!pwBuffer->user_data) {
+            qCWarning(KWIN_SCREENCAST) << objectName() << "Received stream buffer that does not contain user data";
+            pw_stream_return_buffer(m_pwStream, pwBuffer);
+            stopAfterCaptureFailure(i18n("Failed to initialize the PipeWire capture buffer"));
+            return nullptr;
+        }
+        if (isBufferUsable(pwBuffer)) {
+            return pwBuffer;
+        }
         m_dequeuedBuffers.append(pwBuffer);
-        return nullptr;
     }
 
-    return pwBuffer;
+    return nullptr;
 }
 
 void ScreenCastStream::record(std::chrono::nanoseconds timestamp, Contents contents)
 {
-    if (m_closed || m_captureStopPending) {
+    if (m_closed || m_captureStopPending || contents == Contents{}) {
         return;
     }
     struct pw_buffer *pwBuffer = dequeueBuffer();
     if (!pwBuffer) {
+        if (!m_captureStopPending && !m_dequeuedBuffers.isEmpty()) {
+            if (const auto delay = m_bufferWait.retryDelay()) {
+                m_pendingContents |= contents;
+                m_bufferRetryTimer.start(*delay);
+            } else {
+                stopAfterCaptureFailure(i18n("Timed out waiting for a PipeWire buffer release fence"));
+            }
+        } else {
+            m_bufferWait.reset();
+        }
         return;
     }
+    m_bufferWait.reset();
 
     m_source->setNextPresentationTimestamp(timestamp, framerate());
 

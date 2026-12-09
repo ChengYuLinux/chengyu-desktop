@@ -9,6 +9,7 @@
 #pragma once
 
 #include "core/drm_formats.h"
+#include "screencastbufferwait.h"
 #include "utils/damagejournal.h"
 #include "utils/vsyncsource.h"
 #include "wayland/screencast_v1.h"
@@ -145,6 +146,8 @@ private:
     std::unique_ptr<VsyncSource> m_vsync;
     Contents m_pendingContents = Content::None;
     QList<pw_buffer *> m_dequeuedBuffers;
+    QTimer m_bufferRetryTimer;
+    ScreenCastBufferWait m_bufferWait;
 
     QList<ScreenCastBuffer *> m_allBuffers;
     DamageJournal m_damageJournal;
