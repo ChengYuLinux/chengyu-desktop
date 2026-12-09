@@ -83,7 +83,7 @@ static void configureDisconnectMode()
 int main(int argc, char *argv[])
 {
     int readyPipe[2];
-    if (pipe(readyPipe) != 0) {
+    if (pipe2(readyPipe, O_CLOEXEC) != 0) {
         qCWarning(KDED) << "Could not create the startup pipe";
         return 1;
     }

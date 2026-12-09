@@ -53,3 +53,16 @@
    }
  
    return true;
+--- a/xsettingsd.cc
++++ b/xsettingsd.cc
+@@ -98,6 +98,10 @@
+ 
+   signal(SIGHUP, HandleSignal);
+ 
++  // The private KDED module gates the first X11 clients on selection readiness.
++  fputs("ready\n", stdout);
++  fflush(stdout);
++
+   manager.RunEventLoop();
+   return 0;
+ }

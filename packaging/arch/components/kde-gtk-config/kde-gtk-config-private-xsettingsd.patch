@@ -1,20 +1,43 @@
 --- a/kded/config_editor/xsettings.cpp
 +++ b/kded/config_editor/xsettings.cpp
-@@ -5,6 +5,7 @@
+@@ -5,19 +5,29 @@
  
  #include <unistd.h>
  
-+#include <QCoreApplication>
++#include <QDeadlineTimer>
++#include <QElapsedTimer>
++#include <QFileInfo>
++#include <QPointer>
  #include <QDir>
  #include <QProcess>
  #include <QRegularExpression>
-@@ -43,19 +44,10 @@
++#include <QSaveFile>
+ #include <QStandardPaths>
++#include <QTimer>
+ 
+ #include <csignal>
+-#include <glib.h>
+ 
+ #include "config_editor/utils.h"
+ 
+ namespace
+ {
+-constinit unsigned s_applyId = 0;
++constexpr int s_startupTimeout = 2000;
++
++QString configFilePath()
++{
++    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/xsettingsd/xsettingsd.conf");
++}
+ 
+ void replaceValueInXSettingsdContents(QString &xSettingsdContents, const QString &paramName, const QVariant &paramValue)
+ {
+@@ -43,70 +53,155 @@
      }
  }
  
 -pid_t pidOfXSettingsd()
-+QProcess *xSettingsDaemon()
- {
+-{
 -    QProcess pgrep;
 -    pgrep.start(QStringLiteral("pgrep"),
 -                QStringList{
@@ -26,25 +49,223 @@
 -    pgrep.waitForFinished();
 -    QString xsettingsdPid = QString(pgrep.readAllStandardOutput()).remove('\n');
 -    return xsettingsdPid.toInt();
-+    static auto *process = new QProcess(QCoreApplication::instance());
-+    return process;
- }
- 
- #if GLIB_CHECK_VERSION(2, 74, 0)
-@@ -65,11 +57,11 @@
- #endif
- reloadXSettingsd(void *)
- {
+-}
+-
+-#if GLIB_CHECK_VERSION(2, 74, 0)
+-void
+-#else
+-int
+-#endif
+-reloadXSettingsd(void *)
+-{
 -    pid_t xSettingsdPid = pidOfXSettingsd();
 -    if (xSettingsdPid == 0) {
 -        QProcess::startDetached(QStandardPaths::findExecutable(QStringLiteral("xsettingsd")), QStringList());
 -    } else {
 -        kill(xSettingsdPid, SIGHUP);
-+    QProcess *process = xSettingsDaemon();
-+    if (process->state() == QProcess::NotRunning) {
-+        process->start(QStringLiteral("/usr/lib/chengyu/xsettingsd"), QStringList());
-+    } else if (process->state() == QProcess::Running) {
-+        kill(process->processId(), SIGHUP);
-     }
+-    }
+-
+-    s_applyId = 0;
+-#if !GLIB_CHECK_VERSION(2, 74, 0)
+-    return G_SOURCE_REMOVE;
+-#endif
+-}
+-
++class XSettingsDaemon : public QObject
++{
++public:
++    explicit XSettingsDaemon(QObject *parent)
++        : QObject(parent)
++    {
++        m_process.setProgram(QStringLiteral("/usr/lib/chengyu/xsettingsd"));
++        m_process.setArguments({QStringLiteral("-c"), configFilePath()});
++        m_process.setProcessChannelMode(QProcess::ForwardedErrorChannel);
++
++        m_startupTimer.setSingleShot(true);
++        m_retryTimer.setSingleShot(true);
++        m_reloadTimer.setSingleShot(true);
++        connect(&m_startupTimer, &QTimer::timeout, this, &XSettingsDaemon::startupTimedOut);
++        connect(&m_retryTimer, &QTimer::timeout, this, &XSettingsDaemon::start);
++        connect(&m_reloadTimer, &QTimer::timeout, this, &XSettingsDaemon::reloadIfReady);
++        connect(&m_process, &QProcess::readyReadStandardOutput, this, &XSettingsDaemon::checkReadiness);
++        connect(&m_process, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus status) {
++            m_startupTimer.stop();
++            if (m_ready && m_uptime.hasExpired(5000)) {
++                m_retries = 0;
++            }
++            m_ready = false;
++            if (status == QProcess::CrashExit || exitCode != 0) {
++                scheduleRetry();
++            } else {
++                // The helper yields when another XSettings manager takes ownership.
++                m_retryTimer.stop();
++            }
++        });
++        connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
++            if (error == QProcess::FailedToStart) {
++                m_startupTimer.stop();
++                scheduleRetry();
++            }
++        });
++    }
++
++    void startBeforeClients()
++    {
++        // KWin releases ordinary XWayland clients after this KDED finishes
++        // loading its modules. Give the private selection owner a bounded
++        // startup window on KDED's independent process.
++        const QDeadlineTimer deadline(s_startupTimeout);
++        start();
++        while (!m_ready && m_process.state() != QProcess::NotRunning && !deadline.hasExpired()) {
++            if (!m_process.waitForReadyRead(deadline.remainingTime())) {
++                break;
++            }
++        }
++        if (!m_ready && m_process.state() != QProcess::NotRunning) {
++            startupTimedOut();
++        }
++    }
++
++    void scheduleReload()
++    {
++        m_reloadPending = true;
++        m_reloadTimer.start(100);
++    }
++
++private:
++    void start()
++    {
++        m_process.start();
++        if (m_process.state() != QProcess::NotRunning) {
++            m_startupTimer.start(s_startupTimeout);
++        }
++    }
++
++    void startupTimedOut()
++    {
++        if (!m_ready && m_process.state() != QProcess::NotRunning) {
++            qWarning("Timed out waiting for the XSettings selection owner");
++            m_startupTimer.stop();
++            m_process.kill();
++        }
++    }
++
++    void checkReadiness()
++    {
++        if (m_process.canReadLine() && m_process.readLine() == "ready\n") {
++            m_ready = true;
++            m_uptime.start();
++            m_startupTimer.stop();
++            if (!m_reloadTimer.isActive()) {
++                reloadIfReady();
++            }
++        }
++    }
++
++    void reloadIfReady()
++    {
++        if (m_ready && m_reloadPending && m_process.state() == QProcess::Running) {
++            m_reloadPending = false;
++            kill(m_process.processId(), SIGHUP);
++        }
++    }
++
++    void scheduleRetry()
++    {
++        constexpr int maxRetries = 3;
++        if (m_retries < maxRetries) {
++            m_retryTimer.start(250 << m_retries);
++            ++m_retries;
++        } else {
++            qWarning("Giving up restarting the XSettings selection owner");
++        }
++    }
++
++    QProcess m_process;
++    QTimer m_startupTimer;
++    QTimer m_retryTimer;
++    QTimer m_reloadTimer;
++    QElapsedTimer m_uptime;
++    int m_retries = 0;
++    bool m_ready = false;
++    bool m_reloadPending = false;
++};
++
++QPointer<XSettingsDaemon> s_daemon;
+ }
  
-     s_applyId = 0;
+ namespace XSettingsEditor
+ {
+ 
++void startDaemon(QObject *parent)
++{
++    if (!s_daemon) {
++        s_daemon = new XSettingsDaemon(parent);
++        s_daemon->startBeforeClients();
++    }
++}
++
+ void setValue(const QString &paramName, const QVariant &paramValue)
+ {
+-    QString configLocation = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+-
+-    QDir xsettingsdPath = configLocation + QStringLiteral("/xsettingsd");
+-    if (!xsettingsdPath.exists()) {
+-        xsettingsdPath.mkpath(QStringLiteral("."));
+-    }
+-
+-    QString xSettingsdConfigPath = xsettingsdPath.path() + QStringLiteral("/xsettingsd.conf");
+-
+-    QFile xSettingsdConfig(xSettingsdConfigPath);
+-    QString xSettingsdConfigContents = Utils::readFileContents(xSettingsdConfig);
+-    replaceValueInXSettingsdContents(xSettingsdConfigContents, paramName, paramValue);
+-    xSettingsdConfig.remove();
+-    xSettingsdConfig.open(QIODevice::WriteOnly | QIODevice::Text);
+-    xSettingsdConfig.write(xSettingsdConfigContents.toUtf8());
+-
+-    if (s_applyId == 0) {
+-#if GLIB_CHECK_VERSION(2, 74, 0)
+-        s_applyId = g_timeout_add_once(100, reloadXSettingsd, nullptr);
+-#else
+-        s_applyId = g_timeout_add(100, reloadXSettingsd, nullptr);
+-#endif
++    const QString path = configFilePath();
++    const QDir configDirectory = QFileInfo(path).dir();
++    if (!configDirectory.exists() && !configDirectory.mkpath(QStringLiteral("."))) {
++        return;
++    }
++
++    QFile input(path);
++    QString contents = Utils::readFileContents(input);
++    replaceValueInXSettingsdContents(contents, paramName, paramValue);
++    QSaveFile output(path);
++    const auto data = contents.toUtf8();
++    if (output.open(QIODevice::WriteOnly | QIODevice::Text) && output.write(data) == data.size() && output.commit() && s_daemon) {
++        s_daemon->scheduleReload();
+     }
+ }
+ 
+--- a/kded/config_editor/xsettings.h
++++ b/kded/config_editor/xsettings.h
+@@ -6,8 +6,11 @@
+ #include <QString>
+ #include <QVariant>
+ 
++class QObject;
++
+ namespace XSettingsEditor
+ {
++void startDaemon(QObject *parent);
+ void setValue(const QString &paramName, const QVariant &paramValue);
+ void unsetValue(const QString &paramName);
+ }
+--- a/kded-xsettingsd/gtkconfig-xsettings.cpp
++++ b/kded-xsettingsd/gtkconfig-xsettings.cpp
+@@ -39,6 +39,7 @@
+     connect(kwinConfigWatcher.data(), &KConfigWatcher::configChanged, this, &GtkConfigXSettings::onKWinSettingsChange);
+     connect(kcminputConfigWatcher.data(), &KConfigWatcher::configChanged, this, &GtkConfigXSettings::onKCMInputSettingsChange);
+     applyAllSettings();
++    XSettingsEditor::startDaemon(this);
+ }
+ 
+ void GtkConfigXSettings::setGtk2Theme(const QString &themeName, const bool preferDarkTheme) const
