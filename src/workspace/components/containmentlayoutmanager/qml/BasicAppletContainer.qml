@@ -37,17 +37,48 @@ ContainmentLayoutManager.AppletContainer {
             editMode = false;
         }
     }
-    readonly property Item sizeHintItem: applet && applet.preferredRepresentation !== applet.fullRepresentation && applet.compactRepresentationItem
-        ? applet.compactRepresentationItem : applet
-    readonly property int horizontalPadding: leftPadding + rightPadding
-    readonly property int verticalPadding: topPadding + bottomPadding
+    Layout.minimumWidth: {
+        if (!applet) {
+            return leftPadding + rightPadding;
+        }
 
-    Layout.minimumWidth: (sizeHintItem?.Layout.minimumWidth ?? 0) + horizontalPadding
-    Layout.minimumHeight: (sizeHintItem?.Layout.minimumHeight ?? 0) + verticalPadding
-    Layout.preferredWidth: Math.max(sizeHintItem?.Layout.minimumWidth ?? 0, sizeHintItem?.Layout.preferredWidth ?? 0) + horizontalPadding
-    Layout.preferredHeight: Math.max(sizeHintItem?.Layout.minimumHeight ?? 0, sizeHintItem?.Layout.preferredHeight ?? 0) + verticalPadding
-    Layout.maximumWidth: (sizeHintItem?.Layout.maximumWidth ?? Infinity) + horizontalPadding
-    Layout.maximumHeight: (sizeHintItem?.Layout.maximumHeight ?? Infinity) + verticalPadding
+        if (applet.preferredRepresentation !== applet.fullRepresentation
+            && applet.compactRepresentationItem
+        ) {
+            return applet.compactRepresentationItem.Layout.minimumWidth + leftPadding + rightPadding;
+        } else {
+            return applet.Layout.minimumWidth + leftPadding + rightPadding;
+        }
+    }
+    Layout.minimumHeight: {
+        if (!applet) {
+            return topPadding + bottomPadding;
+        }
+
+        if (applet.preferredRepresentation !== applet.fullRepresentation
+            && applet.compactRepresentationItem
+        ) {
+            return applet.compactRepresentationItem.Layout.minimumHeight + topPadding + bottomPadding;
+        } else {
+            return applet.Layout.minimumHeight + topPadding + bottomPadding;
+        }
+    }
+
+    Layout.preferredWidth: Math.max(applet.Layout.minimumWidth, applet.Layout.preferredWidth)
+    Layout.preferredHeight: Math.max(applet.Layout.minimumHeight, applet.Layout.preferredHeight)
+
+    Layout.maximumWidth: applet.Layout.maximumWidth
+    Layout.maximumHeight: applet.Layout.maximumHeight
+
+    // The widget library uses padded hints to reserve cells for a new applet.
+    readonly property Item desktopWidgetSizeHintItem: applet && applet.preferredRepresentation !== applet.fullRepresentation && applet.compactRepresentationItem
+        ? applet.compactRepresentationItem : applet
+    readonly property size desktopWidgetPreferredSize: Qt.size(
+        Math.max(desktopWidgetSizeHintItem?.Layout.minimumWidth ?? 0, desktopWidgetSizeHintItem?.Layout.preferredWidth ?? 0) + leftPadding + rightPadding,
+        Math.max(desktopWidgetSizeHintItem?.Layout.minimumHeight ?? 0, desktopWidgetSizeHintItem?.Layout.preferredHeight ?? 0) + topPadding + bottomPadding)
+    readonly property size desktopWidgetMaximumSize: Qt.size(
+        (desktopWidgetSizeHintItem?.Layout.maximumWidth ?? Infinity) + leftPadding + rightPadding,
+        (desktopWidgetSizeHintItem?.Layout.maximumHeight ?? Infinity) + topPadding + bottomPadding)
 
     leftPadding: background.margins.left
     topPadding: background.margins.top
@@ -59,8 +90,8 @@ ContainmentLayoutManager.AppletContainer {
     layer.enabled: (rotation % 90 !== 0) && !(configOverlayItem && configOverlayItem.visible)
     layer.smooth: true
 
-    initialSize.width: applet.switchWidth + layout.cellWidth + leftPadding + rightPadding
-    initialSize.height: applet.switchHeight + layout.cellHeight + topPadding + bottomPadding
+    initialSize.width: applet.switchWidth + leftPadding + rightPadding
+    initialSize.height: applet.switchHeight + topPadding + bottomPadding
 
     background: KSvg.FrameSvgItem {
         id: background

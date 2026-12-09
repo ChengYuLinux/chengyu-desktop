@@ -685,7 +685,8 @@ std::pair<QSizeF, QSizeF> AppletsLayout::desktopWidgetSizeBounds(const ItemConta
 {
     const auto minimumHint = layoutSizeHint(item, "minimumWidth", "minimumHeight").expandedTo(m_minimumItemSize);
     const auto minimum = m_layoutManager->cellAlignedContainingSize(minimumHint);
-    const QSizeF maximumHint = layoutSizeHint(item, "maximumWidth", "maximumHeight");
+    const QVariant paddedMaximum = item->property("desktopWidgetMaximumSize");
+    const QSizeF maximumHint = paddedMaximum.isValid() ? paddedMaximum.toSizeF() : layoutSizeHint(item, "maximumWidth", "maximumHeight");
 
     // Desktop widget dimensions reserve whole cells. A finite maximum belongs
     // to the cell containing it: a fixed 76 px widget still needs five 16 px
@@ -746,26 +747,20 @@ bool AppletsLayout::reserveDesktopWidgetFit(AppletContainer *item)
     return true;
 }
 
-bool AppletsLayout::validateDesktopWidgetPlacement(const QList<QPointer<AppletContainer>> &affectedWidgets)
+bool AppletsLayout::validateDesktopWidgetAdditions()
 {
     const auto snapshot = m_desktopWidgetSnapshot;
     for (const auto &state : snapshot) {
-        if (state.removed || !state.applet || !state.mutableAtStart || (!state.added && !state.managed)) {
+        if (!state.added || state.removed) {
             continue;
         }
         const QPointer item(m_containerForApplet.value(state.applet));
-        if (!state.added && !affectedWidgets.contains(item)) {
-            continue;
-        }
         if (!reserveDesktopWidgetFit(item)) {
             focusDesktopWidgetInspector(item);
             Q_EMIT desktopWidgetPlacementRejected();
             return false;
         }
-        if (!m_desktopWidgetEditing) {
-            return false;
-        }
-        if (!item || !m_desktopWidgetSnapshot.contains(state.applet)) {
+        if (!m_desktopWidgetEditing || !item || !m_desktopWidgetSnapshot.contains(state.applet)) {
             return false;
         }
     }
@@ -1009,15 +1004,10 @@ void AppletsLayout::applyDesktopWidgetChanges()
     }
     QList<QPointer<AppletContainer>> addedWidgets;
     QList<QPointer<AppletContainer>> existingWidgets;
-    QList<QPointer<AppletContainer>> affectedWidgets;
     for (auto it = m_desktopWidgetSnapshot.cbegin(); it != m_desktopWidgetSnapshot.cend(); ++it) {
         if (!it->removed && it->applet && it->applet->immutability() == Plasma::Types::Mutable) {
             auto &widgets = it->added ? addedWidgets : existingWidgets;
-            const QPointer item(m_containerForApplet.value(it.key()));
-            widgets.append(item);
-            if (!it->added && item && (it->geometryChanged || item->hasDesktopWidgetSettingsChanges())) {
-                affectedWidgets.append(item);
-            }
+            widgets.append(m_containerForApplet.value(it.key()));
         }
     }
     QSet<QString> stagedShortcuts;
@@ -1067,7 +1057,7 @@ void AppletsLayout::applyDesktopWidgetChanges()
         bool managed;
     };
     QList<Placement> beforePlacement;
-    for (const auto &item : addedWidgets + affectedWidgets) {
+    for (const auto &item : addedWidgets) {
         if (item) {
             beforePlacement.append({item, QRectF(item->position(), item->size()), m_layoutManager->itemIsManaged(item)});
         }
@@ -1101,20 +1091,19 @@ void AppletsLayout::applyDesktopWidgetChanges()
         }
     });
 
-    // New widgets have a transient configuration group. Existing widgets'
-    // placement must be accepted before their configuration is persisted.
+    // Validate new placements while their settings still belong to transient
+    // applets. Existing widgets keep their settings-only Apply sequence.
     if (!prepareWidgetSettings(addedWidgets) || !runWidgetSettings(addedWidgets, &AppletContainer::commitDesktopWidgetConfiguration)
-        || !prepareWidgetSettings(existingWidgets) || !validateDesktopWidgetPlacement(affectedWidgets)
-        || !runWidgetSettings(editedWidgets, &AppletContainer::applyDesktopWidgetConfigurationHooks)
-        || !runWidgetSettings(editedWidgets, &AppletContainer::validateDesktopWidgetConfiguration)
-        || !validateDesktopWidgetPlacement(affectedWidgets)) {
+        || !validateDesktopWidgetAdditions() || !prepareWidgetSettings(existingWidgets)
+        || !runWidgetSettings(addedWidgets, &AppletContainer::applyDesktopWidgetConfigurationHooks)
+        || !runWidgetSettings(addedWidgets, &AppletContainer::commitDesktopWidgetConfiguration)
+        || !validateDesktopWidgetAdditions()
+        || !runWidgetSettings(existingWidgets, &AppletContainer::applyDesktopWidgetConfigurationHooks)
+        || !runWidgetSettings(existingWidgets, &AppletContainer::commitDesktopWidgetConfiguration)) {
         return;
     }
     if (!lockStateUnchanged()) {
         discardDesktopWidgetChanges();
-        return;
-    }
-    if (!runWidgetSettings(editedWidgets, &AppletContainer::commitDesktopWidgetConfiguration)) {
         return;
     }
     restorePlacement.dismiss();
@@ -1704,8 +1693,9 @@ void AppletsLayout::appletAdded(Plasma::Applet *applet)
             return m_layoutManager->cellAlignedContainingSize(size.expandedTo(minimum).boundedTo(maximum));
         };
 
-        const QSizeF preferredHint = layoutSizeHint(container, "preferredWidth", "preferredHeight");
-        const QSizeF initial = container->initialSize();
+        const QVariant paddedPreferred = container->property("desktopWidgetPreferredSize");
+        const QSizeF preferredHint = paddedPreferred.isValid() ? paddedPreferred.toSizeF() : layoutSizeHint(container, "preferredWidth", "preferredHeight");
+        const QSizeF initial = container->initialSize() + QSizeF(cellWidth(), cellHeight());
         const QSizeF preferred(std::isfinite(preferredHint.width()) && preferredHint.width() > 0 ? preferredHint.width() : initial.width(),
                                std::isfinite(preferredHint.height()) && preferredHint.height() > 0 ? preferredHint.height() : initial.height());
         const auto dropPosition = m_desktopWidgetAdditionDropPosition;

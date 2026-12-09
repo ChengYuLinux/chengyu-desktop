@@ -284,7 +284,7 @@ private:
     QRectF desktopWidgetPlacement(const QSizeF &size, const QPointF &position, bool placedByDrop) const;
     std::pair<QSizeF, QSizeF> desktopWidgetSizeBounds(const ItemContainer *item) const;
     bool reserveDesktopWidgetFit(AppletContainer *item);
-    bool validateDesktopWidgetPlacement(const QList<QPointer<AppletContainer>> &affectedWidgets);
+    bool validateDesktopWidgetAdditions();
     void previewDesktopWidgetRemoval(Plasma::Applet *applet);
     bool restoreDesktopWidgetGeometry(const DesktopWidgetChange &before);
     void saveDesktopWidgetLayout();
