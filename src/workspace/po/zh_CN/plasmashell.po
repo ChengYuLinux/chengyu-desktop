@@ -469,3 +469,9 @@ msgstr "面板数量"
 #, kde-format
 msgid "Counts the panels"
 msgstr "统计面板数量"
+
+#: osd.cpp
+#, kde-format
+msgctxt "@title:window"
+msgid "OSD Position Preview"
+msgstr "屏幕提示位置预览"

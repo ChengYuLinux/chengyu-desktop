@@ -677,7 +677,31 @@ QRectF AppletsLayout::desktopWidgetDropRect(const QPointF &position) const
         return {};
     }
     const auto size = m_layoutManager->cellAlignedContainingSize(m_defaultItemSize.expandedTo(m_minimumItemSize));
-    return desktopWidgetPlacement(size, position, true);
+    const auto preferred = desktopWidgetPlacement(size, position, true);
+    return preferred.isEmpty() ? desktopWidgetPlacement(m_layoutManager->cellAlignedContainingSize(m_minimumItemSize), position, true) : preferred;
+}
+
+std::pair<QSizeF, QSizeF> AppletsLayout::desktopWidgetSizeBounds(const ItemContainer *item) const
+{
+    const auto minimumHint = layoutSizeHint(item, "minimumWidth", "minimumHeight");
+    const auto minimum = m_layoutManager->cellAlignedContainingSize(minimumHint.expandedTo(m_minimumItemSize));
+    const QVariant paddedMaximum = item->property("desktopWidgetMaximumSize");
+    const QSizeF maximumHint = paddedMaximum.isValid() ? paddedMaximum.toSizeF() : layoutSizeHint(item, "maximumWidth", "maximumHeight");
+
+    // Validate size hints against each other, then reserve enough whole cells
+    // for the applet and the desktop's minimum footprint.
+    const auto maxAligned = [](qreal hint, qreal minimumHint, qreal minimumFootprint, qreal extent, qreal cell) {
+        const qreal available = std::floor(extent / cell) * cell;
+        if (!std::isfinite(hint) || hint < 0) {
+            return available;
+        }
+        if (hint < minimumHint) {
+            return 0.0;
+        }
+        return std::min(available, std::max(minimumFootprint, std::ceil(hint / cell) * cell));
+    };
+    return {minimum, QSizeF(maxAligned(maximumHint.width(), minimumHint.width(), minimum.width(), width(), cellWidth()),
+                           maxAligned(maximumHint.height(), minimumHint.height(), minimum.height(), height(), cellHeight()))};
 }
 
 bool AppletsLayout::reserveDesktopWidgetFit(AppletContainer *item)
@@ -686,9 +710,13 @@ bool AppletsLayout::reserveDesktopWidgetFit(AppletContainer *item)
         return false;
     }
     const QRectF current(item->position(), item->size());
-    const auto minimum = layoutSizeHint(item, "minimumWidth", "minimumHeight").expandedTo(m_minimumItemSize);
+    const auto [minimum, maximum] = desktopWidgetSizeBounds(item);
+    if (minimum.width() > maximum.width() || minimum.height() > maximum.height()) {
+        return false;
+    }
+    const auto constrained = current.size().expandedTo(minimum).boundedTo(maximum);
     const bool managed = m_layoutManager->itemIsManaged(item);
-    if (managed && current.width() >= minimum.width() && current.height() >= minimum.height()) {
+    if (managed && constrained == current.size()) {
         return true;
     }
     if (managed) {
@@ -702,11 +730,10 @@ bool AppletsLayout::reserveDesktopWidgetFit(AppletContainer *item)
         const auto nearby = desktopWidgetPlacement(size, current.center(), true);
         return nearby.isEmpty() ? desktopWidgetPlacement(size, current.center(), false) : nearby;
     };
-    const auto size = m_layoutManager->cellAlignedContainingSize(current.size().expandedTo(minimum));
+    const auto size = m_layoutManager->cellAlignedContainingSize(constrained);
     auto candidate = findPlacement(size);
-    const auto alignedMinimum = m_layoutManager->cellAlignedContainingSize(minimum);
-    if (candidate.isEmpty() && !managed && size != alignedMinimum) {
-        candidate = findPlacement(alignedMinimum);
+    if (candidate.isEmpty() && !managed && size != minimum) {
+        candidate = findPlacement(minimum);
     }
     if (candidate.isEmpty() || !m_layoutManager->assignSpace(item, candidate)) {
         if (managed) {
@@ -732,14 +759,9 @@ bool AppletsLayout::validateDesktopWidgetAdditions()
             Q_EMIT desktopWidgetPlacementRejected();
             return false;
         }
-        if (!m_desktopWidgetEditing) {
+        if (!m_desktopWidgetEditing || !item || !m_desktopWidgetSnapshot.contains(state.applet)) {
             return false;
         }
-        const auto validated = m_desktopWidgetSnapshot.find(state.applet);
-        if (!item || validated == m_desktopWidgetSnapshot.end()) {
-            return false;
-        }
-        validated->geometry = QRectF(item->position(), item->size());
     }
     return true;
 }
@@ -763,8 +785,8 @@ bool AppletsLayout::addDesktopWidget(const QString &pluginId, const QPointF &pos
     });
     const auto preferredSize = m_layoutManager->cellAlignedContainingSize(m_defaultItemSize.expandedTo(m_minimumItemSize));
     auto placement = desktopWidgetPlacement(preferredSize, position, placedByDrop);
-    if (placement.isEmpty() && !placedByDrop) {
-        placement = desktopWidgetPlacement(m_layoutManager->cellAlignedContainingSize(m_minimumItemSize), position, false);
+    if (placement.isEmpty()) {
+        placement = desktopWidgetPlacement(m_layoutManager->cellAlignedContainingSize(m_minimumItemSize), position, placedByDrop);
     }
     if (placement.isEmpty()) {
         return false;
@@ -780,7 +802,7 @@ bool AppletsLayout::addDesktopWidget(const QString &pluginId, const QPointF &pos
     auto *const pendingIdentity = applet.get();
     const QPointer pending(pendingIdentity);
     m_desktopWidgetBeingAdded = pending;
-    m_desktopWidgetAdditionPlacement = placement;
+    m_desktopWidgetAdditionDropPosition = placedByDrop ? std::optional(position) : std::nullopt;
     auto &state = m_desktopWidgetSnapshot[pending];
     state.applet = pending;
     state.added = true;
@@ -791,7 +813,7 @@ bool AppletsLayout::addDesktopWidget(const QString &pluginId, const QPointF &pos
     const auto clearAddition = qScopeGuard([&] {
         if (self) {
             self->m_desktopWidgetBeingAdded.clear();
-            self->m_desktopWidgetAdditionPlacement = {};
+            self->m_desktopWidgetAdditionDropPosition.reset();
             if (!keep) {
                 self->m_desktopWidgetSnapshot.remove(pendingIdentity);
                 // Detach the rejected item before destroy() changes its
@@ -841,7 +863,7 @@ bool AppletsLayout::addDesktopWidget(const QString &pluginId, const QPointF &pos
     if (!pending || !canAdd() || !item || !m_desktopWidgetSnapshot.contains(pending)) {
         return false;
     }
-    Q_EMIT target->appletCreated(pending, placement);
+    Q_EMIT target->appletCreated(pending, QRectF(item->position(), item->size()));
     if (!pending || !canAdd() || !item || !m_desktopWidgetSnapshot.contains(pending)) {
         return false;
     }
@@ -1028,18 +1050,62 @@ void AppletsLayout::applyDesktopWidgetChanges()
         return runWidgetSettings(widgets, &AppletContainer::stageDesktopWidgetConfiguration)
             && runWidgetSettings(widgets, &AppletContainer::validateDesktopWidgetConfiguration);
     };
-    // Only transient configuration may be written before placement is accepted.
-    // Ordinary hooks can have external side effects or generate more cfg_* values.
+    struct Placement {
+        QPointer<AppletContainer> item;
+        QRectF geometry;
+        bool managed;
+    };
+    QList<Placement> beforePlacement;
+    for (const auto &item : addedWidgets) {
+        if (item) {
+            beforePlacement.append({item, QRectF(item->position(), item->size()), m_layoutManager->itemIsManaged(item)});
+        }
+    }
+    auto restorePlacement = qScopeGuard([this, &beforePlacement]() {
+        if (!m_desktopWidgetEditing || m_desktopWidgetSnapshot.isEmpty()) {
+            return;
+        }
+        beforePlacement.removeIf([this](const Placement &placement) {
+            return !placement.item || (placement.geometry == QRectF(placement.item->position(), placement.item->size())
+                                       && placement.managed == m_layoutManager->itemIsManaged(placement.item));
+        });
+        // Release all changed reservations first, so none occupies another
+        // widget's original cells while we restore the editing draft.
+        for (const auto &placement : beforePlacement) {
+            if (placement.item) {
+                m_layoutManager->releaseSpace(placement.item);
+            }
+        }
+        for (const auto &placement : beforePlacement) {
+            const auto &item = placement.item;
+            if (item) {
+                item->setPosition(placement.geometry.topLeft());
+            }
+            if (item) {
+                item->setSize(placement.geometry.size());
+            }
+            if (item && placement.managed) {
+                m_layoutManager->assignSpace(item, placement.geometry);
+            }
+        }
+    });
+
+    // Validate new placements while their settings still belong to transient
+    // applets. Existing widgets keep their settings-only Apply sequence.
     if (!prepareWidgetSettings(addedWidgets) || !runWidgetSettings(addedWidgets, &AppletContainer::commitDesktopWidgetConfiguration)
         || !validateDesktopWidgetAdditions() || !prepareWidgetSettings(existingWidgets)
-        || !runWidgetSettings(editedWidgets, &AppletContainer::applyDesktopWidgetConfigurationHooks)
-        || !runWidgetSettings(editedWidgets, &AppletContainer::commitDesktopWidgetConfiguration)) {
+        || !runWidgetSettings(addedWidgets, &AppletContainer::applyDesktopWidgetConfigurationHooks)
+        || !runWidgetSettings(addedWidgets, &AppletContainer::commitDesktopWidgetConfiguration)
+        || !validateDesktopWidgetAdditions()
+        || !runWidgetSettings(existingWidgets, &AppletContainer::applyDesktopWidgetConfigurationHooks)
+        || !runWidgetSettings(existingWidgets, &AppletContainer::commitDesktopWidgetConfiguration)) {
         return;
     }
     if (!lockStateUnchanged()) {
         discardDesktopWidgetChanges();
         return;
     }
+    restorePlacement.dismiss();
     saveDesktopWidgetLayout();
     const QPointer containment(m_containment);
     for (const auto &[applet, shortcut] : shortcutChanges) {
@@ -1083,33 +1149,11 @@ void AppletsLayout::saveDesktopWidgetLayout()
             continue;
         }
         if (state.added) {
-            bool placed = reserveDesktopWidgetFit(item);
-            if (item && !placed && !m_layoutManager->itemIsManaged(item)) {
-                // A late size hint must not displace another reserved widget.
-                placed = m_layoutManager->assignSpace(item, state.geometry);
-                if (placed && item) {
-                    item->setPosition(state.geometry.topLeft());
-                    if (item) {
-                        item->setSize(state.geometry.size());
-                    }
-                }
-            }
-            placed |= item && m_layoutManager->itemIsManaged(item);
-            if (item) {
-                item->cancelPendingSizeHintAdjustment();
-            }
-            if (placed && item && applet && m_containment) {
+            // Apply already reserved the final placement, before committing
+            // any settings. Only publish the transient applet here.
+            item->cancelPendingSizeHintAdjustment();
+            if (item && applet && m_containment) {
                 desktopWidgetConfigGroup(m_containment, applet).deleteEntry("transient");
-            } else {
-                if (item && m_selectedDesktopWidget == item) {
-                    m_selectedDesktopWidget.clear();
-                    Q_EMIT selectedDesktopWidgetChanged();
-                }
-                m_desktopWidgetSnapshot.remove(applet);
-                restoreDesktopWidgetRemoveAction(state);
-                if (applet) {
-                    applet->destroy();
-                }
             }
         } else {
             if (state.managed && !m_layoutManager->itemIsManaged(item)) {
@@ -1639,13 +1683,42 @@ void AppletsLayout::appletAdded(Plasma::Applet *applet)
         if (!m_desktopWidgetEditing || !m_desktopWidgetSnapshot.contains(applet)) {
             return;
         }
-        const auto minimum = layoutSizeHint(container, "minimumWidth", "minimumHeight").expandedTo(m_minimumItemSize);
-        const auto placement = m_desktopWidgetAdditionPlacement;
-        const auto size = m_layoutManager->cellAlignedContainingSize(placement.size().expandedTo(minimum));
-        container->setPosition(placement.topLeft());
-        container->setSize(size);
-        if (placement.size() != size || !m_layoutManager->assignSpace(container, placement)) {
-            m_layoutManager->positionItemAndAssign(container);
+        // Size hints are known only after the applet has been initialized.
+        const auto [minimum, maximum] = desktopWidgetSizeBounds(container);
+        if (minimum.width() > maximum.width() || minimum.height() > maximum.height()) {
+            return;
+        }
+        const auto align = [&](const QSizeF &size) {
+            return m_layoutManager->cellAlignedContainingSize(size.expandedTo(minimum).boundedTo(maximum));
+        };
+
+        const QVariant paddedPreferred = container->property("desktopWidgetPreferredSize");
+        const QSizeF preferredHint = paddedPreferred.isValid() ? paddedPreferred.toSizeF() : layoutSizeHint(container, "preferredWidth", "preferredHeight");
+        const QSizeF initial = container->initialSize() + QSizeF(cellWidth(), cellHeight());
+        const QSizeF preferred(std::isfinite(preferredHint.width()) && preferredHint.width() > 0 ? preferredHint.width() : initial.width(),
+                               std::isfinite(preferredHint.height()) && preferredHint.height() > 0 ? preferredHint.height() : initial.height());
+        const auto dropPosition = m_desktopWidgetAdditionDropPosition;
+        for (const auto &size : {align(preferred), align(m_defaultItemSize), minimum}) {
+            // Re-evaluate the grid position for the actual size, including
+            // the right-hand edge for RTL and the pointer anchor for a drop.
+            const auto placement = desktopWidgetPlacement(size, dropPosition.value_or(QPointF()), dropPosition.has_value());
+            if (placement.isEmpty()) {
+                continue;
+            }
+            container->setPosition(placement.topLeft());
+            if (!container) {
+                return;
+            }
+            container->setSize(size);
+            if (container && m_layoutManager->assignSpace(container, placement)) {
+                if (container) {
+                    container->cancelPendingSizeHintAdjustment();
+                }
+                return;
+            }
+            if (!container) {
+                return;
+            }
         }
         return;
     }

@@ -17,6 +17,7 @@
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTextStream>
 
@@ -134,7 +135,7 @@ inline bool isSessionVariable(QStringView name)
     // Check is variable is specific to session.
     return name == "DISPLAY"_L1 || name == "XAUTHORITY"_L1 || //
         name == "WAYLAND_DISPLAY"_L1 || name == "WAYLAND_SOCKET"_L1 || //
-        name.startsWith("XDG_"_L1);
+        name.startsWith("XDG_"_L1) || name == "CHENGYU_FCITX_DEFER_X11"_L1;
 }
 
 void setEnvironmentVariable(const char *name, QByteArrayView value)
@@ -503,6 +504,19 @@ void cleanupPlasmaEnvironment(const std::optional<QProcessEnvironment> &oldSyste
     qunsetenv("KDE_FULL_SESSION");
     qunsetenv("KDE_SESSION_VERSION");
     qunsetenv("KDE_SESSION_UID");
+
+    if (qEnvironmentVariableIntValue("CHENGYU_FCITX_DEFER_X11") == 1) {
+        // The D-Bus activation environment cannot unset variables. Restore the
+        // addon search path and turn off the Chengyu option for later activations.
+        QProcessEnvironment environment;
+        environment.insert(QStringLiteral("CHENGYU_FCITX_DEFER_X11"), QStringLiteral("0"));
+        environment.insert(QStringLiteral("FCITX_ADDON_DIRS"),
+                           oldSystemdEnvironment.value_or(QProcessEnvironment()).value(QStringLiteral("FCITX_ADDON_DIRS"), QStringLiteral("/usr/lib/fcitx5")));
+        auto *job = new KUpdateLaunchEnvironmentJob(environment);
+        QEventLoop loop;
+        QObject::connect(job, &KUpdateLaunchEnvironmentJob::finished, &loop, &QEventLoop::quit);
+        loop.exec();
+    }
 
     if (!oldSystemdEnvironment) {
         return;
@@ -883,7 +897,11 @@ int main(int argc, char **argv)
     runStartupConfig();
     qputenv("XDG_SESSION_TYPE", "wayland");
 
-    auto oldSystemdEnvironment = getSystemdEnvironment();
+    const auto oldSystemdEnvironment = getSystemdEnvironment();
+    // Restore the activation environment even if synchronization or session startup fails.
+    auto cleanupEnvironment = qScopeGuard([&oldSystemdEnvironment]() {
+        cleanupPlasmaEnvironment(oldSystemdEnvironment);
+    });
     if (!syncDBusEnvironment()) {
         out << "Could not sync environment to dbus.\n";
         return 1;
@@ -904,7 +922,7 @@ int main(int argc, char **argv)
     out << "startplasma-wayland: Shutting down...\n";
     out << "startplasmacompositor: Shutting down...\n";
     stopSystemdSession();
-    cleanupPlasmaEnvironment(oldSystemdEnvironment);
+    cleanupEnvironment.commit();
     out << "startplasmacompositor: Done.\n";
 
     return 0;

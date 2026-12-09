@@ -18,6 +18,7 @@ import org.kde.plasma.components as PlasmaComponents3
 import org.kde.plasma.extras as PlasmaExtras
 import org.kde.coreaddons as KCoreAddons
 import org.kde.kirigami as Kirigami
+import org.kde.ksvg as KSvg
 import org.kde.plasma.private.mpris as Mpris
 
 PlasmaExtras.Representation {
@@ -35,6 +36,8 @@ PlasmaExtras.Representation {
     readonly property alias playerSelector: playerSelector
     readonly property int controlSize: Kirigami.Units.iconSizes.medium
 
+    readonly property bool usesShellSurface: KSvg.ImageSet.imageSetName.startsWith("chengyu-")
+        && Plasmoid.containment?.pluginName === "org.kde.plasma.systemtray"
     readonly property bool softwareRendering: GraphicsInfo.api === GraphicsInfo.Software
     readonly property var appletInterface: root
     property real rate: mpris2Model.currentPlayer?.rate ?? 1
@@ -227,51 +230,56 @@ PlasmaExtras.Representation {
             }
         }
 
-        ShaderEffect {
-            id: backgroundImage
-            property real scaleFactor: 1.0
-            property ShaderEffectSource source: ShaderEffectSource {
-                id: shaderEffectSource
-                sourceItem: albumArt.albumArt
-            }
-
+        Loader {
             anchors.centerIn: parent
-            visible: (albumArt.animating || albumArt.hasImage) && !expandedRepresentation.softwareRendering
+            active: !expandedRepresentation.usesShellSurface && !expandedRepresentation.softwareRendering
 
-            layer.enabled: !expandedRepresentation.softwareRendering
-            layer.effect: HueSaturation {
-                cached: true
+            sourceComponent: ShaderEffect {
+                id: backgroundImage
+                property real scaleFactor: 1.0
+                property ShaderEffectSource source: ShaderEffectSource {
+                    id: shaderEffectSource
+                    sourceItem: albumArt.albumArt
+                }
 
-                lightness: -0.5
-                saturation: 0.9
+                visible: (albumArt.animating || albumArt.hasImage)
 
                 layer.enabled: true
-                layer.effect: FastBlur {
+                layer.effect: HueSaturation {
                     cached: true
 
-                    radius: 128
+                    lightness: -0.5
+                    saturation: 0.9
 
-                    transparentBorder: false
+                    layer.enabled: true
+                    layer.effect: FastBlur {
+                        cached: true
+
+                        radius: 128
+
+                        transparentBorder: false
+                    }
                 }
-            }
-            // use State to avoid unnecessary reevaluation of width and height
-            states: State {
-                name: "albumArtReady"
-                when: root.expanded && backgroundImage.visible && (albumArt.albumArt.currentItem as Image)?.paintedWidth > 0
-                PropertyChanges {
-                    backgroundImage.scaleFactor: Math.max(parent.width / (albumArt.albumArt.currentItem as Image).paintedWidth, parent.height / (albumArt.albumArt.currentItem as Image).paintedHeight)
-                    backgroundImage.width: Math.round((albumArt.albumArt.currentItem as Image).paintedWidth * backgroundImage.scaleFactor)
-                    backgroundImage.height: Math.round((albumArt.albumArt.currentItem as Image).paintedHeight * backgroundImage.scaleFactor)
-                    // HACK: Fix background ratio when DPI > 1
-                    shaderEffectSource.sourceRect: Qt.rect(
-                        albumArt.albumArt.width - (albumArt.albumArt.currentItem as Image).paintedWidth,
-                        Math.round((albumArt.albumArt.height - (albumArt.albumArt.currentItem as Image).paintedHeight) / 2),
-                        (albumArt.albumArt.currentItem as Image).paintedWidth,
-                        (albumArt.albumArt.currentItem as Image).paintedHeight
-                    )
+                // use State to avoid unnecessary reevaluation of width and height
+                states: State {
+                    name: "albumArtReady"
+                    when: root.expanded && backgroundImage.visible && (albumArt.albumArt.currentItem as Image)?.paintedWidth > 0
+                    PropertyChanges {
+                        backgroundImage.scaleFactor: Math.max(touchArea.width / (albumArt.albumArt.currentItem as Image).paintedWidth, touchArea.height / (albumArt.albumArt.currentItem as Image).paintedHeight)
+                        backgroundImage.width: Math.round((albumArt.albumArt.currentItem as Image).paintedWidth * backgroundImage.scaleFactor)
+                        backgroundImage.height: Math.round((albumArt.albumArt.currentItem as Image).paintedHeight * backgroundImage.scaleFactor)
+                        // HACK: Fix background ratio when DPI > 1
+                        shaderEffectSource.sourceRect: Qt.rect(
+                            albumArt.albumArt.width - (albumArt.albumArt.currentItem as Image).paintedWidth,
+                            Math.round((albumArt.albumArt.height - (albumArt.albumArt.currentItem as Image).paintedHeight) / 2),
+                            (albumArt.albumArt.currentItem as Image).paintedWidth,
+                            (albumArt.albumArt.currentItem as Image).paintedHeight
+                        )
+                    }
                 }
             }
         }
+
         Item { // Album Art + Details
             id: albumRow
 
@@ -336,7 +344,8 @@ PlasmaExtras.Representation {
                     id: songTitle
                     level: 1
 
-                    color: (expandedRepresentation.softwareRendering || !albumArt.hasImage) ? Kirigami.Theme.textColor : "white"
+                    color: expandedRepresentation.usesShellSurface || expandedRepresentation.softwareRendering || !albumArt.hasImage
+                        ? Kirigami.Theme.textColor : "white"
 
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
@@ -353,7 +362,8 @@ PlasmaExtras.Representation {
                     visible: root.artist
                     level: 2
 
-                    color: (expandedRepresentation.softwareRendering || !albumArt.hasImage) ? Kirigami.Theme.textColor : "white"
+                    color: expandedRepresentation.usesShellSurface || expandedRepresentation.softwareRendering || !albumArt.hasImage
+                        ? Kirigami.Theme.textColor : "white"
 
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
@@ -365,7 +375,8 @@ PlasmaExtras.Representation {
                     Layout.maximumHeight: Kirigami.Units.gridUnit * 2
                 }
                 Kirigami.Heading { // Song Album
-                    color: (expandedRepresentation.softwareRendering || !albumArt.hasImage) ? Kirigami.Theme.textColor : "white"
+                    color: expandedRepresentation.usesShellSurface || expandedRepresentation.softwareRendering || !albumArt.hasImage
+                        ? Kirigami.Theme.textColor : "white"
 
                     level: 3
                     opacity: 0.75

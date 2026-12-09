@@ -1,6 +1,6 @@
 # 澄屿运行库与应用套件
 
-套件包含桌面、运行库和九个澄屿应用包。本版的 `chengyu-runtime 6.8.3-22` 依赖 `chengyu-desktop 1.1.5-1`。运行库使用锁定版本的 Arch 签名包作为构建输入。九个应用包沿用 1.1.0 稳定版的产物，保留对应上游包的许可证、资源和系统集成数据。各包沿用二进制、插件和桌面文件的系统路径，供现有应用调用。
+套件包含桌面、运行库和九个澄屿应用包。本版的 `chengyu-runtime 6.8.3-25` 依赖 `chengyu-desktop 1.1.5-2`。运行库使用锁定版本的 Arch 签名包以及[从源码构建的 KDE 回移组件](runtime-overlays.md)。九个应用包沿用 1.1.0 稳定版的产物，保留对应上游包的许可证、资源和系统集成数据。各包沿用二进制、插件和桌面文件的系统路径，供现有应用调用。
 
 pacman 在同一次事务中用等价的包版本替换被套件接管的发行版包。套件仍使用系统提供的 Qt、图形驱动、音频服务和其他通用依赖。后续更新运行库时，需要更新锁定清单、重新生成包并复验桌面会话。完整构建来源记录在 `/usr/share/chengyu/suite/`。
 
@@ -30,10 +30,10 @@ pacman 在同一次事务中用等价的包版本替换被套件接管的发行�
 ```bash
 (
     sha256sum -c SHA256SUMS || exit 1
-    for package in chengyu-desktop-1.1.5-1-x86_64.pkg.tar.zst chengyu-runtime-6.8.3-22-x86_64.pkg.tar.zst; do
+    for package in chengyu-desktop-1.1.5-2-x86_64.pkg.tar.zst chengyu-runtime-6.8.3-25-x86_64.pkg.tar.zst; do
         sudo pacman-key --verify "$package.sig" "$package" || exit 1
     done
-) && sudo pacman -U ./chengyu-desktop-1.1.5-1-x86_64.pkg.tar.zst ./chengyu-runtime-6.8.3-22-x86_64.pkg.tar.zst
+) && sudo pacman -U ./chengyu-desktop-1.1.5-2-x86_64.pkg.tar.zst ./chengyu-runtime-6.8.3-25-x86_64.pkg.tar.zst
 ```
 
 ## 重新打包
@@ -42,7 +42,7 @@ pacman 在同一次事务中用等价的包版本替换被套件接管的发行�
 
 ```bash
 mkdir -p inputs
-jq -r '.runtime[], .applications[] | [.name,.filename] | @tsv' packaging/arch/suite/packages.lock.json |
+jq -r '.runtime[], .applications[], .runtime_backports.external_inputs[] | [.name,.filename] | @tsv' packaging/arch/suite/packages.lock.json |
 while IFS=$'\t' read -r name archive; do
     base="https://archive.archlinux.org/packages/${name:0:1}/$name"
     curl -fL "$base/$archive" -o "inputs/$archive" &&
@@ -65,7 +65,7 @@ DESTDIR="$PWD/stages/dolphin" cmake --install build/dolphin
 
 Okular 需要 `kdegraphics-mobipocket` 的开发文件来构建 Mobipocket 插件。没有 `kdoctools` 时，可用 `-DFORCE_NOT_REQUIRED_DEPENDENCIES=KF6DocTools` 省略离线手册。使用优化版 CachyOS glibc 构建时，用 `-DCMAKE_EXE_LINKER_FLAGS=-B<Arch glibc 启动对象目录>/` 指向同版本的通用 x86-64 glibc 启动对象。
 
-使用普通用户运行打包工具。它会复核 Arch 包签名和哈希、应用源码提交、重建的二进制和文件归属，再调用 makepkg。
+按[回移组件构建说明](runtime-overlays.md)准备开发环境，再以普通用户运行打包工具。它会复核 Arch 包签名和哈希、应用源码提交、KDE 源码及补丁哈希、重建的二进制和文件归属，再调用 makepkg。
 
 ```bash
 python3 packaging/arch/suite/build.py \

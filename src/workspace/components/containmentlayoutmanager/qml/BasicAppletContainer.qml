@@ -70,6 +70,16 @@ ContainmentLayoutManager.AppletContainer {
     Layout.maximumWidth: applet.Layout.maximumWidth
     Layout.maximumHeight: applet.Layout.maximumHeight
 
+    // The widget library uses padded hints to reserve cells for a new applet.
+    readonly property Item desktopWidgetSizeHintItem: applet && applet.preferredRepresentation !== applet.fullRepresentation && applet.compactRepresentationItem
+        ? applet.compactRepresentationItem : applet
+    readonly property size desktopWidgetPreferredSize: Qt.size(
+        Math.max(desktopWidgetSizeHintItem?.Layout.minimumWidth ?? 0, desktopWidgetSizeHintItem?.Layout.preferredWidth ?? 0) + leftPadding + rightPadding,
+        Math.max(desktopWidgetSizeHintItem?.Layout.minimumHeight ?? 0, desktopWidgetSizeHintItem?.Layout.preferredHeight ?? 0) + topPadding + bottomPadding)
+    readonly property size desktopWidgetMaximumSize: Qt.size(
+        (desktopWidgetSizeHintItem?.Layout.maximumWidth ?? Infinity) + leftPadding + rightPadding,
+        (desktopWidgetSizeHintItem?.Layout.maximumHeight ?? Infinity) + topPadding + bottomPadding)
+
     leftPadding: background.margins.left
     topPadding: background.margins.top
     rightPadding: background.margins.right

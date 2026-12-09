@@ -22,8 +22,12 @@ OsdWindow {
     property alias icon: osd.icon
     property alias showingProgress: osd.showingProgress
 
-    width: Math.max(Math.min(Screen.desktopAvailableWidth / 2, mainItem.implicitWidth), Kirigami.Units.gridUnit * 15) +  leftPadding + rightPadding
-    height: mainItem.implicitHeight + topPadding + bottomPadding
+    readonly property int naturalWidth: Math.max(Math.min(Screen.desktopAvailableWidth / 2, mainItem.implicitWidth), Kirigami.Units.gridUnit * 15) + leftPadding + rightPadding
+    readonly property int naturalHeight: mainItem.implicitHeight + topPadding + bottomPadding
+    property size previewMaximumSize: Qt.size(0, 0)
+
+    width: previewMaximumSize.width > 0 ? Math.min(naturalWidth, previewMaximumSize.width) : naturalWidth
+    height: previewMaximumSize.height > 0 ? Math.min(naturalHeight, previewMaximumSize.height) : naturalHeight
 
     mainItem: OsdItem {
         id: osd

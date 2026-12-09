@@ -12,10 +12,15 @@
 
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDBusReply>
 #include <QDebug>
+#include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlContext>
+#include <QQuickWindow>
+#include <QPointer>
 #include <QScreen>
 #include <QTimer>
 #include <QWindow>
@@ -23,6 +28,7 @@
 #include <KLocalizedQmlContext>
 #include <KRuntimePlatform>
 #include <PlasmaQuick/PlasmaQuick>
+#include <PlasmaQuick/PlasmaShellWaylandIntegration>
 #include <klocalizedstring.h>
 
 #include <algorithm> // std::ranges::sort
@@ -238,22 +244,9 @@ bool Osd::init()
         return true;
     }
 
-    QQmlComponent osdComponent(m_engine.get(), "org.kde.plasma.workspace.osd", "Osd");
-
-    if (osdComponent.status() != QQmlComponent::Ready) {
-        qCWarning(PLASMASHELL) << "Failed to load OSD QML file" << osdComponent.errorString();
-        return false;
-    }
-
-    auto qmlContext = new QQmlContext(m_engine.get(), this);
-    auto i18ncontext = new KLocalizedQmlContext(qmlContext);
-    qmlContext->setContextObject(i18ncontext);
-    QQmlEngine::setContextForObject(i18ncontext, qmlContext);
-
-    m_osdObject = std::unique_ptr<QObject>(osdComponent.create(qmlContext));
-
+    m_osdObject = createOsdObject();
     if (!m_osdObject) {
-        qCWarning(PLASMASHELL) << "Failed to create OSD object" << osdComponent.errorString();
+        return false;
     }
 
     m_timeout = m_osdObject->property("timeout").toInt();
@@ -265,6 +258,147 @@ bool Osd::init()
     }
 
     return true;
+}
+
+std::unique_ptr<QObject> Osd::createOsdObject()
+{
+    QQmlComponent osdComponent(m_engine.get(), "org.kde.plasma.workspace.osd", "Osd");
+    if (osdComponent.status() != QQmlComponent::Ready) {
+        qCWarning(PLASMASHELL) << "Failed to load OSD QML file" << osdComponent.errorString();
+        return {};
+    }
+
+    auto context = std::make_unique<QQmlContext>(m_engine.get());
+    auto *i18nContext = new KLocalizedQmlContext(context.get());
+    context->setContextObject(i18nContext);
+    QQmlEngine::setContextForObject(i18nContext, context.get());
+
+    std::unique_ptr<QObject> object(osdComponent.create(context.get()));
+    if (object) {
+        context.release()->setParent(object.get());
+    } else {
+        qCWarning(PLASMASHELL) << "Failed to create OSD object" << osdComponent.errorString();
+    }
+    return object;
+}
+
+void Osd::previewOsd(int position, const QString &outputName)
+{
+    if (!m_previewObject) {
+        auto object = createOsdObject();
+        auto *preview = qobject_cast<QQuickWindow *>(object.get());
+        if (!preview) {
+            return;
+        }
+        m_previewObject = std::move(object);
+        preview->setTitle(i18nc("@title:window", "OSD Position Preview"));
+        preview->setProperty("icon", u"preferences-desktop-display"_s);
+        preview->setProperty("osdValue", preview->title());
+        preview->setProperty("showingProgress", false);
+
+        m_previewReposition.setSingleShot(true);
+        connect(&m_previewReposition, &QTimer::timeout, this, &Osd::requestPreviewPlacement);
+        m_previewHide.setSingleShot(true);
+        connect(&m_previewHide, &QTimer::timeout, preview, [this, preview]() {
+            ++m_previewGeneration;
+            m_previewReposition.stop();
+            preview->hide();
+        });
+
+        connect(preview, &QWindow::widthChanged, this, &Osd::schedulePreviewPlacement);
+        connect(preview, &QWindow::heightChanged, this, &Osd::schedulePreviewPlacement);
+        connect(preview, &QWindow::screenChanged, this, &Osd::schedulePreviewPlacement);
+        const auto watchScreen = [this](QScreen *screen) {
+            connect(screen, &QScreen::geometryChanged, this, &Osd::schedulePreviewPlacement);
+            connect(screen, &QScreen::availableGeometryChanged, this, &Osd::schedulePreviewPlacement);
+        };
+        for (auto *screen : QGuiApplication::screens()) {
+            watchScreen(screen);
+        }
+        connect(qGuiApp, &QGuiApplication::screenAdded, this, [this, watchScreen](QScreen *screen) {
+            watchScreen(screen);
+            schedulePreviewPlacement();
+        });
+        connect(qGuiApp, &QGuiApplication::screenRemoved, this, &Osd::schedulePreviewPlacement);
+    }
+
+    // Keep the current surface visible at its last position while KWin resolves
+    // the latest request. Extend the timeout on every explicit preview update.
+    m_previewPosition = position;
+    m_previewOutputName = outputName;
+    m_previewHide.start(m_previewObject->property("timeout").toInt());
+    schedulePreviewPlacement();
+}
+
+void Osd::schedulePreviewPlacement()
+{
+    if (m_previewHide.isActive()) {
+        ++m_previewGeneration;
+        m_previewReposition.start();
+    }
+}
+
+static QSize naturalPreviewSize(const QQuickWindow *preview)
+{
+    return {preview->property("naturalWidth").toInt(), preview->property("naturalHeight").toInt()};
+}
+
+void Osd::requestPreviewPlacement()
+{
+    auto *preview = static_cast<QQuickWindow *>(m_previewObject.get());
+    const QSize requestedSize = naturalPreviewSize(preview);
+    if (requestedSize.isEmpty()) {
+        return;
+    }
+
+    const auto generation = m_previewGeneration;
+    auto request = QDBusMessage::createMethodCall(u"org.kde.KWin"_s, u"/KWin"_s, u"org.kde.KWin"_s, u"osdPreviewPosition"_s);
+    request.setArguments({m_previewPosition, m_previewOutputName, requestedSize.width(), requestedSize.height()});
+    auto *pending = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(request, 1000), preview);
+    connect(pending, &QDBusPendingCallWatcher::finished, pending, &QObject::deleteLater);
+    connect(pending, &QDBusPendingCallWatcher::finished, preview, [this, preview, requestedSize, generation](QDBusPendingCallWatcher *call) {
+        if (generation != m_previewGeneration || !m_previewHide.isActive()) {
+            return;
+        }
+        const QDBusPendingReply<QVariantMap> reply = *call;
+        if (reply.isError()) {
+            return;
+        }
+
+        const auto placement = reply.value();
+        const QString targetName = placement.value(u"outputName"_s).toString();
+        const auto screens = QGuiApplication::screens();
+        const auto target = std::ranges::find(screens, targetName, &QScreen::name);
+        if (target == screens.end()) {
+            return;
+        }
+        if (preview->screen() != *target) {
+            preview->setScreen(*target);
+        }
+        const QSize areaSize(placement.value(u"maxWidth"_s).toInt(), placement.value(u"maxHeight"_s).toInt());
+        if (areaSize.isEmpty()) {
+            return;
+        }
+        preview->setProperty("previewMaximumSize", areaSize);
+        if (generation != m_previewGeneration) {
+            // Changing screen or size has already scheduled a new request.
+            return;
+        }
+        if (requestedSize != naturalPreviewSize(preview) || preview->size() != requestedSize.boundedTo(areaSize)) {
+            schedulePreviewPlacement();
+            return;
+        }
+
+        const QPoint point(placement.value(u"x"_s).toInt(), placement.value(u"y"_s).toInt());
+        PlasmaShellWaylandIntegration::get(preview)->setPosition(point);
+        if (preview->isVisible()) {
+            // The position is double-buffered with the Wayland surface state.
+            // Render a frame so an otherwise unchanged preview commits it.
+            preview->update();
+        } else {
+            preview->show();
+        }
+    });
 }
 
 void Osd::showProgress(const QString &icon, const int percent, const int maximumPercent, const QString &additionalText, bool showOnMobile)

@@ -140,9 +140,9 @@ public:
 public Q_SLOTS:
     void addSource(const QString &source);
     void removeSource(const QString &source);
-    void dataUpdated(const QString &sourceName);
 
 private:
+    void dataUpdated(const QString &sourceName, const QList<int> &roles);
     int indexOfSource(const QString &source) const;
     void init();
 

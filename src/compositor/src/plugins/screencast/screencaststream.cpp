@@ -18,6 +18,7 @@
 #include "kwinscreencast_logging.h"
 #include "main.h"
 #include "opengl/eglcontext.h"
+#include "opengl/egldisplay.h"
 #include "opengl/eglnativefence.h"
 #include "opengl/glframebuffer.h"
 #include "opengl/glplatform.h"
@@ -36,6 +37,9 @@
 #include <libdrm/drm_fourcc.h>
 #include <spa/buffer/meta.h>
 #include <spa/pod/dynamic.h>
+
+#include <limits>
+#include <utility>
 
 namespace KWin
 {
@@ -124,6 +128,7 @@ void ScreenCastStream::onStreamStateChanged(pw_stream_state old, pw_stream_state
 
     switch (state) {
     case PW_STREAM_STATE_ERROR:
+        m_bufferRetryTimer.stop();
         qCWarning(KWIN_SCREENCAST) << objectName() << "Stream error: " << error_message;
         break;
     case PW_STREAM_STATE_PAUSED:
@@ -133,6 +138,8 @@ void ScreenCastStream::onStreamStateChanged(pw_stream_state old, pw_stream_state
         }
         m_vsync->disarm();
         m_pendingContents = Contents();
+        m_bufferRetryTimer.stop();
+        m_bufferWait.reset();
         m_source->pause();
         break;
     case PW_STREAM_STATE_STREAMING:
@@ -370,10 +377,15 @@ ScreenCastStream::ScreenCastStream(ScreenCastSource *source, std::shared_ptr<Pip
         _this->onStreamParamChanged(id, param);
     };
 
+    m_bufferRetryTimer.setSingleShot(true);
+    connect(&m_bufferRetryTimer, &QTimer::timeout, this, [this]() {
+        if (!m_closed && !m_captureStopPending && pw_stream_get_state(m_pwStream, nullptr) == PW_STREAM_STATE_STREAMING) {
+            m_vsync->arm(std::chrono::steady_clock::now().time_since_epoch());
+        }
+    });
     m_vsync->setRefreshRate(framerate());
     connect(m_vsync.get(), &VsyncSource::vblankOccurred, this, [this](std::chrono::nanoseconds timestamp) {
-        record(timestamp, m_pendingContents);
-        m_pendingContents = Contents();
+        record(timestamp, std::exchange(m_pendingContents, Contents{}));
     });
 }
 
@@ -495,6 +507,7 @@ void ScreenCastStream::close()
 
     m_closed = true;
     m_vsync->disarm();
+    m_bufferRetryTimer.stop();
 
     disconnect(m_cursor.changedConnection);
     m_cursor.changedConnection = {};
@@ -506,9 +519,30 @@ void ScreenCastStream::close()
     Q_EMIT closed();
 }
 
+void ScreenCastStream::stopAfterCaptureFailure(const QString &errorMessage)
+{
+    if (m_closed || m_captureStopPending) {
+        return;
+    }
+    m_captureStopPending = true;
+    m_bufferRetryTimer.stop();
+    qCWarning(KWIN_SCREENCAST) << objectName() << errorMessage;
+    m_vsync->disarm();
+    m_pendingContents = {};
+    // PipeWire may still be dispatching an event. Close the stream after
+    // returning from the producer callback.
+    QMetaObject::invokeMethod(this, [this, errorMessage]() {
+        if (!m_closed) {
+            coreFailed(errorMessage);
+        }
+    }, Qt::QueuedConnection);
+}
+
 void ScreenCastStream::scheduleRecord(Contents contents)
 {
-    Q_ASSERT(!m_closed);
+    if (m_closed || m_captureStopPending) {
+        return;
+    }
 
     const char *error = "";
     auto state = pw_stream_get_state(m_pwStream, &error);
@@ -526,8 +560,9 @@ void ScreenCastStream::scheduleRecord(Contents contents)
     }
 
     m_pendingContents |= contents;
-
-    m_vsync->arm(std::chrono::steady_clock::now().time_since_epoch());
+    if (!m_bufferRetryTimer.isActive()) {
+        m_vsync->arm(std::chrono::steady_clock::now().time_since_epoch());
+    }
 }
 
 pw_buffer *ScreenCastStream::dequeueBuffer()
@@ -546,7 +581,7 @@ pw_buffer *ScreenCastStream::dequeueBuffer()
                 static_cast<spa_meta_sync_timeline *>(spa_buffer_find_meta_data(spaBuffer,
                                                                                 SPA_META_SyncTimeline,
                                                                                 sizeof(spa_meta_sync_timeline)));
-            return dmabuf->synctimeline->isMaterialized(synctmeta->release_point);
+            return !synctmeta || dmabuf->synctimeline->isMaterialized(synctmeta->release_point);
         }
 
         return true;
@@ -560,33 +595,44 @@ pw_buffer *ScreenCastStream::dequeueBuffer()
         return pwBuffer;
     }
 
-    // If we do not have a usable dequeued buffer, fetch a new one from the stream
-    pw_buffer *pwBuffer = pw_stream_dequeue_buffer(m_pwStream);
-    if (!pwBuffer) {
-        return nullptr;
-    }
-
-    if (!pwBuffer->user_data) {
-        qCWarning(KWIN_SCREENCAST) << objectName() << "Received stream buffer that does not contain user data";
-        corruptHeader(pwBuffer->buffer);
-        pw_stream_queue_buffer(m_pwStream, pwBuffer);
-        return nullptr;
-    }
-
-    if (!isBufferUsable(pwBuffer)) {
+    // Hold buffers whose release fences are pending and try any other
+    // buffers already returned by the consumer before deferring the frame.
+    while (pw_buffer *pwBuffer = pw_stream_dequeue_buffer(m_pwStream)) {
+        if (!pwBuffer->user_data) {
+            qCWarning(KWIN_SCREENCAST) << objectName() << "Received stream buffer that does not contain user data";
+            pw_stream_return_buffer(m_pwStream, pwBuffer);
+            stopAfterCaptureFailure(i18n("Failed to initialize the PipeWire capture buffer"));
+            return nullptr;
+        }
+        if (isBufferUsable(pwBuffer)) {
+            return pwBuffer;
+        }
         m_dequeuedBuffers.append(pwBuffer);
-        return nullptr;
     }
 
-    return pwBuffer;
+    return nullptr;
 }
 
 void ScreenCastStream::record(std::chrono::nanoseconds timestamp, Contents contents)
 {
-    struct pw_buffer *pwBuffer = dequeueBuffer();
-    if (!pwBuffer) {
+    if (m_closed || m_captureStopPending || contents == Contents{}) {
         return;
     }
+    struct pw_buffer *pwBuffer = dequeueBuffer();
+    if (!pwBuffer) {
+        if (!m_captureStopPending && !m_dequeuedBuffers.isEmpty()) {
+            if (const auto delay = m_bufferWait.retryDelay()) {
+                m_pendingContents |= contents;
+                m_bufferRetryTimer.start(*delay);
+            } else {
+                stopAfterCaptureFailure(i18n("Timed out waiting for a PipeWire buffer release fence"));
+            }
+        } else {
+            m_bufferWait.reset();
+        }
+        return;
+    }
+    m_bufferWait.reset();
 
     m_source->setNextPresentationTimestamp(timestamp, framerate());
 
@@ -603,9 +649,6 @@ void ScreenCastStream::record(std::chrono::nanoseconds timestamp, Contents conte
     case ScreencastV1Interface::Metadata:
         effectiveContents |= Content::Cursor;
         m_source->setRenderCursor(false);
-        if (effectiveContents & Content::Cursor) {
-            addCursorMetadata(spa_buffer, Cursors::self()->currentCursor());
-        }
         break;
     case ScreencastV1Interface::Embedded:
         effectiveContents |= Content::Cursor | Content::Video;
@@ -616,44 +659,81 @@ void ScreenCastStream::record(std::chrono::nanoseconds timestamp, Contents conte
     const auto &context = m_source->eglContext();
     if (!context || !context->makeCurrent()) {
         pw_stream_return_buffer(m_pwStream, pwBuffer);
-        // TODO maybe re-allocate buffers and deal with this better?
-        close();
+        stopAfterCaptureFailure(i18n("Failed to make the capture OpenGL context current"));
         return;
     }
 
+    const auto returnFailedCapture = [&](bool rendered, const QString &syncError = QString()) {
+        if (rendered) {
+            // Only this buffer could have been overwritten. The next capture
+            // repairs the whole frame and records full damage for other buffers.
+            buffer->m_age = 0;
+        }
+        pw_stream_return_buffer(m_pwStream, pwBuffer);
+        if (!syncError.isEmpty()) {
+            // A failed explicit-sync buffer may come straight back to the
+            // producer. Stop the stream instead of starving the other buffers.
+            stopAfterCaptureFailure(syncError);
+        } else if (std::exchange(m_captureFailed, true)) {
+            stopAfterCaptureFailure(i18n("Failed to render consecutive PipeWire capture frames"));
+        } else {
+            scheduleRecord(Content::Video);
+        }
+    };
+
     spa_meta_sync_timeline *synctmeta = nullptr;
-    Region damage;
+    std::optional<Region> renderedDamage;
     if (effectiveContents & Content::Video) {
-        if (auto memfd = dynamic_cast<MemFdScreenCastBuffer *>(buffer)) {
-            damage = m_source->render(memfd->view.image(), m_damageJournal.accumulate(memfd->m_age, Region::infinite()));
-            bumpBufferAge(memfd);
-        } else if (auto dmabuf = dynamic_cast<DmaBufScreenCastBuffer *>(buffer)) {
+        const Region repair = m_captureFailed ? Region::infinite() : m_damageJournal.accumulate(buffer->m_age, Region::infinite());
+        bool attemptedRender = false;
+        QString syncError;
+        const auto render = [&]() -> std::optional<Region> {
+            if (auto memfd = dynamic_cast<MemFdScreenCastBuffer *>(buffer)) {
+                attemptedRender = true;
+                return m_source->render(memfd->view.image(), repair);
+            }
+            auto dmabuf = static_cast<DmaBufScreenCastBuffer *>(buffer);
             if (dmabuf->synctimeline) {
                 synctmeta = static_cast<spa_meta_sync_timeline *>(spa_buffer_find_meta_data(spa_buffer,
                                                                                             SPA_META_SyncTimeline,
                                                                                             sizeof(spa_meta_sync_timeline)));
+                if (!synctmeta || synctmeta->release_point > std::numeric_limits<uint64_t>::max() - 2) {
+                    syncError = i18n("Invalid PipeWire explicit synchronization metadata");
+                    return std::nullopt;
+                }
                 FileDescriptor syncFileFd = dmabuf->synctimeline->exportSyncFile(synctmeta->release_point);
+                if (!syncFileFd.isValid()) {
+                    syncError = i18n("Failed to export the PipeWire buffer release fence");
+                    return std::nullopt;
+                }
                 EGLNativeFence fence = EGLNativeFence::importFence(m_source->renderDevice()->eglDisplay(), std::move(syncFileFd));
-                if (fence.waitSync() != EGL_TRUE) {
-                    qCWarning(KWIN_SCREENCAST) << objectName() << "Failed to wait on a fence, recording may be corrupted";
+                if (!fence.waitSync()) {
+                    syncError = i18n("Failed to wait for the PipeWire buffer release fence");
+                    return std::nullopt;
                 }
             }
-
-            damage = m_source->render(dmabuf->framebuffer.get(), m_damageJournal.accumulate(dmabuf->m_age, Region::infinite()));
-            bumpBufferAge(dmabuf);
+            attemptedRender = true;
+            return m_source->render(dmabuf->framebuffer.get(), repair);
+        };
+        renderedDamage = render();
+        if (!renderedDamage || !context->makeCurrent()) {
+            returnFailedCapture(attemptedRender, syncError);
+            return;
         }
-        m_damageJournal.add(damage);
     }
 
     if (spa_data[0].type == SPA_DATA_DmaBuf) {
         if (synctmeta) {
+            const uint64_t acquirePoint = synctmeta->release_point + 1;
+            const uint64_t releasePoint = acquirePoint + 1;
             EGLNativeFence fence(m_source->renderDevice()->eglDisplay());
-
-            synctmeta->acquire_point = synctmeta->release_point + 1;
-            synctmeta->release_point = synctmeta->acquire_point + 1;
-
             auto dmabuf = static_cast<DmaBufScreenCastBuffer *>(buffer);
-            dmabuf->synctimeline->moveInto(synctmeta->acquire_point, fence.takeFileDescriptor());
+            if (!fence.isValid() || !dmabuf->synctimeline->moveInto(acquirePoint, fence.fileDescriptor())) {
+                returnFailedCapture(true, i18n("Failed to install the PipeWire capture completion fence"));
+                return;
+            }
+            synctmeta->acquire_point = acquirePoint;
+            synctmeta->release_point = releasePoint;
         } else {
             // Implicit sync is broken on Nvidia and with llvmpipe
             if (context->glPlatform()->isNvidia() || context->isSoftwareRenderer()) {
@@ -662,6 +742,16 @@ void ScreenCastStream::record(std::chrono::nanoseconds timestamp, Contents conte
                 glFlush();
             }
         }
+    }
+
+    Region damage;
+    if (renderedDamage) {
+        damage = std::exchange(m_captureFailed, false) ? Region(Rect(QPoint(), m_resolution)) : *renderedDamage;
+        bumpBufferAge(buffer);
+        m_damageJournal.add(damage);
+    }
+    if (m_cursor.mode == ScreencastV1Interface::Metadata && (effectiveContents & Content::Cursor)) {
+        addCursorMetadata(spa_buffer, Cursors::self()->currentCursor());
     }
 
     addDamage(spa_buffer, damage);
@@ -712,14 +802,6 @@ void ScreenCastStream::addHeader(spa_buffer *spaBuffer, std::chrono::nanoseconds
         spaHeader->dts_offset = 0;
         spaHeader->seq = m_sequential++;
         spaHeader->pts = timestamp.count();
-    }
-}
-
-void ScreenCastStream::corruptHeader(spa_buffer *spaBuffer)
-{
-    spa_meta_header *spaHeader = (spa_meta_header *)spa_buffer_find_meta_data(spaBuffer, SPA_META_Header, sizeof(spa_meta_header));
-    if (spaHeader) {
-        spaHeader->flags = SPA_META_HEADER_FLAG_CORRUPTED;
     }
 }
 
@@ -939,7 +1021,8 @@ std::optional<ScreenCastDmaBufTextureParams> ScreenCastStream::testCreateDmaBuf(
         .height = attrs->height,
         .format = attrs->format,
         .modifier = attrs->modifier,
-        .supportsSyncObj = device->drmDevice() && device->drmDevice()->supportsSyncObjTimelines(),
+        .supportsSyncObj = context->displayObject()->supportsNativeFence()
+            && device->drmDevice() && device->drmDevice()->supportsSyncObjTimelines(),
     };
 }
 

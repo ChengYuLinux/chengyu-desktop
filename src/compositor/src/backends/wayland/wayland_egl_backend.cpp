@@ -133,8 +133,19 @@ std::optional<OutputLayerBeginFrameInfo> WaylandEglLayer::beginFrame(OutputFrame
     };
 }
 
+void WaylandEglLayer::cancelFrame()
+{
+    m_swapchain->discard(m_buffer);
+    m_buffer.reset();
+    m_query.reset();
+}
+
 bool WaylandEglLayer::endFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
 {
+    if (!m_backend->openglContext()->makeCurrent()) {
+        cancelFrame();
+        return false;
+    }
     if (frame && m_query) {
         m_query->end();
         frame->addRenderTimeQuery(std::move(m_query));
@@ -240,8 +251,19 @@ std::optional<OutputLayerBeginFrameInfo> WaylandEglCursorLayer::beginFrame(Outpu
     };
 }
 
+void WaylandEglCursorLayer::cancelFrame()
+{
+    m_swapchain->discard(m_buffer);
+    m_buffer.reset();
+    m_query.reset();
+}
+
 bool WaylandEglCursorLayer::endFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
 {
+    if (!m_backend->openglContext()->makeCurrent()) {
+        cancelFrame();
+        return false;
+    }
     if (frame && m_query) {
         m_query->end();
         frame->addRenderTimeQuery(std::move(m_query));

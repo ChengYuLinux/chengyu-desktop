@@ -28,6 +28,7 @@ public:
     std::optional<PlacementCommand> place(const Window *c, const RectF &area);
     std::optional<PlacementCommand> placeSmart(const Window *c, const RectF &area, PlacementPolicy next = PlacementUnknown);
     std::optional<PlacementCommand> placeCentered(const Window *c, const RectF &area, PlacementPolicy next = PlacementUnknown);
+    static QPointF onScreenDisplayPosition(const QSizeF &size, const Rect &area, Options::OnScreenDisplayPosition position);
 
     RectF cascadeIfCovering(const Window *c, const RectF &geometry, const RectF &area) const;
 
@@ -42,7 +43,7 @@ private:
     std::optional<PlacementCommand> placeZeroCornered(const Window *c, const Rect &area, PlacementPolicy next = PlacementUnknown);
     std::optional<PlacementCommand> placeDialog(const Window *c, const Rect &area, PlacementPolicy next = PlacementUnknown);
     std::optional<PlacementCommand> placeUtility(const Window *c, const Rect &area, PlacementPolicy next = PlacementUnknown);
-    std::optional<PlacementCommand> placeOnScreenDisplay(const Window *c, const Rect &area);
+    std::optional<PlacementCommand> placeOnScreenDisplay(const Window *c, const Rect &area, Options::OnScreenDisplayPosition position);
     std::optional<PlacementCommand> placePictureInPicture(const Window *c, const Rect &area);
 };
 

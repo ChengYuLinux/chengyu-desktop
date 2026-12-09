@@ -9,13 +9,13 @@
 #include <QObject>
 #include <QQmlEngine>
 #include <QString>
+#include <QTimer>
 #include <QUrl>
 
 #include <KConfigGroup>
 #include <KConfigWatcher>
 #include <KSharedConfig>
 
-class QTimer;
 class ShellCorona;
 
 class Osd : public QObject
@@ -45,6 +45,7 @@ public Q_SLOTS:
     void powerProfileChanged(const QString &profile);
     void showText(const QString &icon, const QString &text);
     void hide();
+    void previewOsd(int position, const QString &outputName);
 
 Q_SIGNALS:
     void osdProgress(const QString &icon, const int percent, const int maximumPercent, const QString &additionalText);
@@ -52,13 +53,22 @@ Q_SIGNALS:
 
 private:
     bool init();
+    std::unique_ptr<QObject> createOsdObject();
 
     void showProgress(const QString &icon, const int percent, const int maximumPercent, const QString &additionalText = QString(), bool showOnMobile = true);
     void showOsd();
+    void schedulePreviewPlacement();
+    void requestPreviewPlacement();
 
     ShellCorona *const m_corona;
     std::shared_ptr<QQmlEngine> m_engine;
     std::unique_ptr<QObject> m_osdObject = nullptr;
+    QTimer m_previewReposition;
+    QTimer m_previewHide;
+    quint64 m_previewGeneration = 0;
+    int m_previewPosition = 0;
+    QString m_previewOutputName;
+    std::unique_ptr<QObject> m_previewObject;
     QTimer *m_osdTimer = nullptr;
     int m_timeout = 0;
 

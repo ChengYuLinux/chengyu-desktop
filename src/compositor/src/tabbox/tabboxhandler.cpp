@@ -19,6 +19,7 @@
 #include "workspace.h"
 // Qt
 #include <QKeyEvent>
+#include <QPointer>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -69,7 +70,7 @@ public:
     TabBoxConfig config;
     std::unique_ptr<QQmlContext> m_qmlContext;
     std::unique_ptr<QQmlComponent> m_qmlComponent;
-    QObject *m_mainItem;
+    QPointer<QObject> m_mainItem;
     QMap<QString, QObject *> m_clientTabBoxes;
     ClientModel *m_clientModel;
     QModelIndex index;
@@ -81,6 +82,8 @@ public:
 
 private:
     QObject *createSwitcherItem();
+    static QQuickWindow *windowFor(QObject *root);
+    QObject m_switcherOwner;
 };
 
 TabBoxHandlerPrivate::TabBoxHandlerPrivate(TabBoxHandler *q)
@@ -94,20 +97,22 @@ TabBoxHandlerPrivate::TabBoxHandlerPrivate(TabBoxHandler *q)
     m_clientModel = new ClientModel(q);
 }
 
-TabBoxHandlerPrivate::~TabBoxHandlerPrivate()
-{
-    qDeleteAll(m_clientTabBoxes);
-}
+TabBoxHandlerPrivate::~TabBoxHandlerPrivate() = default;
 
 QQuickWindow *TabBoxHandlerPrivate::window() const
 {
-    if (!m_mainItem) {
+    return windowFor(m_mainItem);
+}
+
+QQuickWindow *TabBoxHandlerPrivate::windowFor(QObject *root)
+{
+    if (!root) {
         return nullptr;
     }
-    if (QQuickWindow *w = qobject_cast<QQuickWindow *>(m_mainItem)) {
+    if (QQuickWindow *w = qobject_cast<QQuickWindow *>(root)) {
         return w;
     }
-    return m_mainItem->findChild<QQuickWindow *>();
+    return root->findChild<QQuickWindow *>();
 }
 
 #ifndef KWIN_UNIT_TEST
@@ -192,9 +197,7 @@ QObject *TabBoxHandlerPrivate::createSwitcherItem()
 #endif
         m_qmlComponent.reset(nullptr);
     } else {
-        QObject *object = m_qmlComponent->create(m_qmlContext.get());
-        m_clientTabBoxes.insert(config.layoutName(), object);
-        return object;
+        return m_qmlComponent->create(m_qmlContext.get());
     }
     return nullptr;
 }
@@ -209,20 +212,42 @@ void TabBoxHandlerPrivate::show()
     if (!m_qmlComponent) {
         m_qmlComponent = std::make_unique<QQmlComponent>(workspace()->scripting()->qmlEngine());
     }
-    auto findMainItem = [this](const QMap<QString, QObject *> &tabBoxes) -> QObject * {
-        auto it = tabBoxes.constFind(config.layoutName());
-        if (it != tabBoxes.constEnd()) {
-            return it.value();
-        }
-        return nullptr;
-    };
-    m_mainItem = nullptr;
-    m_mainItem = findMainItem(m_clientTabBoxes);
+    const auto layoutName = config.layoutName();
+    const bool preview = config.isPreview();
+    // Only an already hidden normal switcher may be reused. A preview owns its
+    // own QML object even when it uses the same layout as the normal switcher.
+    QObject *cached = preview ? nullptr : m_clientTabBoxes.take(layoutName);
+    m_mainItem = cached ? cached : createSwitcherItem();
     if (!m_mainItem) {
-        m_mainItem = createSwitcherItem();
-        if (!m_mainItem) {
+        return;
+    }
+    if (!cached) {
+        m_mainItem->setParent(&m_switcherOwner);
+        auto *item = switcherItem();
+        if (!item) {
+            m_mainItem->deleteLater();
+            m_mainItem.clear();
             return;
         }
+        const QPointer root(m_mainItem);
+        QObject::connect(item, &SwitcherItem::visibleChanged, &m_switcherOwner, [this, root, item, preview, layoutName]() {
+            if (!root || item->isVisible()) {
+                return;
+            }
+            if (m_mainItem == root) {
+                m_mainItem.clear();
+            }
+            if (QQuickWindow *w = windowFor(root)) {
+                w->removeEventFilter(q);
+                w->hide();
+                w->destroy();
+            }
+            if (preview || m_clientTabBoxes.contains(layoutName)) {
+                root->deleteLater();
+            } else {
+                m_clientTabBoxes.insert(layoutName, root);
+            }
+        });
     }
     if (SwitcherItem *item = switcherItem()) {
         // In case the model isn't yet set (see below), index will be reset and therefore we
@@ -235,17 +260,6 @@ void TabBoxHandlerPrivate::show()
         item->setCurrentIndex(indexRow);
         item->setNoModifierGrab(q->noModifierGrab());
         Q_EMIT item->aboutToShow();
-
-        // When SwitcherItem gets hidden, destroy also the window and main item
-        QObject::connect(item, &SwitcherItem::visibleChanged, q, [this, item]() {
-            if (!item->isVisible()) {
-                if (QQuickWindow *w = window()) {
-                    w->hide();
-                    w->destroy();
-                }
-                m_mainItem = nullptr;
-            }
-        });
 
         // everything is prepared, so let's make the whole thing visible
         item->setVisible(true);
@@ -315,7 +329,10 @@ void TabBoxHandler::hide(bool abort)
 #ifndef KWIN_UNIT_TEST
     if (SwitcherItem *item = d->switcherItem()) {
         Q_EMIT item->aboutToHide();
-        if (item->automaticallyHide()) {
+        if (d->config.isPreview()) {
+            item->setVisible(false);
+            item->setModel(nullptr);
+        } else if (item->automaticallyHide()) {
             item->setVisible(false);
         }
     }

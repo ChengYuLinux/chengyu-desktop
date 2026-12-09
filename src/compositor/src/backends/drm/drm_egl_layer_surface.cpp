@@ -129,7 +129,6 @@ std::optional<OutputLayerBeginFrameInfo> EglGbmLayerSurface::startRendering(cons
         }
     }
 
-    m_surface->compositingTimeQuery = GLRenderTimeQuery::begin(m_surface->context);
     if (m_surface->needsShadowBuffer) {
         if (!m_surface->shadowSwapchain || m_surface->shadowSwapchain->size() != m_surface->gbmSwapchain->size()) {
             const auto formats = m_eglBackend->eglDisplayObject()->nonExternalOnlySupportedDrmFormats();
@@ -150,12 +149,15 @@ std::optional<OutputLayerBeginFrameInfo> EglGbmLayerSurface::startRendering(cons
         }
         if (!m_surface->shadowSwapchain) {
             qCCritical(KWIN_DRM) << "Failed to create shadow swapchain!";
+            cancelRendering();
             return std::nullopt;
         }
         m_surface->currentShadowSlot = m_surface->shadowSwapchain->acquire();
-        if (!m_surface->currentShadowSlot) {
+        if (!m_surface->currentShadowSlot || !m_surface->context->makeCurrent()) {
+            cancelRendering();
             return std::nullopt;
         }
+        m_surface->compositingTimeQuery = GLRenderTimeQuery::begin(m_surface->context);
         m_surface->currentShadowSlot->texture()->setContentTransform(m_surface->currentSlot->framebuffer()->colorAttachment()->contentTransform());
         return OutputLayerBeginFrameInfo{
             .renderTarget = RenderTarget(m_surface->currentShadowSlot->framebuffer(), m_surface->blendingColor),
@@ -164,6 +166,7 @@ std::optional<OutputLayerBeginFrameInfo> EglGbmLayerSurface::startRendering(cons
     } else {
         m_surface->shadowSwapchain.reset();
         m_surface->currentShadowSlot.reset();
+        m_surface->compositingTimeQuery = GLRenderTimeQuery::begin(m_surface->context);
         return OutputLayerBeginFrameInfo{
             .renderTarget = RenderTarget(m_surface->currentSlot->framebuffer(), m_surface->blendingColor),
             .repaint = bufferAgeEnabled ? m_surface->damageJournal.accumulate(slot->age(), Region::infinite()) : Region::infinite(),
@@ -226,47 +229,68 @@ static GLVertexBuffer *uploadGeometry(const Region &devicePixels, const QSize &f
     return vbo;
 }
 
+void EglGbmLayerSurface::cancelRendering()
+{
+    if (m_surface->currentShadowSlot) {
+        m_surface->shadowSwapchain->discard(m_surface->currentShadowSlot);
+        m_surface->currentShadowSlot.reset();
+    }
+    m_surface->gbmSwapchain->discard(m_surface->currentSlot);
+    m_surface->currentSlot.reset();
+    m_surface->compositingTimeQuery.reset();
+}
+
 bool EglGbmLayerSurface::endRendering(const Region &damagedDeviceRegion, OutputFrame *frame)
 {
+    if (!m_surface->context->makeCurrent()) {
+        cancelRendering();
+        return false;
+    }
     if (m_surface->needsShadowBuffer) {
         const Region deviceRepaint = damagedDeviceRegion | m_surface->damageJournal.accumulate(m_surface->currentSlot->age(), Region::infinite());
-        m_surface->damageJournal.add(damagedDeviceRegion);
-        m_surface->shadowDamageJournal.add(damagedDeviceRegion);
         const auto mapping = m_surface->currentShadowSlot->framebuffer()->colorAttachment()->contentTransform().combine(OutputTransform::FlipY);
         const QSize rotatedSize = mapping.map(m_surface->gbmSwapchain->size());
         const Region repaint = mapping.map(deviceRepaint & Rect(QPoint(), rotatedSize), rotatedSize);
+        if (!repaint.isEmpty()) {
+            GLVertexBuffer *vbo = uploadGeometry(repaint, m_surface->gbmSwapchain->size());
+            if (!vbo) {
+                m_surface->context->setFailed();
+                cancelRendering();
+                return false;
+            }
 
-        GLFramebuffer *fbo = m_surface->currentSlot->framebuffer();
-        GLFramebuffer::pushFramebuffer(fbo);
-        ShaderBinder binder = m_surface->iccShader ? ShaderBinder(m_surface->iccShader->shader()) : ShaderBinder(ShaderTrait::MapTexture | ShaderTrait::TransformColorspace);
-        // this transform is absolute colorimetric, whitepoint adjustment is done in compositing already
-        if (m_surface->iccShader) {
-            m_surface->iccShader->setUniforms(m_surface->iccProfile, m_surface->blendingColor,
-                                              m_surface->wireColor, m_surface->wireTransfer,
-                                              RenderingIntent::AbsoluteColorimetricNoAdaptation);
-        } else {
-            binder.shader()->setColorspaceUniforms(m_surface->blendingColor, m_surface->layerBlendingColor, RenderingIntent::AbsoluteColorimetricNoAdaptation);
-        }
-        QMatrix4x4 mat;
-        mat.scale(1, -1);
-        mat.ortho(QRectF(QPointF(), fbo->size()));
-        binder.shader()->setUniform(GLShader::Mat4Uniform::ModelViewProjectionMatrix, mat);
-        glDisable(GL_BLEND);
-        if (const auto vbo = uploadGeometry(repaint, m_surface->gbmSwapchain->size())) {
+            GLFramebuffer *fbo = m_surface->currentSlot->framebuffer();
+            GLFramebuffer::pushFramebuffer(fbo);
+            ShaderBinder binder = m_surface->iccShader ? ShaderBinder(m_surface->iccShader->shader()) : ShaderBinder(ShaderTrait::MapTexture | ShaderTrait::TransformColorspace);
+            // this transform is absolute colorimetric, whitepoint adjustment is done in compositing already
+            if (m_surface->iccShader) {
+                m_surface->iccShader->setUniforms(m_surface->iccProfile, m_surface->blendingColor,
+                                                  m_surface->wireColor, m_surface->wireTransfer,
+                                                  RenderingIntent::AbsoluteColorimetricNoAdaptation);
+            } else {
+                binder.shader()->setColorspaceUniforms(m_surface->blendingColor, m_surface->layerBlendingColor, RenderingIntent::AbsoluteColorimetricNoAdaptation);
+            }
+            QMatrix4x4 mat;
+            mat.scale(1, -1);
+            mat.ortho(QRectF(QPointF(), fbo->size()));
+            binder.shader()->setUniform(GLShader::Mat4Uniform::ModelViewProjectionMatrix, mat);
+            glDisable(GL_BLEND);
             m_surface->currentShadowSlot->texture()->bind();
             vbo->render(GL_TRIANGLES);
             m_surface->currentShadowSlot->texture()->unbind();
+            GLFramebuffer::popFramebuffer();
         }
+        m_surface->shadowDamageJournal.add(damagedDeviceRegion);
         EGLNativeFence fence(m_surface->context->displayObject());
         m_surface->shadowSwapchain->release(m_surface->currentShadowSlot, fence.takeFileDescriptor());
-        GLFramebuffer::popFramebuffer();
-    } else {
-        m_surface->damageJournal.add(damagedDeviceRegion);
+        m_surface->currentShadowSlot.reset();
     }
+    m_surface->damageJournal.add(damagedDeviceRegion);
     if (frame && m_surface->compositingTimeQuery) {
         m_surface->compositingTimeQuery->end();
         frame->addRenderTimeQuery(std::move(m_surface->compositingTimeQuery));
     }
+    m_surface->compositingTimeQuery.reset();
     glFlush();
     EGLNativeFence sourceFence(m_eglBackend->eglDisplayObject());
     if (!sourceFence.isValid() || s_forcePresentSync) {
@@ -560,7 +584,7 @@ std::shared_ptr<DrmFramebuffer> EglGbmLayerSurface::importWithCopy(Surface *surf
     const QSize orientedSize = mapping.map(source->texture()->size());
     const Region bufferDamage = mapping.map(damagedDeviceRegion, orientedSize);
     auto imported = surface->importSwapchain->copyRgbBuffer(source->buffer(), bufferDamage, std::move(readFence), frame, source->releasePoint());
-    if (!imported) {
+    if (!surface->context->makeCurrent() || !imported) {
         // this is probably caused by a GPU reset, let's not take any chances
         surface->needsRecreation = true;
         return nullptr;
@@ -575,6 +599,10 @@ std::shared_ptr<DrmFramebuffer> EglGbmLayerSurface::importWithCpu(Surface *surfa
         copyTime = std::make_unique<CpuRenderTimeQuery>();
     }
     Q_ASSERT(surface->importDumbSwapchain);
+    EglContext *context = surface->context.get();
+    if (!context->makeCurrent()) {
+        return nullptr;
+    }
     const auto slot = surface->importDumbSwapchain->acquire();
     if (!slot) {
         qCWarning(KWIN_DRM) << "EglGbmLayerSurface::importWithCpu: failed to get a target dumb buffer";
@@ -582,8 +610,7 @@ std::shared_ptr<DrmFramebuffer> EglGbmLayerSurface::importWithCpu(Surface *surfa
     }
     const auto size = source->buffer()->size();
     const qsizetype srcStride = 4 * size.width();
-    EglContext *context = m_eglBackend->openglContext();
-    GLFramebuffer::pushFramebuffer(source->framebuffer());
+    context->pushFramebuffer(source->framebuffer());
     QImage *const dst = slot->view()->image();
     if (dst->bytesPerLine() == srcStride) {
         context->glReadnPixels(0, 0, dst->width(), dst->height(), GL_BGRA, GL_UNSIGNED_BYTE, dst->sizeInBytes(), dst->bits());

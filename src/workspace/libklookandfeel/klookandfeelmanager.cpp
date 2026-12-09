@@ -24,7 +24,6 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
-#include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QStyle>
@@ -695,8 +694,6 @@ void KLookAndFeelManager::setCursorTheme(const QString themeName)
 
     writeNewDefaults(QStringLiteral("kcminputrc"), QStringLiteral("Mouse"), QStringLiteral("cursorTheme"), themeName, KConfig::Notify);
     if (m_mode == Mode::Apply) {
-        QProcess::startDetached(QStringLiteral(CMAKE_INSTALL_FULL_LIBEXECDIR "/plasma-setup-xwayland"));
-        // Notify all applications that the cursor theme has changed
         notifyKcmChange(GlobalChangeType::CursorChanged);
     }
 

@@ -66,7 +66,7 @@ FileDescriptor &&EGLNativeFence::takeFileDescriptor()
 
 bool EGLNativeFence::waitSync() const
 {
-    return eglWaitSync(m_display->handle(), m_sync, 0) == EGL_TRUE;
+    return m_sync != EGL_NO_SYNC_KHR && eglWaitSync(m_display->handle(), m_sync, 0) == EGL_TRUE;
 }
 
 EGLNativeFence EGLNativeFence::importFence(EglDisplay *display, FileDescriptor &&fd)

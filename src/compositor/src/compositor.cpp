@@ -68,6 +68,7 @@ Compositor::Compositor(QObject *workspace)
     : QObject(workspace)
     , m_allowOverlaysEnv(environmentVariableBoolValue("KWIN_USE_OVERLAYS"))
     , m_renderLoopDrivenAnimationDriver(new RenderLoopDrivenQAnimationDriver(this))
+    , m_resetTimer(std::make_unique<QTimer>())
 {
     // register DBus
     new CompositorDBusInterface(this);
@@ -85,6 +86,7 @@ Compositor::Compositor(QObject *workspace)
 
     connect(GpuManager::self(), &GpuManager::renderDeviceRemoved, this, [this](RenderDevice *device) {
         if (m_primaryDevice != device) {
+            kwinApp()->scene()->detachRenderer(device);
             return;
         }
         if (GpuManager::self()->renderDevices().empty()) {
@@ -92,13 +94,22 @@ Compositor::Compositor(QObject *workspace)
             return;
         }
         qCWarning(KWIN_CORE, "Primary GPU %s was removed", qPrintable(m_primaryDevice->path()));
+        disconnect(device, &RenderDevice::resetDetected, this, &Compositor::gpuResetDetected);
         stop();
+        // GpuManager has already removed this device from renderDevices().
+        kwinApp()->scene()->detachRenderer(device);
         m_primaryDevice = nullptr;
         // this will choose a new render device
         start();
-        qCWarning(KWIN_CORE, "Switched primary GPU to %s", qPrintable(m_primaryDevice->path()));
-        Q_EMIT primaryGpuChanged();
+        if (m_primaryDevice && isActive()) {
+            qCWarning(KWIN_CORE, "Switched primary GPU to %s", qPrintable(m_primaryDevice->path()));
+            Q_EMIT primaryGpuChanged();
+        }
     });
+
+    m_resetTimer->setSingleShot(true);
+    m_resetTimer->setInterval(0);
+    connect(m_resetTimer.get(), &QTimer::timeout, this, &Compositor::reinitialize);
 }
 
 Compositor::~Compositor()
@@ -249,18 +260,33 @@ static RenderDevice *selectRenderDevice()
 
 bool Compositor::attemptOpenGLCompositing()
 {
-    if (!m_primaryDevice) {
-        m_primaryDevice = selectRenderDevice();
-        if (!m_primaryDevice) {
+    RenderDevice *device = m_primaryDevice;
+    if (!device) {
+        device = selectRenderDevice();
+        if (!device) {
             qCWarning(KWIN_CORE, "Found no render device!");
             return false;
         }
-        qCDebug(KWIN_CORE, "Chose %s as the primary GPU", qPrintable(m_primaryDevice->path()));
+        qCDebug(KWIN_CORE, "Chose %s as the primary GPU", qPrintable(device->path()));
     }
-    std::unique_ptr<EglBackend> backend = kwinApp()->outputBackend()->createOpenGLBackend(m_primaryDevice);
-    if (!backend->init()) {
-        return false;
+    std::unique_ptr<EglBackend> backend = kwinApp()->outputBackend()->createOpenGLBackend(device);
+    if (!backend || !backend->init()) {
+        RenderDevice *softwareDevice = GpuManager::self()->softwareDevice();
+        if (m_primaryDevice || !softwareDevice || softwareDevice == device) {
+            qCWarning(KWIN_CORE, "Initializing OpenGL renderer failed!");
+            return false;
+        }
+        // The DRM backend registers itself on construction and unregisters on destruction.
+        backend.reset();
+        device = softwareDevice;
+        backend = kwinApp()->outputBackend()->createOpenGLBackend(device);
+        if (!backend || !backend->init()) {
+            qCWarning(KWIN_CORE, "Initializing software OpenGL renderer failed!");
+            return false;
+        }
+        qCWarning(KWIN_CORE, "Falling back to a software device!");
     }
+    m_primaryDevice = device;
 
     KCrash::setGPUData(collectCrashInformation(backend.get()));
 
@@ -376,6 +402,7 @@ void Compositor::start()
 
     const auto &devices = GpuManager::self()->renderDevices();
     for (const auto &device : devices) {
+        connect(device.get(), &RenderDevice::resetDetected, this, &Compositor::gpuResetDetected);
         kwinApp()->scene()->attachRenderer(device.get(), std::make_unique<ItemRendererOpenGL>(device.get()));
     }
 
@@ -424,12 +451,18 @@ void Compositor::stop()
     const auto &devices = GpuManager::self()->renderDevices();
     for (const auto &device : devices) {
         kwinApp()->scene()->detachRenderer(device.get());
+        disconnect(device.get(), &RenderDevice::resetDetected, this, &Compositor::gpuResetDetected);
     }
 
     m_backend.reset();
 
     m_state = State::Off;
     Q_EMIT compositingToggled(false);
+}
+
+void Compositor::gpuResetDetected()
+{
+    m_resetTimer->start();
 }
 
 static bool isTearingRequested(const Item *item)
@@ -542,14 +575,24 @@ static bool prepareRendering(RenderView *view, LogicalOutput *logicalOutput, Bac
 
 static bool renderLayer(RenderView *view, LogicalOutput *logicalOutput, BackendOutput *backendOutput, const std::shared_ptr<OutputFrame> &frame, const Region &surfaceDamage)
 {
-    auto beginInfo = view->layer()->beginFrame(frame.get());
+    OutputLayer *layer = view->layer();
+    auto beginInfo = layer->beginFrame(frame.get());
     if (!beginInfo) {
+        layer->addDeviceRepaint(Region::infinite());
         return false;
     }
-    auto &[renderTarget, repaint] = beginInfo.value();
+    auto &[renderTarget, repaint] = *beginInfo;
     const Region bufferDamage = surfaceDamage.united(repaint).intersected(renderTarget.transformedRect());
-    view->paint(renderTarget, view->renderOffset(), bufferDamage);
-    return view->layer()->endFrame(bufferDamage, surfaceDamage, frame.get());
+    if (!view->paint(renderTarget, view->renderOffset(), bufferDamage)) {
+        layer->cancelFrame();
+        layer->addDeviceRepaint(Region::infinite());
+        return false;
+    }
+    if (!layer->endFrame(bufferDamage, surfaceDamage, frame.get())) {
+        layer->addDeviceRepaint(Region::infinite());
+        return false;
+    }
+    return true;
 }
 
 static OutputLayer *findLayer(std::span<OutputLayer *const> layers, OutputLayerType type)
@@ -819,12 +862,6 @@ std::pair<QList<Compositor::LayerData>, std::expected<void, OutputError>> Compos
 
 void Compositor::composite(RenderLoop *renderLoop)
 {
-    if (m_backend->checkGraphicsReset()) {
-        qCDebug(KWIN_CORE) << "Graphics reset occurred";
-        reinitialize();
-        return;
-    }
-
     WorkspaceScene *scene = kwinApp()->scene();
     BackendOutput *output = findOutput(renderLoop);
     LogicalOutput *logicalOutput = workspace()->findOutput(output);

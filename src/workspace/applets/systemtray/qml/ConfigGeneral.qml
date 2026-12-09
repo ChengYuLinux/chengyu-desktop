@@ -6,6 +6,7 @@
     SPDX-FileCopyrightText: 2025 Kristen McWilliam <kristen@kde.org>
     SPDX-FileCopyrightText: 2025 Nate Graham <nate@kde.org>
     SPDX-FileCopyrightText: 2026 Nathaniel Krebs <areyoufeelingitnowmrkrebs@gmail.com>
+    SPDX-FileCopyrightText: 2026 Ramil Nurmanov <ramil2004nur@gmail.com>
 
     SPDX-License-Identifier: GPL-2.0-or-later
 */
@@ -19,9 +20,9 @@ import Chengyu as ChengyuControls
 
 import org.kde.kcmutils as KCMUtils
 import org.kde.kirigami as Kirigami
-import org.kde.kitemmodels as KItemModels
 import org.kde.kquickcontrols as KQC
 import org.kde.plasma.core as PlasmaCore
+import org.kde.plasma.private.systemtray as SystemTray
 import org.kde.plasma.plasmoid
 
 KCMUtils.AbstractKCM {
@@ -51,6 +52,22 @@ KCMUtils.AbstractKCM {
     property list<string> cfg_hiddenItems: []
     property list<string> cfg_extraItems: []
     property list<string> cfg_disabledStatusNotifiers: []
+    // The configuration dialog loads and saves the draft through these properties.
+    property alias cfg_iconOrder: configModel.order
+    property bool cfg_manualIconOrder
+    readonly property bool previewVisible: visible && (Window.window?.visible ?? false)
+
+    function previewOrder(): void {
+        Plasmoid.systemTrayModel.previewOrder(iconsPage, cfg_manualIconOrder ? cfg_iconOrder : []);
+    }
+
+    function discardPreview(): void {
+        Plasmoid.systemTrayModel.clearOrderPreview(iconsPage);
+    }
+
+    onPreviewVisibleChanged: if (!previewVisible) {
+        discardPreview();
+    }
 
     // We can share one combobox model across all delegates, they all have the same options
     readonly property var comboBoxModel: {
@@ -153,13 +170,13 @@ KCMUtils.AbstractKCM {
     }
 
     Connections {
-        target: Plasmoid.configSystemTrayModel
+        target: Plasmoid.systemTraySourceModel
         function onRowsRemoved() {
             // if the user closes an app with a SNI that has a visibility change queued, we need to remove it
             // from the queue as the change is no longer visible in the UI.
             let idsToRemove = [...iconsPage.changedVisibility.keys()];
-            for (let i = 0; i < Plasmoid.configSystemTrayModel.rowCount() && idsToRemove.length > 0; ++i) {
-                let itemId = Plasmoid.configSystemTrayModel.index(i, 0).data(Qt.UserRole + 2);
+            for (let i = 0; i < Plasmoid.systemTraySourceModel.rowCount() && idsToRemove.length > 0; ++i) {
+                let itemId = Plasmoid.systemTraySourceModel.index(i, 0).data(Qt.UserRole + 2);
                 idsToRemove = idsToRemove.filter(id => id !== itemId);
             }
             idsToRemove.forEach(id => {
@@ -351,13 +368,36 @@ KCMUtils.AbstractKCM {
         readonly property int iconSize: Kirigami.Units.iconSizes.smallMedium
 
         clip: true
-        model: sortFilterProxyModel
-        reuseItems: true
+        model: configModel
+        currentIndex: -1
+        keyNavigationEnabled: false
         headerPositioning: ListView.OverlayHeader
         header: iconsPage.glass ? null : entriesHeader
 
+        function restackDelegates(): void {
+            const delegates = contentItem.children.filter(item => item.itemId !== undefined).sort((a, b) => a.index - b.index);
+            for (let i = 1; i < delegates.length; ++i) {
+                Plasmoid.stackItemAfter(delegates[i], delegates[i - 1]);
+            }
+        }
+
+        move: Transition {
+            NumberAnimation {
+                property: "y"
+                duration: Kirigami.Units.shortDuration
+                easing.type: Easing.InOutCubic
+            }
+        }
+        moveDisplaced: Transition {
+            NumberAnimation {
+                property: "y"
+                duration: Kirigami.Units.shortDuration
+                easing.type: Easing.InOutCubic
+            }
+        }
+
         section {
-            property: "category"
+            property: configModel.groupedByCategory ? "category" : ""
             delegate: Kirigami.ListSectionHeader {
                 required property string section
 
@@ -366,13 +406,38 @@ KCMUtils.AbstractKCM {
             }
         }
 
-        delegate: TrayItemDelegate {}
+        delegate: Item {
+            id: delegateRoot
+
+            required property int index
+            required property var applet
+            required property var decoration
+            required property string displayText
+            required property string itemId
+            required property string itemType
+
+            width: itemsList.width
+            implicitHeight: entry.implicitHeight
+
+            Component.onCompleted: Qt.callLater(itemsList.restackDelegates)
+
+            TrayItemDelegate {
+                id: entry
+                applet: delegateRoot.applet
+                decoration: delegateRoot.decoration
+                displayText: delegateRoot.displayText
+                index: delegateRoot.index
+                itemId: delegateRoot.itemId
+                itemType: delegateRoot.itemType
+            }
+        }
     }
 
-    KItemModels.KSortFilterProxyModel {
-        id: sortFilterProxyModel
-        filterCaseSensitivity: Qt.CaseInsensitive
-        Component.onCompleted: sourceModel = Plasmoid.configSystemTrayModel // avoid unnecessary binding, it causes loops
+    SystemTray.SystemTrayConfigModel {
+        id: configModel
+        sourceModel: Plasmoid.systemTraySourceModel
+        groupedByCategory: !iconsPage.cfg_manualIconOrder
+        onRowsMoved: Qt.callLater(itemsList.restackDelegates)
     }
 
     Component {
@@ -404,15 +469,50 @@ KCMUtils.AbstractKCM {
                     }
                 },
                 Kirigami.Action {
-                    id: searchAction
-                    property string searchText: ""
+                    icon.name: "search"
+                    text: i18nc("@action:button", "Search")
                     displayComponent: Kirigami.SearchField {
-                        onTextChanged: {
-                            // reset currentIndex to avoid passing focus to the currentItem when
-                            // the model updates
-                            itemsList.currentIndex = -1
-                            sortFilterProxyModel.filterString = text
+                        onTextChanged: configModel.filterText = text
+                    }
+                },
+                Kirigami.Action {
+                    text: i18nc("@title:menu", "Icon order")
+                    displayComponent: ChengyuControls.ComboBox {
+                        model: [groupedAction.text, manualOrderAction.text]
+                        implicitContentWidthPolicy: QQC2.ComboBox.WidestText
+                        currentIndex: iconsPage.cfg_manualIconOrder ? 1 : 0
+                        onActivated: index => (index === 1 ? manualOrderAction : groupedAction).trigger()
+                    }
+
+                    Kirigami.Action {
+                        id: groupedAction
+                        checkable: true
+                        checked: !iconsPage.cfg_manualIconOrder
+                        text: i18nc("@item:inlistbox", "Automatic order")
+                        onTriggered: {
+                            iconsPage.cfg_manualIconOrder = false;
+                            iconsPage.previewOrder();
                         }
+                    }
+                    Kirigami.Action {
+                        id: manualOrderAction
+                        checkable: true
+                        checked: iconsPage.cfg_manualIconOrder
+                        text: i18nc("@item:inlistbox", "Custom order")
+                        onTriggered: {
+                            iconsPage.cfg_manualIconOrder = true;
+                            iconsPage.previewOrder();
+                        }
+                    }
+                },
+                Kirigami.Action {
+                    enabled: iconsPage.cfg_manualIconOrder || iconsPage.cfg_iconOrder.length > 0
+                    icon.name: "edit-reset-symbolic"
+                    text: i18nc("@action:button Restore the default order of System Tray icons", "Reset order")
+                    onTriggered: {
+                        iconsPage.cfg_iconOrder = [];
+                        iconsPage.cfg_manualIconOrder = false;
+                        iconsPage.previewOrder();
                     }
                 }
             ]
@@ -445,14 +545,45 @@ KCMUtils.AbstractKCM {
         readonly property bool isPlasmoid: itemType === "Plasmoid"
 
         contentItem: FocusScope {
-            implicitHeight: childrenRect.height
+            implicitHeight: entryLayout.height
 
             onActiveFocusChanged: if (activeFocus) {
-                listItem.ListView.view.positionViewAtIndex(listItem.index, ListView.Contain);
+                itemsList.positionViewAtIndex(listItem.index, ListView.Contain);
+            }
+
+            Item {
+                id: dragHandleSlot
+
+                anchors.left: parent.left
+                width: dragHandle.visible ? dragHandle.implicitWidth + entryLayout.spacing : 0
+                height: entryLayout.height
+
+                Kirigami.ListItemDragHandle {
+                    id: dragHandle
+
+                    // Older Kirigami resolves the row index from the handle's QML context.
+                    readonly property int index: listItem.index
+
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    listItem: listItem
+                    listView: itemsList
+                    visible: configModel.filterText.length === 0 && !configModel.groupedByCategory
+                    Accessible.name: i18nc("@info:whatsthis %1 is the name of the system tray icon", "Reorder %1", listItem.displayText)
+
+                    onMoveRequested: (oldIndex, newIndex) => {
+                        configModel.move(oldIndex, newIndex);
+                        iconsPage.previewOrder();
+                    }
+                }
             }
 
             RowLayout {
-                width: parent.width
+                id: entryLayout
+
+                anchors.left: dragHandleSlot.right
+                anchors.right: parent.right
+                height: Math.max(implicitHeight, dragHandle.visible ? dragHandle.implicitHeight : 0)
                 spacing: Kirigami.Units.smallSpacing
 
                 Kirigami.Icon {

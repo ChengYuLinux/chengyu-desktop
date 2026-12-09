@@ -71,6 +71,8 @@ public:
     void disable();
     bool start();
     void stop();
+    void markX11Ready();
+    void handleX11ConnectionFailure();
 
     QString displayName() const;
     QString xauthority() const;
@@ -107,9 +109,14 @@ private Q_SLOTS:
     void handleXwaylandError(QProcess::ProcessError error);
 
 private:
+    void setListening(bool enabled);
+    void failStartup();
+    void applyCrashPolicy();
+
     std::unique_ptr<QProcess> m_xwaylandProcess;
     std::unique_ptr<QSocketNotifier> m_readyNotifier;
     std::unique_ptr<QTimer> m_resetCrashCountTimer;
+    std::unique_ptr<QTimer> m_retryTimer;
     // this is only used when kwin is run without kwin_wayland_wrapper
     std::unique_ptr<XwaylandSocket> m_socket;
 
@@ -125,6 +132,8 @@ private:
     std::vector<FileDescriptor> m_fdsToPreserve;
 
     bool m_enabled = false;
+    bool m_stopping = false;
+    bool m_x11Ready = false;
     int m_crashCount = 0;
     FileDescriptor m_readyFd;
     FileDescriptor m_xcbConnectionFd;

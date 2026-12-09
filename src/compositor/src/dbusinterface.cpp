@@ -33,6 +33,8 @@
 #include <QDBusConnection>
 #include <QOpenGLContext>
 
+#include <algorithm>
+
 namespace KWin
 {
 
@@ -79,6 +81,38 @@ QString DBusInterface::supportInformation()
 QString DBusInterface::activeOutputName()
 {
     return Workspace::self()->activeOutput()->name();
+}
+
+QVariantMap DBusInterface::osdPreviewPosition(int position, const QString &outputName, int width, int height)
+{
+    using Position = Options::OnScreenDisplayPosition;
+    if (position < int(Position::LowerCenter) || position > int(Position::BottomRight) || width <= 0 || height <= 0) {
+        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("Invalid OSD position or size"));
+        return {};
+    }
+
+    auto *output = workspace()->findOutput(outputName);
+    if (!output) {
+        output = workspace()->activeOutput();
+    }
+    if (!output) {
+        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("OSD preview output is unavailable"));
+        return {};
+    }
+    const auto area = workspace()->clientArea(PlacementArea, output).toRect();
+    if (!area.isValid()) {
+        sendErrorReply(QDBusError::Failed, QStringLiteral("OSD preview work area is unavailable"));
+        return {};
+    }
+    const QSize size = QSize(width, height).boundedTo(area.size());
+    const QPoint point = Placement::onScreenDisplayPosition(size, area, Position(position)).toPoint();
+    return {
+        {QStringLiteral("outputName"), output->name()},
+        {QStringLiteral("maxWidth"), area.width()},
+        {QStringLiteral("maxHeight"), area.height()},
+        {QStringLiteral("x"), std::clamp(point.x(), area.left(), area.left() + area.width() - size.width())},
+        {QStringLiteral("y"), std::clamp(point.y(), area.top(), area.top() + area.height() - size.height())},
+    };
 }
 
 int DBusInterface::currentDesktop()

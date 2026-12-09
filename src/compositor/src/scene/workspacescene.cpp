@@ -720,19 +720,21 @@ void WorkspaceScene::postPaint()
     clearStackingOrder();
 }
 
-void WorkspaceScene::paint(const RenderTarget &renderTarget, const QPoint &deviceOffset, const Region &deviceRegion)
+bool WorkspaceScene::paint(const RenderTarget &renderTarget, const QPoint &deviceOffset, const Region &deviceRegion)
 {
     RenderViewport viewport(painted_delegate->viewport(), painted_delegate->scale(), renderTarget, deviceOffset);
     auto &renderer = m_renderers[painted_delegate->renderDevice()];
 
-    renderer->beginFrame(renderTarget, viewport);
-
-    if (!effects->paintScreen(renderTarget, viewport, m_paintContext.mask, deviceRegion, painted_screen)) {
-        return;
+    if (!renderer->beginFrame(renderTarget, viewport)) {
+        return false;
     }
 
-    Q_EMIT frameRendered();
+    const bool success = effects->paintScreen(renderTarget, viewport, m_paintContext.mask, deviceRegion, painted_screen);
     renderer->endFrame();
+    if (success) {
+        Q_EMIT frameRendered();
+    }
+    return success;
 }
 
 // the function that'll be eventually called by paintScreen() above

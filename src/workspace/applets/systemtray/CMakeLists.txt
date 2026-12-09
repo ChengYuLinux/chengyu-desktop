@@ -11,6 +11,7 @@ set(systemtray_SRCS
     systemtraytypes.cpp
     systemtraymodel.cpp
     sortedsystemtraymodel.cpp sortedsystemtraymodel.h
+    systemtrayvisibilitymodel.cpp systemtrayvisibilitymodel.h
 )
 
 qt_add_dbus_interface(systemtray_SRCS ${KSTATUSNOTIFIERITEM_DBUS_INTERFACES_DIR}/kf6_org.kde.StatusNotifierWatcher.xml statusnotifierwatcher_interface)
@@ -79,7 +80,7 @@ plasma_add_applet(org.kde.plasma.systemtray
 )
 
 ecm_add_qml_module(systemtrayplugin URI org.kde.plasma.private.systemtray GENERATE_PLUGIN_SOURCE)
-target_sources(systemtrayplugin PRIVATE systemtraymodel.cpp)
+target_sources(systemtrayplugin PRIVATE systemtraymodel.cpp systemtrayconfigmodel.cpp)
 target_link_libraries(systemtrayplugin PRIVATE systemtray_static)
 ecm_finalize_qml_module(systemtrayplugin)
 

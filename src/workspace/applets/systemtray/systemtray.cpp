@@ -16,6 +16,7 @@
 #include "statusnotifieritemsource.h"
 #include "systemtraymodel.h"
 #include "systemtraysettings.h"
+#include "systemtrayvisibilitymodel.h"
 
 #include <QGuiApplication>
 #include <QMenu>
@@ -363,7 +364,7 @@ bool SystemTray::isSystemTrayApplet(const QString &appletId)
     return false;
 }
 
-SystemTrayModel *SystemTray::systemTrayModel()
+QAbstractItemModel *SystemTray::systemTrayModel()
 {
     if (!m_systemTrayModel) {
         // Ensure settings and registry are initialized before creating the model.
@@ -397,19 +398,37 @@ SystemTrayModel *SystemTray::systemTrayModel()
 QAbstractItemModel *SystemTray::sortedSystemTrayModel()
 {
     if (!m_sortedSystemTrayModel) {
-        m_sortedSystemTrayModel = new SortedSystemTrayModel(SortedSystemTrayModel::SortingType::SystemTray, this);
+        initSettingsAndRegistry();
+        m_sortedSystemTrayModel = new SortedSystemTrayModel(m_settings, this);
         m_sortedSystemTrayModel->setSourceModel(systemTrayModel());
     }
     return m_sortedSystemTrayModel;
 }
 
-QAbstractItemModel *SystemTray::configSystemTrayModel()
+QAbstractItemModel *SystemTray::activeTrayModel()
 {
-    if (!m_configSystemTrayModel) {
-        m_configSystemTrayModel = new SortedSystemTrayModel(SortedSystemTrayModel::SortingType::ConfigurationPage, this);
-        m_configSystemTrayModel->setSourceModel(systemTrayModel());
+    if (!m_activeTrayModel) {
+        m_activeTrayModel = new SystemTrayVisibilityModel(sortedSystemTrayModel(), Plasma::Types::ActiveStatus, this);
     }
-    return m_configSystemTrayModel;
+    return m_activeTrayModel;
+}
+
+QAbstractItemModel *SystemTray::hiddenTrayModel()
+{
+    if (!m_hiddenTrayModel) {
+        m_hiddenTrayModel = new SystemTrayVisibilityModel(sortedSystemTrayModel(), Plasma::Types::PassiveStatus, this);
+    }
+    return m_hiddenTrayModel;
+}
+
+void SystemTray::setTrayMembershipFrozen(bool frozen)
+{
+    if (m_activeTrayModel) {
+        m_activeTrayModel->setMembershipFrozen(frozen);
+    }
+    if (m_hiddenTrayModel) {
+        m_hiddenTrayModel->setMembershipFrozen(frozen);
+    }
 }
 
 void SystemTray::onEnabledAppletsChanged()

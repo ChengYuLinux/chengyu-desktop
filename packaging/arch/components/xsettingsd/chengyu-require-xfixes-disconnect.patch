@@ -1,0 +1,206 @@
+--- a/settings_manager.cc
++++ b/settings_manager.cc
+@@ -8,7 +8,8 @@
+ #include <cstdio>
+ #include <cstring>
+ #include <fcntl.h>
+-#include <sys/select.h>
++#include <poll.h>
++#include <sys/signalfd.h>
+ #include <sys/types.h>
+ #include <unistd.h>
+ #include <X11/Xatom.h>
+@@ -73,19 +74,21 @@
+     return false;
+   }
+ 
+-#ifdef HAVE_XFIXES
+-  // Tell the X server that this client is a service daemon and should not
+-  // prevent Xwayland from auto-terminating (XFixes 6.0+).
+-  int xfixes_event, xfixes_error;
+-  if (XFixesQueryExtension(display_, &xfixes_event, &xfixes_error)) {
+-    int major = 0, minor = 0;
+-    XFixesQueryVersion(display_, &major, &minor);
+-    if (major >= 6) {
+-      XFixesSetClientDisconnectMode(display_,
+-                                    XFixesClientDisconnectFlagTerminate);
+-      fprintf(stderr, "%s: Set XFixes client disconnect mode (v%d.%d)\n",
+-              kProgName, major, minor);
+-    }
++#ifndef HAVE_XFIXES
++#error The Chengyu XWayland helper requires libXfixes.
++#else
++  // The selection owner must use a connection that permits idle XWayland exit.
++  int event_base, error_base;
++  int major = 0, minor = 0;
++  if (!XFixesQueryExtension(display_, &event_base, &error_base) ||
++      !XFixesQueryVersion(display_, &major, &minor) || major < 6) {
++    fprintf(stderr, "%s: XFixes 6 is required for XWayland idle exit\n", kProgName);
++    return false;
++  }
++  XFixesSetClientDisconnectMode(display_, XFixesClientDisconnectFlagTerminate);
++  if (!(XFixesGetClientDisconnectMode(display_) & XFixesClientDisconnectFlagTerminate)) {
++    fprintf(stderr, "%s: X server did not enable the disconnect mode\n", kProgName);
++    return false;
+   }
+ #endif
+ 
+@@ -120,17 +123,27 @@
+     windows_.push_back(win);
+   }
+ 
+-  return true;
+-}
+-
+-void SettingsManager::RunEventLoop() {
+-  int x11_fd = XConnectionNumber(display_);
+-  // TODO: Need to also use XAddConnectionWatch()?
++  // The last application can disconnect while our connection still counts as
++  // a regular client. Setting the XFixes flag does not recheck idle exit.
++  // Once our selection is ready, close a regular client on the same init
++  // display so Xwayland rechecks its remaining clients itself.
++  XSync(display_, False);
++  if (Display* client = XOpenDisplay(DisplayString(display_))) {
++    XCloseDisplay(client);
++  } else {
++    fprintf(stderr, "%s: Unable to recheck Xwayland idle state\n", kProgName);
++  }
++
++  return true;
++}
++
++int SettingsManager::RunEventLoop(int reload_fd) {
++  pollfd fds[] = {{XConnectionNumber(display_), POLLIN, 0},
++                  {reload_fd, POLLIN, 0}};
+ 
+   while (true) {
+-    // Rather than blocking in XNextEvent(), we just read all the available
+-    // events here.  We block in select() instead, so that we'll get EINTR
+-    // if a SIGHUP came in to ask us to reload the config.
++    // Drain Xlib's buffered events before waiting on the X connection and
++    // the reload descriptor together.
+     while (XPending(display_)) {
+       XEvent event;
+       XNextEvent(display_, &event);
+@@ -146,7 +159,7 @@
+                   kProgName,
+                   static_cast<unsigned int>(event.xselectionclear.window));
+           DestroyWindows();
+-          return;
++          return 0;
+         }
+         default:
+           fprintf(stderr, "%s: Ignoring event of type %d\n",
+@@ -154,18 +167,23 @@
+       }
+     }
+ 
+-    // TODO: There's a small race condition here, in that SIGHUP can come
+-    // in while we're outside of the select() call, but it's probably not
+-    // worth trying to work around.
+-
+-    fd_set fds;
+-    FD_ZERO(&fds);
+-    FD_SET(x11_fd, &fds);
+-    if (select(x11_fd + 1, &fds, NULL, NULL, NULL) == -1) {
+-      if (errno != EINTR) {
+-        fprintf(stderr, "%s: select() failed: %s\n",
+-                kProgName, strerror(errno));
+-        return;
++    if (poll(fds, 2, -1) < 0) {
++      if (errno == EINTR)
++        continue;
++      fprintf(stderr, "%s: poll() failed: %s\n", kProgName, strerror(errno));
++      return 1;
++    }
++    if ((fds[0].revents | fds[1].revents) & (POLLERR | POLLHUP | POLLNVAL))
++      return 1;
++
++    if (fds[1].revents & POLLIN) {
++      signalfd_siginfo signal;
++      const auto count = read(reload_fd, &signal, sizeof(signal));
++      if (count != sizeof(signal)) {
++        if (count < 0 && (errno == EINTR || errno == EAGAIN))
++          continue;
++        fprintf(stderr, "%s: Failed to read the reload signal\n", kProgName);
++        return 1;
+       }
+ 
+       fprintf(stderr, "%s: Reloading configuration\n", kProgName);
+--- a/settings_manager.h
++++ b/settings_manager.h
+@@ -38,7 +38,7 @@
+ 
+   // Wait for events from the X server, destroying our windows and exiting
+   // if we see someone else take a selection.
+-  void RunEventLoop();
++  int RunEventLoop(int reload_fd);
+ 
+  private:
+   // Destroy all windows in 'windows_'.
+--- a/xsettingsd.cc
++++ b/xsettingsd.cc
+@@ -2,6 +2,7 @@
+ // All rights reserved.
+ 
+ #include <getopt.h>
++#include <sys/signalfd.h>
+ #include <unistd.h>
+ 
+ #include <cerrno>
+@@ -19,9 +20,6 @@
+ using std::vector;
+ 
+ namespace {
+-
+-void HandleSignal(int signum) {
+-}
+ 
+ // Returns the first path in |paths| that is readable, or an empty string if
+ // none of the paths can be read.
+@@ -90,14 +88,39 @@
+     }
+   }
+ 
++  // Queue reloads before publishing ownership. In particular, SIGHUP sent
++  // in response to "ready" remains readable before the first poll().
++  sigset_t reload_signals;
++  sigemptyset(&reload_signals);
++  sigaddset(&reload_signals, SIGHUP);
++  if (sigprocmask(SIG_BLOCK, &reload_signals, nullptr) < 0) {
++    perror("xsettingsd: sigprocmask");
++    return 1;
++  }
++  struct sigaction disposition = {};
++  disposition.sa_handler = SIG_DFL;
++  sigemptyset(&disposition.sa_mask);
++  if (sigaction(SIGHUP, &disposition, nullptr) < 0) {
++    perror("xsettingsd: sigaction");
++    return 1;
++  }
++  const int reload_fd = signalfd(-1, &reload_signals, SFD_CLOEXEC | SFD_NONBLOCK);
++  if (reload_fd < 0) {
++    perror("xsettingsd: signalfd");
++    return 1;
++  }
++
+   xsettingsd::SettingsManager manager(config_file);
+-  if (!manager.LoadConfig())
++  if (!manager.LoadConfig() || !manager.InitX11(screen, true)) {
++    close(reload_fd);
+     return 1;
+-  if (!manager.InitX11(screen, true))
+-    return 1;
++  }
+ 
+-  signal(SIGHUP, HandleSignal);
++  // The private KDED module gates the first X11 clients on selection readiness.
++  fputs("ready\n", stdout);
++  fflush(stdout);
+ 
+-  manager.RunEventLoop();
+-  return 0;
++  const int result = manager.RunEventLoop(reload_fd);
++  close(reload_fd);
++  return result;
+ }

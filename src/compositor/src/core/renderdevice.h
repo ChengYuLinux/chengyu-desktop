@@ -53,6 +53,7 @@ public:
      * Note that the EGL context is lazily created, and destroyed once no
      * references to it exist anymore.
      * This context is shared with eglShareContext.
+     * Returns nullptr if creation fails. Only a reset of an established context emits resetDetected().
      */
     std::shared_ptr<EglContext> eglContext();
     /**
@@ -99,6 +100,13 @@ public:
      *          and a software renderer for OpenGL and Vulkan
      */
     static std::unique_ptr<RenderDevice> createSoftwareDevice(dev_t deviceId);
+
+Q_SIGNALS:
+    /**
+     * Emitted when either Vulkan or EGL have detected a graphics reset
+     * and graphics resources need to be re-created
+     */
+    void resetDetected();
 
 private:
     void handleVulkanDeviceLoss();

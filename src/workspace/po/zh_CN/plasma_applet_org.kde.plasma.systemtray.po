@@ -270,3 +270,33 @@ msgstr "在 %2 列中显示 %1 个项目的网格"
 msgctxt "Some letters with tall characters, ascenders, descenders, etc"
 msgid "AILlmyjgGJP"
 msgstr "AILlmyjgGJP"
+
+#, kde-format
+msgctxt "@action:button"
+msgid "Search"
+msgstr "搜索"
+
+#, kde-format
+msgctxt "@title:menu"
+msgid "Icon order"
+msgstr "图标顺序"
+
+#, kde-format
+msgctxt "@item:inlistbox"
+msgid "Automatic order"
+msgstr "自动排序"
+
+#, kde-format
+msgctxt "@item:inlistbox"
+msgid "Custom order"
+msgstr "自定义排序"
+
+#, kde-format
+msgctxt "@action:button Restore the default order of System Tray icons"
+msgid "Reset order"
+msgstr "恢复默认顺序"
+
+#, kde-format
+msgctxt "@info:whatsthis %1 is the name of the system tray icon"
+msgid "Reorder %1"
+msgstr "调整 %1 的顺序"

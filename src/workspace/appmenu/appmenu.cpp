@@ -7,6 +7,9 @@
 */
 
 #include "appmenu.h"
+
+#include "config-X11.h"
+
 #include "../c_ptr.h"
 #include "appmenu_dbus.h"
 #include "appmenu_debug.h"
@@ -27,6 +30,10 @@
 #include <PlasmaQuick/PlasmaShellWaylandIntegration>
 
 #include <kpluginfactory.h>
+
+#if HAVE_X11
+#include <xcb/xcb.h>
+#endif
 
 K_PLUGIN_FACTORY_WITH_JSON(AppMenuFactory, "appmenu.json", registerPlugin<AppMenuModule>();)
 
@@ -100,50 +107,25 @@ AppMenuModule::AppMenuModule(QObject *parent, const QList<QVariant> &)
     if (QDBusConnection::sessionBus().interface()->isServiceRegistered(QStringLiteral("org.kde.kappmenuview"))) {
         setupMenuImporter();
     }
-
-#if HAVE_X11
-    if (auto interface = qGuiApp->nativeInterface<QNativeInterface::QX11Application>(); !interface || !interface->connection()) {
-        m_xcbConn = xcb_connect(nullptr, nullptr);
-    }
-#endif
-}
-
-AppMenuModule::~AppMenuModule()
-{
-#if HAVE_X11
-    if (m_xcbConn) {
-        xcb_disconnect(m_xcbConn);
-    }
-#endif
 }
 
 void AppMenuModule::slotWindowRegistered(WId id, const QString &serviceName, const QDBusObjectPath &menuObjectPath)
 {
 #if HAVE_X11
-    auto interface = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
-    auto *c = interface ? interface->connection() : nullptr;
-    if (!c) {
-        c = m_xcbConn;
-    }
+    xcb_connection_t *c = xcb_connect(nullptr, nullptr);
+    const auto _ = qScopeGuard([&c]() {
+        xcb_disconnect(c);
+    });
 
-    if (c) {
-        static xcb_atom_t s_serviceNameAtom = XCB_ATOM_NONE;
-        static xcb_atom_t s_objectPathAtom = XCB_ATOM_NONE;
-
-        auto setWindowProperty = [c](WId id, xcb_atom_t &atom, QByteArrayView name, QByteArrayView value) {
-            if (atom == XCB_ATOM_NONE) {
-                const xcb_intern_atom_cookie_t cookie = xcb_intern_atom(c, false, name.length(), name.constData());
-                UniqueCPointer<xcb_intern_atom_reply_t> reply{xcb_intern_atom_reply(c, cookie, nullptr)};
-                if (!reply) {
-                    return;
-                }
-                atom = reply->atom;
-                if (atom == XCB_ATOM_NONE) {
-                    return;
-                }
+    if (!xcb_connection_has_error(c)) {
+        auto setWindowProperty = [c](WId id, QByteArrayView name, QByteArrayView value) {
+            // Atom IDs belong to the X server behind this connection.
+            const auto atomCookie = xcb_intern_atom(c, false, name.length(), name.constData());
+            const UniqueCPointer<xcb_intern_atom_reply_t> atom{xcb_intern_atom_reply(c, atomCookie, nullptr)};
+            if (!atom || atom->atom == XCB_ATOM_NONE) {
+                return;
             }
-
-            auto cookie = xcb_change_property_checked(c, XCB_PROP_MODE_REPLACE, id, atom, XCB_ATOM_STRING, 8, value.length(), value.constData());
+            const auto cookie = xcb_change_property_checked(c, XCB_PROP_MODE_REPLACE, id, atom->atom, XCB_ATOM_STRING, 8, value.length(), value.constData());
             if (xcb_generic_error_t *error = xcb_request_check(c, cookie)) {
                 qCWarning(APPMENU_DEBUG) << "Error changing property" << name << "on window" << id << "error code:" << error->error_code;
                 free(error);
@@ -156,8 +138,8 @@ void AppMenuModule::slotWindowRegistered(WId id, const QString &serviceName, con
         constexpr QByteArrayView s_x11AppMenuServiceNamePropertyName("_KDE_NET_WM_APPMENU_SERVICE_NAME");
         constexpr QByteArrayView s_x11AppMenuObjectPathPropertyName("_KDE_NET_WM_APPMENU_OBJECT_PATH");
 
-        setWindowProperty(id, s_serviceNameAtom, s_x11AppMenuServiceNamePropertyName, serviceName.toUtf8());
-        setWindowProperty(id, s_objectPathAtom, s_x11AppMenuObjectPathPropertyName, menuObjectPath.path().toUtf8());
+        setWindowProperty(id, s_x11AppMenuServiceNamePropertyName, serviceName.toUtf8());
+        setWindowProperty(id, s_x11AppMenuObjectPathPropertyName, menuObjectPath.path().toUtf8());
     }
 #endif
 }

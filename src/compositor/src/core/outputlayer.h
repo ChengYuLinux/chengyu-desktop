@@ -97,6 +97,8 @@ public:
 
     virtual std::optional<OutputLayerBeginFrameInfo> beginFrame(OutputFrame *frame = nullptr) = 0;
     virtual bool endFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame) = 0;
+    // Abandon a started frame without publishing or aging its buffer.
+    virtual void cancelFrame();
 
     /**
      * Do checks if the current configuration of the layer could possibly work.

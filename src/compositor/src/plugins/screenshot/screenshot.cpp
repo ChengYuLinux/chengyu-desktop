@@ -105,8 +105,11 @@ std::optional<QImage> ScreenShotManager::takeScreenShot(LogicalOutput *screen, S
     if (!beginInfo) {
         return std::nullopt;
     }
-    sceneView.paint(beginInfo->renderTarget, QPoint(), fullDamage);
-    if (!layer.endFrame(fullDamage, fullDamage, nullptr)) {
+    if (!sceneView.paint(beginInfo->renderTarget, QPoint(), fullDamage)) {
+        layer.cancelFrame();
+        return std::nullopt;
+    }
+    if (!layer.endFrame(fullDamage, fullDamage, nullptr) || !context->makeCurrent()) {
         return std::nullopt;
     }
 
@@ -175,8 +178,11 @@ std::optional<QImage> ScreenShotManager::takeScreenShot(const Rect &area, Screen
     if (!beginInfo) {
         return std::nullopt;
     }
-    sceneView.paint(beginInfo->renderTarget, QPoint(), fullDamage);
-    if (!layer.endFrame(fullDamage, fullDamage, nullptr)) {
+    if (!sceneView.paint(beginInfo->renderTarget, QPoint(), fullDamage)) {
+        layer.cancelFrame();
+        return std::nullopt;
+    }
+    if (!layer.endFrame(fullDamage, fullDamage, nullptr) || !context->makeCurrent()) {
         return std::nullopt;
     }
 
@@ -223,7 +229,9 @@ std::optional<QImage> ScreenShotManager::takeScreenShot(Window *window, ScreenSh
     WorkspaceScene *scene = kwinApp()->scene();
     auto renderer = scene->renderer(device);
 
-    renderer->beginFrame(renderTarget, viewport);
+    if (!renderer->beginFrame(renderTarget, viewport)) {
+        return std::nullopt;
+    }
     glClearColor(0.0, 0.0, 0.0, 0.0);
     glClear(GL_COLOR_BUFFER_BIT);
     const bool windowRender = renderer->renderItem(renderTarget, viewport, window->windowItem(), Scene::PAINT_WINDOW_TRANSFORMED, Region::infinite(), WindowPaintData{}, [flags, w = window->windowItem()](Item *item) {
@@ -233,10 +241,12 @@ std::optional<QImage> ScreenShotManager::takeScreenShot(Window *window, ScreenSh
             || (!shadow && item == w->shadowItem());
     }, {});
     if (!windowRender) {
+        renderer->endFrame();
         return std::nullopt;
     }
     if ((flags & ScreenShotFlag::ScreenShotIncludeCursor) && scene->cursorItem()->isVisible()) {
         if (!renderer->renderItem(renderTarget, viewport, scene->cursorItem(), 0, Region::infinite(), WindowPaintData{}, {}, {})) {
+            renderer->endFrame();
             return std::nullopt;
         }
     }

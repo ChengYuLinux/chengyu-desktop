@@ -9,6 +9,7 @@
 #pragma once
 
 #include "core/drm_formats.h"
+#include "screencastbufferwait.h"
 #include "utils/damagejournal.h"
 #include "utils/vsyncsource.h"
 #include "wayland/screencast_v1.h"
@@ -93,9 +94,9 @@ private:
     void updateParams();
     void updateStreamSize(const QSize &resolution);
     void coreFailed(const QString &errorMessage);
+    void stopAfterCaptureFailure(const QString &errorMessage);
     void addCursorMetadata(spa_buffer *spaBuffer, Cursor *cursor);
     void addHeader(spa_buffer *spaBuffer, std::chrono::nanoseconds timestamp);
-    void corruptHeader(spa_buffer *spaBuffer);
     void addDamage(spa_buffer *spaBuffer, const Region &damagedRegion);
     void newStreamParams();
     spa_pod *buildFormat(struct spa_pod_builder *b, enum spa_video_format format,
@@ -145,9 +146,13 @@ private:
     std::unique_ptr<VsyncSource> m_vsync;
     Contents m_pendingContents = Content::None;
     QList<pw_buffer *> m_dequeuedBuffers;
+    QTimer m_bufferRetryTimer;
+    ScreenCastBufferWait m_bufferWait;
 
     QList<ScreenCastBuffer *> m_allBuffers;
     DamageJournal m_damageJournal;
+    bool m_captureFailed = false;
+    bool m_captureStopPending = false;
 };
 
 } // namespace KWin

@@ -339,13 +339,6 @@ void Application::applyXwaylandScale()
         xwaylandGroup.deleteEntry("Scale", KConfig::Notify);
     }
     xwaylandGroup.sync();
-
-#if KWIN_BUILD_X11
-    if (x11Connection()) {
-        // rerun the script that runs xrdb with the new settings
-        QProcess::startDetached(QString(LIBEXEC_DIR) + QStringLiteral("/plasma-setup-xwayland"));
-    }
-#endif
 }
 
 #if KWIN_BUILD_X11
@@ -546,7 +539,9 @@ static PlatformCursorImage grabCursorOpenGL(WorkspaceScene *scene)
 
     SceneView sceneView(scene, output, nullptr, nullptr, Compositor::self()->primaryDevice());
     ItemTreeView cursorView(&sceneView, scene->cursorItem(), output, nullptr, nullptr);
-    cursorView.paint(renderTarget, QPoint(), Region::infinite());
+    if (!framebuffer.valid() || !cursorView.paint(renderTarget, QPoint(), Region::infinite())) {
+        return PlatformCursorImage{};
+    }
 
     QImage image = texture->toImage();
     image.setDevicePixelRatio(output->scale());

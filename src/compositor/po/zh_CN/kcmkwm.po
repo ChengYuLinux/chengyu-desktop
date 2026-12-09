@@ -299,6 +299,84 @@ msgctxt "@title:group"
 msgid "Picture-in-picture Placement"
 msgstr "画中画放置"
 
+#: ui/MovementAndPlacement.qml:150
+#, kde-format
+msgctxt "@title:group"
+msgid "Overlay Positioning"
+msgstr "浮层位置"
+
+#: ui/MovementAndPlacement.qml:153
+#, kde-format
+msgctxt "@label:chooser"
+msgid "OSD popups:"
+msgstr "屏幕提示："
+
+#: ui/MovementAndPlacement.qml:171
+#, kde-format
+msgctxt "@label:chooser"
+msgid "Picture-in-picture:"
+msgstr "画中画："
+
+#: ui/OnScreenDisplayPositionSelector.qml:80
+#, kde-format
+msgctxt "@option:radio Position of on-screen displays"
+msgid "Top-left"
+msgstr "左上角"
+
+#: ui/OnScreenDisplayPositionSelector.qml:85
+#, kde-format
+msgctxt "@option:radio Position of on-screen displays"
+msgid "Top-center"
+msgstr "上方居中"
+
+#: ui/OnScreenDisplayPositionSelector.qml:90
+#, kde-format
+msgctxt "@option:radio Position of on-screen displays"
+msgid "Top-right"
+msgstr "右上角"
+
+#: ui/OnScreenDisplayPositionSelector.qml:95
+#, kde-format
+msgctxt "@option:radio Position of on-screen displays"
+msgid "Center-left"
+msgstr "左侧居中"
+
+#: ui/OnScreenDisplayPositionSelector.qml:100
+#, kde-format
+msgctxt "@option:radio Position of on-screen displays"
+msgid "Center"
+msgstr "中央"
+
+#: ui/OnScreenDisplayPositionSelector.qml:105
+#, kde-format
+msgctxt "@option:radio Position of on-screen displays"
+msgid "Center-right"
+msgstr "右侧居中"
+
+#: ui/OnScreenDisplayPositionSelector.qml:110
+#, kde-format
+msgctxt "@option:radio Position of on-screen displays"
+msgid "Bottom-left"
+msgstr "左下角"
+
+#: ui/OnScreenDisplayPositionSelector.qml:115
+#, kde-format
+msgctxt "@option:radio Position of on-screen displays"
+msgid "Bottom-center"
+msgstr "底部居中"
+
+#: ui/OnScreenDisplayPositionSelector.qml:120
+#, kde-format
+msgctxt "@option:radio Position of on-screen displays"
+msgid "Bottom-right"
+msgstr "右下角"
+
+#: ui/OnScreenDisplayPositionSelector.qml:141
+#, kde-format
+msgctxt "@option:radio Position of on-screen displays"
+msgid "Lower center"
+msgstr "下方居中"
+
 #: ui/MovementAndPlacement.qml:152
 #, kde-format
 msgid "Open in screen corner:"

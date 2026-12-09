@@ -77,7 +77,7 @@ void RegionScreenCastSource::setNextPresentationTimestamp(std::chrono::nanosecon
     m_sceneView->setNextPresentationTimestamp(timestamp, refreshRate, nullptr);
 }
 
-Region RegionScreenCastSource::render(GLFramebuffer *target, const Region &bufferRepair)
+std::optional<Region> RegionScreenCastSource::render(GLFramebuffer *target, const Region &bufferRepair)
 {
     m_sceneView->prePaint();
     const auto _ = qScopeGuard([this]() {
@@ -86,34 +86,39 @@ Region RegionScreenCastSource::render(GLFramebuffer *target, const Region &buffe
 
     m_layer->setFramebuffer(target, bufferRepair & Rect(QPoint(), target->size()));
     if (!m_layer->preparePresentationTest()) {
-        return Region{};
+        return std::nullopt;
     }
     const auto beginInfo = m_layer->beginFrame();
     if (!beginInfo) {
-        return Region{};
+        return std::nullopt;
     }
     const auto bufferDamage = m_sceneView->collectDamage() & Rect(QPoint(), target->size());
     const auto repaints = beginInfo->repaint | bufferDamage;
     m_layer->resetRepaints();
-    m_sceneView->paint(beginInfo->renderTarget, QPoint(), repaints);
+    if (!m_sceneView->paint(beginInfo->renderTarget, QPoint(), repaints)) {
+        m_layer->cancelFrame();
+        return std::nullopt;
+    }
     if (!m_layer->endFrame(repaints, bufferDamage, nullptr)) {
-        return Region{};
+        return std::nullopt;
     }
 
     return bufferDamage;
 }
 
-Region RegionScreenCastSource::render(QImage *target, const Region &bufferRepair)
+std::optional<Region> RegionScreenCastSource::render(QImage *target, const Region &bufferRepair)
 {
     auto texture = GLTexture::allocate(GL_RGBA8, target->size());
     if (!texture) {
-        return Region{};
+        return std::nullopt;
     }
     texture->setContentTransform(OutputTransform::FlipY);
     GLFramebuffer buffer(texture.get());
-    const Region ret = render(&buffer, Region::infinite());
-    grabTexture(texture.get(), target);
-    return ret;
+    const auto damage = render(&buffer, Region::infinite());
+    if (!damage || !grabTexture(&buffer, target)) {
+        return std::nullopt;
+    }
+    return damage;
 }
 
 uint RegionScreenCastSource::refreshRate() const

@@ -23,6 +23,7 @@ public:
 
     bool isPiPEnabled() const;
     KWinOptionsSettings *kwinSettings() const;
+    Q_INVOKABLE void previewOsd(int position, const QString &outputName) const;
 
 public Q_SLOTS:
     void save() override;

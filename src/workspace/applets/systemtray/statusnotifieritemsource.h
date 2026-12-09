@@ -30,6 +30,19 @@ public:
     void contextMenu(int x, int y);
     void provideXdgActivationToken(const QString &token);
 
+    bool isValid() const;
+    bool propertiesAreReady() const;
+
+    enum class Change {
+        Status = 1 << 0,
+        Icons = 1 << 1,
+        Details = 1 << 2,
+        Title = 1 << 3,
+        Category = 1 << 4,
+        Id = 1 << 5,
+    };
+    Q_DECLARE_FLAGS(Changes, Change)
+
     QIcon attentionIcon() const;
     QString attentionIconName() const;
     QString attentionMovieName() const;
@@ -51,7 +64,8 @@ public:
 Q_SIGNALS:
     void contextMenuReady(QMenu *menu);
     void activateResult(bool success);
-    void dataUpdated();
+    void propertiesReady();
+    void dataUpdated(Changes changes);
 
 private Q_SLOTS:
     void refreshMenu();
@@ -70,6 +84,8 @@ private:
     void resolveProcessName();
 
     bool m_valid;
+    bool m_propertiesReady = false;
+    bool m_statusChangedDuringRefresh = false;
     QString m_servicename;
     QTimer m_refreshTimer;
     KIconLoader *m_customIconLoader;
@@ -88,7 +104,7 @@ private:
     QString m_iconThemePath;
     QString m_id;
     QString m_processName;
-    bool m_itemIsMenu;
+    bool m_itemIsMenu = false;
     QString m_overlayIconName;
     QString m_status;
     QString m_title;
@@ -97,3 +113,5 @@ private:
     QString m_windowId;
     QString m_flatpakInstance;
 };
+
+Q_DECLARE_OPERATORS_FOR_FLAGS(StatusNotifierItemSource::Changes)

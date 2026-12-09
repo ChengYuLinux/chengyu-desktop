@@ -24,6 +24,14 @@
     <method name="activeOutputName">
         <arg type="s" direction="out"/>
     </method>
+    <method name="osdPreviewPosition">
+        <arg name="position" type="i" direction="in"/>
+        <arg name="outputName" type="s" direction="in"/>
+        <arg name="width" type="i" direction="in"/>
+        <arg name="height" type="i" direction="in"/>
+        <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+        <arg type="a{sv}" direction="out"/>
+    </method>
     <method name="showDebugConsole"/>
     <method name="replace"/>
     <method name="queryWindowInfo">

@@ -6,6 +6,7 @@
 
 import QtQuick
 import QtQuick.Controls as QQC2
+import QtQuick.Window
 
 import org.kde.kcmutils as KCM
 import org.kde.kirigami as Kirigami
@@ -146,10 +147,28 @@ Kirigami.Form {
 
 
     Kirigami.FormGroup {
-        title: i18ndc("kcmkwm", "@title:group", "Picture-in-picture Placement")
-        visible: kcm.isPiPEnabled
+        title: i18ndc("kcmkwm", "@title:group", "Overlay Positioning")
         Kirigami.FormEntry {
-            title: i18nd("kcmkwm", "Open in screen corner:")
+            id: osdPositionEntry
+            title: i18ndc("kcmkwm", "@label:chooser", "OSD popups:")
+            contentItem: OnScreenDisplayPositionSelector {
+                Accessible.name: osdPositionEntry.title
+
+                selectedPosition: kcm.kwinSettings.onScreenDisplayPosition
+                onPositionPicked: position => {
+                    kcm.kwinSettings.onScreenDisplayPosition = position
+                    kcm.previewOsd(position, Window.window?.screen?.name ?? "")
+                }
+
+                KCM.SettingStateBinding {
+                    configObject: kcm.kwinSettings
+                    settingName: "OnScreenDisplayPosition"
+                }
+            }
+        }
+        Kirigami.FormEntry {
+            visible: kcm.isPiPEnabled
+            title: i18ndc("kcmkwm", "@label:chooser", "Picture-in-picture:")
             contentItem: QQC2.ComboBox {
                 textRole: "text"
                 valueRole: "value"
@@ -170,6 +189,7 @@ Kirigami.Form {
         }
         Kirigami.FormEntry {
             id: marginSpinboxLabel
+            visible: kcm.isPiPEnabled
             title: i18nd("kcmkwm", "Margin:")
             contentItem: QQC2.SpinBox {
                 id: marginSpinbox

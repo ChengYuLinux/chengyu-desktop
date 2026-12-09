@@ -12,6 +12,10 @@
 namespace KWin
 {
 
+void OutputLayer::cancelFrame()
+{
+}
+
 OutputLayer::OutputLayer(BackendOutput *output, OutputLayerType type)
     : m_type(type)
     , m_output(output)

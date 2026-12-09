@@ -29,6 +29,7 @@ namespace KWin
 
 ItemRendererOpenGL::ItemRendererOpenGL(RenderDevice *device)
     : ItemRenderer(device)
+    , m_context(device->eglContext())
 {
     const QString visualizeOptionsString = qEnvironmentVariable("KWIN_SCENE_VISUALIZE");
     if (!visualizeOptionsString.isEmpty()) {
@@ -41,17 +42,20 @@ std::unique_ptr<Texture> ItemRendererOpenGL::createTexture(GraphicsBuffer *buffe
                                                            const std::shared_ptr<SyncReleasePoint> &releasePoint,
                                                            const std::shared_ptr<ColorDescription> &color)
 {
+    if (!m_context || m_context->isFailed()) {
+        return nullptr;
+    }
     return BufferTextureOpenGL::create(m_renderDevice, buffer, sync, releasePoint, color);
 }
 
 std::unique_ptr<Texture> ItemRendererOpenGL::createTexture(const QImage &image)
 {
-    return ImageTextureOpenGL::create(m_renderDevice->eglContext(), image);
+    return m_context ? ImageTextureOpenGL::create(m_context, image) : nullptr;
 }
 
 std::unique_ptr<NinePatch> ItemRendererOpenGL::createNinePatch(const QImage &image)
 {
-    return NinePatchOpenGL::create(m_renderDevice->eglContext(), image);
+    return m_context ? NinePatchOpenGL::create(m_context, image) : nullptr;
 }
 
 std::unique_ptr<NinePatch> ItemRendererOpenGL::createNinePatch(const QImage &topLeftPatch,
@@ -63,26 +67,40 @@ std::unique_ptr<NinePatch> ItemRendererOpenGL::createNinePatch(const QImage &top
                                                                const QImage &bottomLeftPatch,
                                                                const QImage &leftPatch)
 {
-    return NinePatchOpenGL::create(m_renderDevice->eglContext(), topLeftPatch, topPatch, topRightPatch, rightPatch, bottomRightPatch, bottomPatch, bottomLeftPatch, leftPatch);
+    return m_context ? NinePatchOpenGL::create(m_context, topLeftPatch, topPatch, topRightPatch, rightPatch, bottomRightPatch, bottomPatch, bottomLeftPatch, leftPatch)
+                     : nullptr;
 }
 
 std::unique_ptr<Atlas> ItemRendererOpenGL::createAtlas(const QList<QImage> &sprites)
 {
-    return AtlasOpenGL::create(m_renderDevice->eglContext(), sprites);
+    return m_context ? AtlasOpenGL::create(m_context, sprites) : nullptr;
 }
 
-void ItemRendererOpenGL::beginFrame(const RenderTarget &renderTarget, const RenderViewport &viewport)
+bool ItemRendererOpenGL::beginFrame(const RenderTarget &renderTarget, const RenderViewport &viewport)
 {
+    if (!m_context) {
+        m_context = m_renderDevice->eglContext();
+    }
+    if (!m_context || !m_context->makeCurrent()) {
+        return false;
+    }
     GLFramebuffer *fbo = renderTarget.framebuffer();
-    GLFramebuffer::pushFramebuffer(fbo);
+    m_context->pushFramebuffer(fbo);
 
-    GLVertexBuffer::streamingBuffer()->beginFrame();
+    m_context->streamingVbo()->beginFrame();
+    return true;
 }
 
 void ItemRendererOpenGL::endFrame()
 {
-    GLVertexBuffer::streamingBuffer()->endOfFrame();
-    GLFramebuffer::popFramebuffer();
+    if (EglContext::currentContext() != m_context.get()) {
+        // A failed context restore can leave another GPU's context current.
+        m_context->popFramebuffer();
+        m_releasePoints.clear();
+        return;
+    }
+    m_context->streamingVbo()->endOfFrame();
+    m_context->popFramebuffer();
 
     EGLNativeFence fence(m_renderDevice->eglDisplay());
     if (fence.isValid()) {
@@ -216,7 +234,7 @@ bool ItemRendererOpenGL::createRenderNode(Item *item, RenderContext *context, co
     // For multi-gpu copies, preprocess may change the active EGL context,
     // and switching back can fail in the case of a GPU reset.
     item->preprocess(this);
-    if (!EglContext::currentContext()) {
+    if (EglContext::currentContext() != m_context.get() || m_context->isFailed()) {
         return false;
     }
 
@@ -429,7 +447,7 @@ bool ItemRendererOpenGL::renderItem(const RenderTarget &renderTarget, const Rend
     const auto map = vbo->map<GLVertex2D>(totalVertexCount);
     if (!map) {
         EglContext::currentContext()->setFailed();
-        return true;
+        return false;
     }
 
     for (int i = 0, v = 0; i < renderContext.renderNodes.count(); i++) {
@@ -637,6 +655,11 @@ void ItemRendererOpenGL::visualizeFractional(const RenderViewport &viewport, con
 void ItemRendererOpenGL::setLayerDebugging(bool enable)
 {
     m_debug.layerEnabled = enable;
+}
+
+EglContext *ItemRendererOpenGL::context() const
+{
+    return m_context.get();
 }
 
 } // namespace KWin

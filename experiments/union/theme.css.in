@@ -1,0 +1,45 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Values come from Chengyu's dark-glass material. Geometry stays in Union. */
+
+menu, popup {
+    background-color: @POPUP@;
+    border: 1px solid @EDGE@;
+    border-radius: @RADIUS@px;
+    color: @FOREGROUND@;
+}
+
+menuitem {
+    border-radius: @ROW_RADIUS@px;
+}
+
+button {
+    background-color: @CONTROL@;
+    border: 1px solid @DIVIDER@;
+    color: @FOREGROUND@;
+
+    &:hovered, &:active-focus {
+        border: 1px solid var(--highlight-color);
+    }
+    &:pressed, &:checked {
+        background-color: var(--highlight-color);
+        color: var(--highlight-text-color);
+    }
+    &:disabled {
+        background-color: var(--button-disabled-background-color);
+        color: var(--button-disabled-text-color);
+    }
+}
+
+textfield, searchfield {
+    background-color: @CONTROL@;
+    border: 1px solid @DIVIDER@;
+    color: @FOREGROUND@;
+
+    &:hovered, &:active-focus {
+        border: 1px solid var(--highlight-color);
+    }
+    &:disabled {
+        background-color: var(--view-disabled-background-color);
+        color: var(--view-disabled-text-color);
+    }
+}

@@ -1,7 +1,7 @@
 {
-  "desktop": "chengyu-desktop=1.1.5-1",
+  "desktop": "chengyu-desktop=1.1.5-2",
   "runtime_version": "6.8.3",
-  "runtime_pkgrel": 22,
+  "runtime_pkgrel": 25,
   "runtime": [
     {
       "name": "attica",
@@ -651,9 +651,9 @@
     {
       "name": "libplasma",
       "repository": "extra",
-      "version": "6.8.3-1",
-      "filename": "libplasma-6.8.3-1-x86_64.pkg.tar.zst",
-      "sha256": "1a764d15df593d0e8b423c271a7f92c72df1ba146e6474d292662f068ea19ee8"
+      "version": "6.8.4-1",
+      "filename": "libplasma-6.8.4-1-x86_64.pkg.tar.zst",
+      "sha256": "8360da232a1d8ea9669567f15dad293403b397755ded85e1955bf9d44ecf0622"
     },
     {
       "name": "libqaccessibilityclient-qt6",
@@ -840,9 +840,9 @@
     {
       "name": "powerdevil",
       "repository": "extra",
-      "version": "6.8.3-1",
-      "filename": "powerdevil-6.8.3-1-x86_64.pkg.tar.zst",
-      "sha256": "34153fe1f8ddbbd7befdc6e6c6b04acc9c5ce237b8f519d228bd643347374089"
+      "version": "6.8.4-1",
+      "filename": "powerdevil-6.8.4-1-x86_64.pkg.tar.zst",
+      "sha256": "f532f6ff75049a73abfffb07959524d2c875faa770a503a33f826b340f939699"
     },
     {
       "name": "print-manager",
@@ -952,9 +952,9 @@
     {
       "name": "xdg-desktop-portal-kde",
       "repository": "extra",
-      "version": "6.8.3-1",
-      "filename": "xdg-desktop-portal-kde-6.8.3-1-x86_64.pkg.tar.zst",
-      "sha256": "5a07dd99df5535325039d6924492773239d8622f952b6eaaeb018ba739740604"
+      "version": "6.8.4-1",
+      "filename": "xdg-desktop-portal-kde-6.8.4-1-x86_64.pkg.tar.zst",
+      "sha256": "60c0d1e9412309d9c335f4290765392b7f833901fcb742bbe533c200f306d073"
     }
   ],
   "applications": {
@@ -1039,5 +1039,155 @@
       "commit": "00ec64c50419228fd0f75930f5ac2b1c2d03ebfd",
       "pkgrel": 2
     }
+  },
+  "runtime_backports": {
+    "components": [
+      {
+        "name": "kdeplasma-addons",
+        "revision": "c5e7165dbd2295bd51da5259cb6e544a7baebda7",
+        "filename": "kdeplasma-addons-c5e7165dbd2295bd51da5259cb6e544a7baebda7.tar.gz",
+        "url": "https://codeload.github.com/KDE/kdeplasma-addons/tar.gz/c5e7165dbd2295bd51da5259cb6e544a7baebda7",
+        "sha256": "41136e7078813d9d3c4fae78f2d244d6429fdcbb514a90692ba38d8de39e33cf",
+        "required": [
+          "usr/lib/qt6/plugins/plasma/weather_ions/openmeteo.so"
+        ],
+        "remove": [
+          "usr/lib/cmake/PlasmaWeather/PlasmaWeatherTargets-noconfig.cmake",
+          "usr/lib/libplasmaweatherdata.so.6.8.3",
+          "usr/lib/libplasmaweatherion.so.6.8.3"
+        ]
+      },
+      {
+        "name": "plasma-keyboard",
+        "revision": "2f71515e7a30a89f2f69ed0df15b2ce3d8db4436",
+        "filename": "plasma-keyboard-2f71515e7a30a89f2f69ed0df15b2ce3d8db4436.tar.gz",
+        "url": "https://codeload.github.com/KDE/plasma-keyboard/tar.gz/2f71515e7a30a89f2f69ed0df15b2ce3d8db4436",
+        "sha256": "f74532d06843244715d545217a71d01c06d98ab3f9d7d5f2fe4f26a051bc7ed8",
+        "required": [
+          "usr/bin/plasma-keyboard",
+          "usr/share/applications/org.kde.plasma.keyboard.desktop"
+        ],
+        "replace": true
+      },
+      {
+        "name": "kemoji",
+        "revision": "161aa2a353ec1e715fa6c8c8b0b9b11ca294c472",
+        "filename": "kemoji-161aa2a353ec1e715fa6c8c8b0b9b11ca294c472.tar.gz",
+        "url": "https://codeload.github.com/KDE/kemoji/tar.gz/161aa2a353ec1e715fa6c8c8b0b9b11ca294c472",
+        "sha256": "7f0866f04e697d9a79b16981053b313c5ac3c8ae8a38a0302594112a808e3e5b",
+        "required": [
+          "usr/lib/libKEmoji.so.0",
+          "usr/lib/qt6/qml/org/kde/kemoji/qmldir"
+        ]
+      },
+      {
+        "name": "kde-gtk-config",
+        "revision": "6.8.3",
+        "filename": "kde-gtk-config-6.8.3.tar.xz",
+        "url": "https://download.kde.org/stable/plasma/6.8.3/kde-gtk-config-6.8.3.tar.xz",
+        "sha256": "ce5d555049afbf2162125e1d6ae75a4b9a3ebfa8f87043f94a0a44472da96cb4",
+        "required": [
+          "usr/lib/qt6/plugins/kf6/kded/gtkconfig.so",
+          "usr/lib/qt6/plugins/kf6/kded-x11/gtkconfig_xsettings.so"
+        ],
+        "preserve_stock": true,
+        "patches": [
+          {
+            "filename": "kde-gtk-config-6.8.3-xsettings-v1.patch",
+            "sha256": "9b6ad81f52d1df2427513f59b39f63726c9d5f0ddbd8b6f53a10578ca76c7162"
+          },
+          {
+            "filename": "kde-gtk-config-private-xsettingsd.patch",
+            "sha256": "51f5ae64390e3dbe6570670fc3ecd5dab1d99e2501dc3f60df1d6bff6fe33c6f"
+          }
+        ],
+        "drop_depends": [
+          "xsettingsd"
+        ]
+      },
+      {
+        "name": "xsettingsd",
+        "revision": "fd8029153ad2c9bcc0342b6c337034912093d6cf",
+        "filename": "xsettingsd-fd8029153ad2c9bcc0342b6c337034912093d6cf.tar.gz",
+        "url": "https://codeberg.org/derat/xsettingsd/archive/fd8029153ad2c9bcc0342b6c337034912093d6cf.tar.gz",
+        "sha256": "3a36ce39bfadb3804c76b986c0654d211bb70ba85f900742dd3bb3403d17175f",
+        "patches": [
+          {
+            "filename": "chengyu-require-xfixes-disconnect.patch",
+            "sha256": "6810bba5df5245dc91003716153e2a1109cd6e6d85b0c7f69723d13fb0389664"
+          }
+        ],
+        "required": [
+          "usr/lib/chengyu/xsettingsd",
+          "usr/share/licenses/chengyu-runtime/xsettingsd/LICENSE"
+        ]
+      }
+    ],
+    "depends": [
+      "anthy",
+      "libchewing",
+      "libhangul",
+      "libpinyin",
+      "qt6-graphs=6.12.1",
+      "qt6-multimedia=6.12.1"
+    ],
+    "external_inputs": [
+      {
+        "name": "anthy",
+        "version": "9100h-7",
+        "repository": "extra",
+        "filename": "anthy-9100h-7-x86_64.pkg.tar.zst",
+        "sha256": "72bd530708e5a7e799d442a24d6a998dac91723be19ccf8745cf2b175728b3ec"
+      },
+      {
+        "name": "kyotocabinet",
+        "version": "1.2.80-2",
+        "repository": "extra",
+        "filename": "kyotocabinet-1.2.80-2-x86_64.pkg.tar.zst",
+        "sha256": "d34f9bc3f5620a6c45f042c07e162fee78cdf9fe00c724245ccfcd731d5250ab"
+      },
+      {
+        "name": "libpinyin",
+        "version": "2.10.3-2",
+        "repository": "extra",
+        "filename": "libpinyin-2.10.3-2-x86_64.pkg.tar.zst",
+        "sha256": "494b16c1c2c5c825540fd3c7a24de1f8e431fb396fc92ac8d6a32196b4044ab0"
+      },
+      {
+        "name": "libchewing",
+        "version": "0.13.1-1",
+        "repository": "extra",
+        "filename": "libchewing-0.13.1-1-x86_64.pkg.tar.zst",
+        "sha256": "ff44b8c43d7594b3b007e0e4ba19743d86193c88e5c3f202830550b70721fe4f"
+      },
+      {
+        "name": "libhangul",
+        "version": "0.2.0-1",
+        "repository": "extra",
+        "filename": "libhangul-0.2.0-1-x86_64.pkg.tar.zst",
+        "sha256": "9fb792e9e363b4530644c7362f5fcee82f026506f36733bb020add5b2923d24e"
+      },
+      {
+        "name": "qt6-graphs",
+        "version": "6.12.1-1",
+        "repository": "extra",
+        "filename": "qt6-graphs-6.12.1-1-x86_64.pkg.tar.zst",
+        "sha256": "3f3a7a4ae2504f68c68c6c1197602e99900a3b5db1905cc7c9d847bf8a294384"
+      },
+      {
+        "name": "qt6-multimedia",
+        "version": "6.12.1-1",
+        "repository": "extra",
+        "filename": "qt6-multimedia-6.12.1-1-x86_64.pkg.tar.zst",
+        "sha256": "80e36912d18b6503b46f76a95c7db96d8cf4a0a363f594cd5c6e692f78fecdf9"
+      },
+      {
+        "name": "qt6-multimedia-ffmpeg",
+        "version": "6.12.1-1",
+        "repository": "extra",
+        "filename": "qt6-multimedia-ffmpeg-6.12.1-1-x86_64.pkg.tar.zst",
+        "sha256": "8f39160bf30d46f56caeea3a67eeb61592d7f85e55669d648c751f8c3018b6a7"
+      }
+    ]
   }
 }

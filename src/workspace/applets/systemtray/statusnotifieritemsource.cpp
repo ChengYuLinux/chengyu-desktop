@@ -159,6 +159,16 @@ QString StatusNotifierItemSource::category() const
     return m_category;
 }
 
+bool StatusNotifierItemSource::isValid() const
+{
+    return m_valid;
+}
+
+bool StatusNotifierItemSource::propertiesAreReady() const
+{
+    return m_propertiesReady;
+}
+
 QIcon StatusNotifierItemSource::icon() const
 {
     return m_icon;
@@ -268,8 +278,11 @@ QString StatusNotifierItemSource::windowId() const
 
 void StatusNotifierItemSource::syncStatus(const QString &status)
 {
-    m_status = status;
-    Q_EMIT dataUpdated();
+    m_statusChangedDuringRefresh |= m_refreshing;
+    if (m_status != status) {
+        m_status = status;
+        Q_EMIT dataUpdated(Change::Status);
+    }
 }
 
 void StatusNotifierItemSource::refreshMenu()
@@ -293,6 +306,7 @@ void StatusNotifierItemSource::performRefresh()
     }
 
     m_refreshing = true;
+    m_statusChangedDuringRefresh = false;
     QDBusMessage message = QDBusMessage::createMethodCall(m_statusNotifierItemInterface->service(),
                                                           m_statusNotifierItemInterface->path(),
                                                           QStringLiteral("org.freedesktop.DBus.Properties"),
@@ -317,10 +331,17 @@ void StatusNotifierItemSource::refreshCallback(QDBusPendingCallWatcher *call)
         return;
     }
 
+    const QString previousId = m_id;
+    const QString previousCategory = m_category;
+    const QString previousTitle = m_title;
+    const QString previousStatus = m_status;
     QDBusPendingReply<QVariantMap> reply = *call;
     if (reply.isError()) {
         m_valid = false;
+        call->deleteLater();
+        return;
     } else {
+        m_valid = true;
         // IconThemePath (handle this one first, because it has an impact on
         // others)
         QVariantMap properties = reply.argumentAt<0>();
@@ -352,7 +373,9 @@ void StatusNotifierItemSource::refreshCallback(QDBusPendingCallWatcher *call)
         m_iconThemePath = path;
 
         m_category = properties[QStringLiteral("Category")].toString();
-        m_status = properties[QStringLiteral("Status")].toString();
+        if (!m_statusChangedDuringRefresh) {
+            m_status = properties[QStringLiteral("Status")].toString();
+        }
         m_title = properties[QStringLiteral("Title")].toString();
         m_id = properties[QStringLiteral("Id")].toString();
         m_windowId = properties[QStringLiteral("WindowId")].toString();
@@ -457,8 +480,19 @@ void StatusNotifierItemSource::refreshCallback(QDBusPendingCallWatcher *call)
         }
     }
 
-    Q_EMIT dataUpdated();
+    auto changes = Change::Icons | Change::Details;
+    changes.setFlag(Change::Id, previousId != m_id);
+    changes.setFlag(Change::Category, previousCategory != m_category);
+    changes.setFlag(Change::Title, previousTitle != m_title);
+    changes.setFlag(Change::Status, previousStatus != m_status);
+
     call->deleteLater();
+    if (!m_propertiesReady) {
+        m_propertiesReady = true;
+        Q_EMIT propertiesReady();
+    } else {
+        Q_EMIT dataUpdated(changes);
+    }
 }
 
 void StatusNotifierItemSource::reloadIcon()
@@ -471,7 +505,7 @@ void StatusNotifierItemSource::reloadIcon()
         m_attentionIcon = QIcon(new KIconEngine(m_attentionIconName, KIconColors(Plasma::Theme::globalPalette()), iconLoader(), {m_overlayIconName}));
     }
 
-    Q_EMIT dataUpdated();
+    Q_EMIT dataUpdated(Change::Icons);
 }
 
 QPixmap StatusNotifierItemSource::KDbusImageStructToPixmap(const KDbusImageStruct &image) const

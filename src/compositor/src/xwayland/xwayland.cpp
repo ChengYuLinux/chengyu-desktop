@@ -38,7 +38,12 @@
 #include <wayland/surface.h>
 
 #include <QAbstractEventDispatcher>
+#include <QPointer>
 #include <QDataStream>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
+#include <QDBusServiceWatcher>
 #include <QDir>
 #include <QFile>
 #include <QRandomGenerator>
@@ -364,6 +369,24 @@ Xwayland::~Xwayland()
 
 void Xwayland::init()
 {
+    if (qEnvironmentVariableIntValue("CHENGYU_FCITX_DEFER_X11") == 1) {
+        auto *watcher = new QDBusServiceWatcher(QStringLiteral("org.fcitx.Fcitx5"),
+                                                QDBusConnection::sessionBus(),
+                                                QDBusServiceWatcher::WatchForOwnerChange,
+                                                this);
+        connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &, const QString &owner) {
+            // The startup hook handles an existing Fcitx. An owner arriving
+            // later can use initfd while this server is still running.
+            if (owner.isEmpty() || !kwinApp()->x11Connection()) {
+                return;
+            }
+            auto call = QDBusMessage::createMethodCall(owner, QStringLiteral("/controller"),
+                                                        QStringLiteral("org.fcitx.Fcitx.Controller1"), QStringLiteral("OpenX11Connection"));
+            call.setArguments({m_launcher->initDisplayName()});
+            call.setAutoStartService(false);
+            QDBusConnection::sessionBus().asyncCall(call);
+        });
+    }
     m_launcher->enable();
 
     auto env = m_app->processStartupEnvironment();
@@ -390,7 +413,7 @@ void Xwayland::dispatchEvents(DispatchEventsMode mode)
     const int connectionError = xcb_connection_has_error(connection);
     if (connectionError) {
         qCWarning(KWIN_XWL, "The X11 connection broke (error %d)", connectionError);
-        m_launcher->stop();
+        m_launcher->handleX11ConnectionFailure();
         return;
     }
 
@@ -454,7 +477,7 @@ void Xwayland::handleXwaylandFinished()
 void Xwayland::handleXwaylandReady()
 {
     if (!createX11Connection()) {
-        Q_EMIT errorOccurred();
+        m_launcher->handleX11ConnectionFailure();
         return;
     }
 
@@ -478,6 +501,12 @@ void Xwayland::handleXwaylandReady()
 
 void Xwayland::registerReady()
 {
+    if (!kwinApp()->x11Connection()) {
+        return;
+    }
+
+    xcb_xfixes_set_client_disconnect_mode(kwinApp()->x11Connection(), XCB_XFIXES_CLIENT_DISCONNECT_FLAGS_TERMINATE);
+
     // Helper window to claim _NET_WM_CM_S0 and WM_S0 selections. It will be destroyed together with our connection.
     const xcb_window_t selectionOwner = xcb_generate_id(kwinApp()->x11Connection());
     xcb_create_window(kwinApp()->x11Connection(), XCB_COPY_FROM_PARENT, selectionOwner, kwinApp()->x11RootWindow(), 0, 0, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, XCB_COPY_FROM_PARENT, 0, nullptr);
@@ -489,6 +518,11 @@ void Xwayland::registerReady()
 
     // create selection owner for WM_S0 - magic X display number expected by XWayland
     xcb_set_selection_owner(kwinApp()->x11Connection(), selectionOwner, atoms->wm_s0, XCB_CURRENT_TIME);
+    if (xcb_flush(kwinApp()->x11Connection()) <= 0) {
+        m_launcher->handleX11ConnectionFailure();
+        return;
+    }
+    m_launcher->markX11Ready();
 }
 
 void Xwayland::refreshEavesdropping()
@@ -540,11 +574,16 @@ void Xwayland::updatePrimary()
 
 bool Xwayland::createX11Connection()
 {
-    xcb_connection_t *connection = xcb_connect_to_fd(m_launcher->takeXcbConnectionFd().take(), nullptr);
+    auto fd = m_launcher->takeXcbConnectionFd();
+    if (!fd.isValid()) {
+        return false;
+    }
+    xcb_connection_t *connection = xcb_connect_to_fd(fd.take(), nullptr);
 
     const int errorCode = xcb_connection_has_error(connection);
     if (errorCode) {
         qCDebug(KWIN_XWL, "Failed to establish the XCB connection (error %d)", errorCode);
+        xcb_disconnect(connection);
         return false;
     }
 
@@ -590,13 +629,15 @@ void Xwayland::runXWaylandStartupScripts()
 
     std::shared_ptr<QObject> readyGuard(new QObject());
     // captured by every process, then out of scope when finished
-    connect(readyGuard.get(), &QObject::destroyed, this, [this]() {
-        registerReady();
+    connect(readyGuard.get(), &QObject::destroyed, this, [this, server = QPointer(m_launcher->process())]() {
+        if (server && server == m_launcher->process()) {
+            registerReady();
+        }
     });
 
     QDir scriptDir(XWAYLAND_SESSION_SCRIPTS);
     QStringList scripts = scriptDir.entryList(QStringList(), QDir::Files, QDir::Name);
-    scripts << QString(LIBEXEC_DIR) + QStringLiteral("/plasma-setup-xwayland");
+    scripts << LIBEXEC_DIR + QStringLiteral("/plasma-kded6-x11");
 
     for (const QString &script : std::as_const(scripts)) {
         const QString path = scriptDir.filePath(script);

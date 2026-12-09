@@ -73,8 +73,19 @@ std::optional<OutputLayerBeginFrameInfo> X11WindowedEglPrimaryLayer::beginFrame(
     };
 }
 
+void X11WindowedEglPrimaryLayer::cancelFrame()
+{
+    m_swapchain->discard(m_buffer);
+    m_buffer.reset();
+    m_query.reset();
+}
+
 bool X11WindowedEglPrimaryLayer::endFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
 {
+    if (!m_backend->openglContext()->makeCurrent()) {
+        cancelFrame();
+        return false;
+    }
     if (frame && m_query) {
         m_query->end();
         frame->addRenderTimeQuery(std::move(m_query));
@@ -130,8 +141,17 @@ std::optional<OutputLayerBeginFrameInfo> X11WindowedEglCursorLayer::beginFrame(O
     };
 }
 
+void X11WindowedEglCursorLayer::cancelFrame()
+{
+    m_query.reset();
+}
+
 bool X11WindowedEglCursorLayer::endFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
 {
+    if (!m_backend->openglContext()->makeCurrent()) {
+        cancelFrame();
+        return false;
+    }
     EglContext *context = m_backend->openglContext();
     QImage buffer(m_framebuffer->size(), QImage::Format_RGBA8888_Premultiplied);
 
