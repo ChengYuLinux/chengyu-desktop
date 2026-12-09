@@ -10,6 +10,7 @@
 #include "core/renderdevice.h"
 #include "core/shmgraphicsbufferallocator.h"
 #include "opengl/eglbackend.h"
+#include "opengl/egldisplay.h"
 #include "opengl/glframebuffer.h"
 
 namespace KWin
@@ -53,7 +54,7 @@ DmaBufScreenCastBuffer *DmaBufScreenCastBuffer::create(RenderDevice *renderDevic
     }
 
     auto context = renderDevice->eglContext();
-    if (!context->makeCurrent()) {
+    if (!context || !context->makeCurrent()) {
         buffer->drop();
         return nullptr;
     }
@@ -70,6 +71,25 @@ DmaBufScreenCastBuffer *DmaBufScreenCastBuffer::create(RenderDevice *renderDevic
         return nullptr;
     }
 
+    std::unique_ptr<SyncTimeline> synctimeline;
+    if (syncTimelineMeta) {
+        auto *drmDevice = renderDevice->drmDevice();
+        if (!context->displayObject()->supportsNativeFence() || !drmDevice || !drmDevice->supportsSyncObjTimelines()) {
+            buffer->drop();
+            return nullptr;
+        }
+        synctimeline = std::make_unique<SyncTimeline>(drmDevice->fileDescriptor());
+        const FileDescriptor &syncobjfd = synctimeline->fileDescriptor();
+        if (!syncobjfd.isValid()) {
+            buffer->drop();
+            return nullptr;
+        }
+
+        // Signal the first timeline point, so the very first recording can proceed.
+        synctimeline->signal(0);
+
+    }
+
     struct spa_data *spaData = pwBuffer->buffer->datas;
     for (int i = 0; i < attrs->planeCount; ++i) {
         spaData[i].type = SPA_DATA_DmaBuf;
@@ -84,18 +104,8 @@ DmaBufScreenCastBuffer *DmaBufScreenCastBuffer::create(RenderDevice *renderDevic
         spaData[i].chunk->flags = SPA_CHUNK_FLAG_NONE;
     };
 
-    std::unique_ptr<SyncTimeline> synctimeline;
-    if (syncTimelineMeta) {
-        synctimeline = std::make_unique<SyncTimeline>(renderDevice->drmDevice()->fileDescriptor());
-        const FileDescriptor &syncobjfd = synctimeline->fileDescriptor();
-        if (!syncobjfd.isValid()) {
-            buffer->drop();
-            return nullptr;
-        }
-
-        // Signal the first timeline point, so the very first recording can proceed.
-        synctimeline->signal(0);
-
+    if (synctimeline) {
+        const auto &syncobjfd = synctimeline->fileDescriptor();
         spa_data &acquireData = spaData[attrs->planeCount];
         acquireData.type = SPA_DATA_SyncObj;
         acquireData.flags = SPA_DATA_FLAG_READABLE;
