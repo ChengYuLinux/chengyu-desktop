@@ -44,9 +44,14 @@ namespace Xwl
 
 XwaylandLauncher::XwaylandLauncher()
     : m_resetCrashCountTimer(std::make_unique<QTimer>())
+    , m_retryTimer(std::make_unique<QTimer>())
 {
     m_resetCrashCountTimer->setSingleShot(true);
     connect(m_resetCrashCountTimer.get(), &QTimer::timeout, this, &XwaylandLauncher::resetCrashCount);
+    m_retryTimer->setSingleShot(true);
+    connect(m_retryTimer.get(), &QTimer::timeout, this, [this]() {
+        setListening(m_enabled && !m_xwaylandProcess);
+    });
 }
 
 XwaylandLauncher::~XwaylandLauncher()
@@ -129,31 +134,33 @@ void XwaylandLauncher::enable()
         m_initFdSocket = std::move(socket);
     }
 
+    m_socketNotifiers.clear();
     for (int socket : std::as_const(m_listenFds)) {
         QSocketNotifier *notifier = m_socketNotifiers.emplace_back(std::make_unique<QSocketNotifier>(socket, QSocketNotifier::Read)).get();
         connect(notifier, &QSocketNotifier::activated, this, &XwaylandLauncher::start);
-        connect(this, &XwaylandLauncher::started, notifier, [notifier]() {
-            notifier->setEnabled(false);
-        });
-        connect(this, &XwaylandLauncher::finished, notifier, [this, notifier]() {
-            // only reactivate if we've not shut down due to the crash count
-            notifier->setEnabled(m_enabled);
-        });
     }
 
     m_enabled = true;
 }
 
+void XwaylandLauncher::setListening(bool enabled)
+{
+    for (const auto &notifier : m_socketNotifiers) {
+        notifier->setEnabled(enabled);
+    }
+}
+
 void XwaylandLauncher::disable()
 {
     m_enabled = false;
+    m_retryTimer->stop();
+    setListening(false);
     stop();
 }
 
 bool XwaylandLauncher::start()
 {
-    Q_ASSERT(m_enabled);
-    if (m_xwaylandProcess) {
+    if (!m_enabled || m_stopping || m_xwaylandProcess || m_retryTimer->isActive()) {
         return false;
     }
 
@@ -229,7 +236,7 @@ bool XwaylandLauncher::start()
         fdsToPass.push_back(fd.get());
     }
 
-    m_xwaylandProcess = std::make_unique<QProcess>();
+    m_xwaylandProcess = std::make_unique<QProcess>(this);
     m_xwaylandProcess->setProgram(QStandardPaths::findExecutable("Xwayland"));
     m_xwaylandProcess->setArguments(arguments);
     m_xwaylandProcess->setProcessChannelMode(QProcess::ForwardedErrorChannel);
@@ -249,6 +256,7 @@ bool XwaylandLauncher::start()
         }
     });
 
+    connect(m_xwaylandProcess.get(), &QProcess::started, this, &XwaylandLauncher::started);
     connect(m_xwaylandProcess.get(), &QProcess::errorOccurred, this, &XwaylandLauncher::handleXwaylandError);
     connect(m_xwaylandProcess.get(), &QProcess::finished, this, &XwaylandLauncher::handleXwaylandFinished);
 
@@ -261,14 +269,20 @@ bool XwaylandLauncher::start()
     m_readyFd = std::move(displayfd->readEndpoint);
     m_readyNotifier = std::make_unique<QSocketNotifier>(m_readyFd.get(), QSocketNotifier::Read);
     connect(m_readyNotifier.get(), &QSocketNotifier::activated, this, [this]() {
+        char display[32];
+        ssize_t bytes;
+        do {
+            bytes = read(m_readyFd.get(), display, sizeof(display));
+        } while (bytes < 0 && errno == EINTR);
         m_readyNotifier.reset();
-        Q_EMIT ready();
+        if (bytes > 0) {
+            Q_EMIT ready();
+        }
     });
 
+    setListening(false);
     m_xwaylandProcess->start();
-
-    Q_EMIT started();
-    return true;
+    return bool(m_xwaylandProcess);
 }
 
 QString XwaylandLauncher::displayName() const
@@ -298,33 +312,37 @@ QProcess *XwaylandLauncher::process() const
 
 void XwaylandLauncher::stop()
 {
-    if (!m_xwaylandProcess) {
+    if (!m_xwaylandProcess || m_stopping) {
         return;
     }
-    Q_EMIT finished();
-
-    waylandServer()->destroyXWaylandConnection();
-
+    m_stopping = true;
+    disconnect(m_xwaylandProcess.get(), nullptr, this, nullptr);
     m_readyNotifier.reset();
     m_readyFd.reset();
     m_xcbConnectionFd.reset();
 
-    // When the Xwayland process is finally terminated, the finished() signal will be emitted,
-    // however we don't actually want to process it anymore. Furthermore, we also don't really
-    // want to handle any errors that may occur during the teardown.
+    Q_EMIT finished();
+    waylandServer()->destroyXWaylandConnection();
+
     if (m_xwaylandProcess->state() != QProcess::NotRunning) {
-        disconnect(m_xwaylandProcess.get(), nullptr, this, nullptr);
         m_xwaylandProcess->terminate();
-        m_xwaylandProcess->waitForFinished(5000);
+        if (!m_xwaylandProcess->waitForFinished(5000)) {
+            m_xwaylandProcess->kill();
+            m_xwaylandProcess->waitForFinished();
+        }
     }
-    m_xwaylandProcess.reset();
+    // finished() and FailedToStart can both enter here from a QProcess callback.
+    m_xwaylandProcess.release()->deleteLater();
+    m_stopping = false;
+    setListening(m_enabled && !m_retryTimer->isActive());
 }
 
 void XwaylandLauncher::handleXwaylandFinished(int exitCode, QProcess::ExitStatus exitStatus)
 {
     qCDebug(KWIN_XWL) << "Xwayland process has quit with exit status:" << exitStatus << "exit code:" << exitCode;
 
-    if (exitCode == 0) {
+    if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+        stop();
         return;
     }
 
@@ -362,7 +380,11 @@ void XwaylandLauncher::handleXwaylandError(QProcess::ProcessError error)
     switch (error) {
     case QProcess::FailedToStart:
         qCWarning(KWIN_XWL) << "Xwayland process failed to start";
-        return;
+        // A pending client keeps the listening socket readable. Wait before
+        // rearming it so a missing executable cannot spin the event loop.
+        m_retryTimer->start(1000);
+        stop();
+        break;
     case QProcess::Crashed:
         qCWarning(KWIN_XWL) << "Xwayland process crashed";
         break;

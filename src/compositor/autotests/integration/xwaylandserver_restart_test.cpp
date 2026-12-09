@@ -15,6 +15,10 @@
 #include "xwayland/xwayland.h"
 #include "xwayland/xwaylandlauncher.h"
 
+#include <QFile>
+#include <QScopeGuard>
+#include <QTemporaryDir>
+
 #include <xcb/xcb_icccm.h>
 
 namespace KWin
@@ -27,6 +31,8 @@ class XwaylandServerRestartTest : public QObject
 private Q_SLOTS:
     void initTestCase();
     void testRestart();
+    void testRetryBeforeReady_data();
+    void testRetryBeforeReady();
 };
 
 void XwaylandServerRestartTest::initTestCase()
@@ -103,6 +109,54 @@ void XwaylandServerRestartTest::testRestart()
     xcb_destroy_window(c.get(), windowId);
     xcb_flush(c.get());
     QVERIFY(Test::waitForWindowClosed(window));
+}
+
+void XwaylandServerRestartTest::testRetryBeforeReady_data()
+{
+    QTest::addColumn<bool>("starts");
+    QTest::newRow("clean-exit-before-displayfd") << true;
+    QTest::newRow("failed-to-start") << false;
+}
+
+void XwaylandServerRestartTest::testRetryBeforeReady()
+{
+    QFETCH(bool, starts);
+    auto *xwayland = static_cast<Xwl::Xwayland *>(kwinApp()->xwayland());
+    auto *launcher = xwayland->xwaylandLauncher();
+    launcher->stop();
+
+    QTemporaryDir path;
+    QVERIFY(path.isValid());
+    if (starts) {
+        QFile executable(path.filePath(QStringLiteral("Xwayland")));
+        QVERIFY(executable.open(QIODevice::WriteOnly));
+        QVERIFY(executable.write("#!/bin/sh\nexit 0\n") > 0);
+        QVERIFY(executable.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        executable.close();
+    }
+
+    QSignalSpy ready(launcher, &Xwl::XwaylandLauncher::ready);
+    QSignalSpy finished(launcher, &Xwl::XwaylandLauncher::finished);
+    QSignalSpy errors(launcher, &Xwl::XwaylandLauncher::errorOccurred);
+    const auto originalPath = qgetenv("PATH");
+    const auto restorePath = qScopeGuard([&originalPath]() {
+        qputenv("PATH", originalPath);
+    });
+    qputenv("PATH", QFile::encodeName(path.path()));
+    launcher->start();
+
+    QTRY_COMPARE(finished.count(), 1);
+    QCOMPARE(ready.count(), 0);
+    QCOMPARE(errors.count(), starts ? 0 : 1);
+    QVERIFY(!launcher->process());
+    QVERIFY(!kwinApp()->x11Connection());
+
+    qputenv("PATH", originalPath);
+    bool started = false;
+    QTRY_VERIFY(started || (started = launcher->start()));
+    QTRY_COMPARE(ready.count(), 1);
+    QTRY_VERIFY(kwinApp()->x11Connection());
+    launcher->stop();
 }
 
 } // namespace KWin

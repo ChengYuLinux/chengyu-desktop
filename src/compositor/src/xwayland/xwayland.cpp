@@ -38,6 +38,7 @@
 #include <wayland/surface.h>
 
 #include <QAbstractEventDispatcher>
+#include <QPointer>
 #include <QDataStream>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -568,11 +569,16 @@ void Xwayland::updatePrimary()
 
 bool Xwayland::createX11Connection()
 {
-    xcb_connection_t *connection = xcb_connect_to_fd(m_launcher->takeXcbConnectionFd().take(), nullptr);
+    auto fd = m_launcher->takeXcbConnectionFd();
+    if (!fd.isValid()) {
+        return false;
+    }
+    xcb_connection_t *connection = xcb_connect_to_fd(fd.take(), nullptr);
 
     const int errorCode = xcb_connection_has_error(connection);
     if (errorCode) {
         qCDebug(KWIN_XWL, "Failed to establish the XCB connection (error %d)", errorCode);
+        xcb_disconnect(connection);
         return false;
     }
 
@@ -618,8 +624,10 @@ void Xwayland::runXWaylandStartupScripts()
 
     std::shared_ptr<QObject> readyGuard(new QObject());
     // captured by every process, then out of scope when finished
-    connect(readyGuard.get(), &QObject::destroyed, this, [this]() {
-        registerReady();
+    connect(readyGuard.get(), &QObject::destroyed, this, [this, server = QPointer(m_launcher->process())]() {
+        if (server && server == m_launcher->process()) {
+            registerReady();
+        }
     });
 
     QDir scriptDir(XWAYLAND_SESSION_SCRIPTS);

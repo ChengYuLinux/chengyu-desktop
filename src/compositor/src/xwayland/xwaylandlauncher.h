@@ -107,9 +107,12 @@ private Q_SLOTS:
     void handleXwaylandError(QProcess::ProcessError error);
 
 private:
+    void setListening(bool enabled);
+
     std::unique_ptr<QProcess> m_xwaylandProcess;
     std::unique_ptr<QSocketNotifier> m_readyNotifier;
     std::unique_ptr<QTimer> m_resetCrashCountTimer;
+    std::unique_ptr<QTimer> m_retryTimer;
     // this is only used when kwin is run without kwin_wayland_wrapper
     std::unique_ptr<XwaylandSocket> m_socket;
 
@@ -125,6 +128,7 @@ private:
     std::vector<FileDescriptor> m_fdsToPreserve;
 
     bool m_enabled = false;
+    bool m_stopping = false;
     int m_crashCount = 0;
     FileDescriptor m_readyFd;
     FileDescriptor m_xcbConnectionFd;
