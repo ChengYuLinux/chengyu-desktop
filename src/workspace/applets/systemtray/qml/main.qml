@@ -12,7 +12,6 @@ import QtQuick.Layouts
 
 import org.kde.draganddrop as DnD
 import org.kde.kirigami as Kirigami
-import org.kde.kitemmodels as KItemModels
 import org.kde.ksvg as KSvg
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasmoid
@@ -35,9 +34,13 @@ ContainmentItem {
     readonly property alias hiddenLayout: expandedRepresentation.hiddenLayout
     readonly property bool oneRowOrColumn: tasksGrid.rowsOrColumns === 1
 
-    readonly property alias hiddenModel: hiddenModel
+    property QtObject activeModel
+    property QtObject hiddenModel
 
     Component.onCompleted: {
+        activeModel = Plasmoid.activeTrayModel;
+        hiddenModel = Plasmoid.hiddenTrayModel;
+        Plasmoid.setTrayMembershipFrozen(systemTrayState.expanded);
         // We need all the plasmoiditems to be there for correct working of shortcuts.
         // Instantiators create the plasmoiditems: ensure this is done after
         // this containmentitem actually  exists so they can be immediately parented properly
@@ -53,37 +56,10 @@ ContainmentItem {
         }
     }
 
-    KItemModels.KSortFilterProxyModel {
-        id: activeModel
-        filterRoleName: "effectiveStatus"
-        dynamicSortFilter: !systemTrayState.expanded
-        filterRowCallback: (sourceRow, sourceParent) => {
-            let value = sourceModel.data(sourceModel.index(sourceRow, 0, sourceParent), filterRole);
-            return value === PlasmaCore.Types.ActiveStatus;
-        }
-        Component.onCompleted: sourceModel = Plasmoid.systemTrayModel // avoid unnecessary binding, it causes loops
-    }
-
-    KItemModels.KSortFilterProxyModel {
-        id: hiddenModel
-        filterRoleName: "effectiveStatus"
-        dynamicSortFilter: !systemTrayState.expanded
-        filterRowCallback: (sourceRow, sourceParent) => {
-            let value = sourceModel.data(sourceModel.index(sourceRow, 0, sourceParent), filterRole);
-            return value === PlasmaCore.Types.PassiveStatus
-        }
-        Component.onCompleted: sourceModel = Plasmoid.systemTrayModel // avoid unnecessary binding, it causes loops
-    }
-
-    // Re-evaluate filters when the popup closes to apply any status changes
-    // that accumulated while the popup was open
     Connections {
         target: systemTrayState
         function onExpandedChanged() {
-            if (!systemTrayState.expanded) {
-                activeModel.invalidateFilter();
-                hiddenModel.invalidateFilter();
-            }
+            Plasmoid.setTrayMembershipFrozen(systemTrayState.expanded);
         }
     }
 
@@ -92,7 +68,7 @@ ContainmentItem {
         // It's important that those are inactive at creation time
         // to not create plasmoiditems too soon
         active: false
-        model: hiddenModel
+        model: root.hiddenModel
         delegate: Connections {
             required property QtObject applet
             required property int row
@@ -108,7 +84,7 @@ ContainmentItem {
     Instantiator {
         id: activeInstantiator
         active: false
-        model:activeModel
+        model: root.activeModel
         delegate: Connections {
             required property QtObject applet
             required property int row
@@ -243,7 +219,7 @@ ContainmentItem {
                     }
                 }
 
-                model: activeModel
+                model: root.activeModel
 
                 delegate: ItemLoader {
                     id: delegate

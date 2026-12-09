@@ -1,4 +1,4 @@
-ecm_add_tests(systemtraymodeltest.cpp sortedsystemtraymodeltest.cpp systemtrayconfigmodeltest.cpp
+ecm_add_tests(systemtraymodeltest.cpp sortedsystemtraymodeltest.cpp systemtrayconfigmodeltest.cpp systemtrayvisibilitymodeltest.cpp
     LINK_LIBRARIES systemtray_static
     Qt::Test
 )

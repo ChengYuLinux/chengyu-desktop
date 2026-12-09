@@ -39,6 +39,8 @@ private Q_SLOTS:
     void testDataChangedWithoutOrderRoles();
     void testMoveWithDuplicateItemIds();
     void testUnrankedDuplicateAfterRemoval();
+    void testUnrelatedMoveKeepsDuplicateOrder_data();
+    void testUnrelatedMoveKeepsDuplicateOrder();
     void testManualOrderItemIdReads();
 };
 
@@ -419,6 +421,48 @@ void SystemTrayConfigModelTest::testUnrankedDuplicateAfterRemoval()
     QCOMPARE(names(model), (QStringList{u"Second"_s, u"Other"_s}));
     QCOMPARE(second.row(), 0);
     QCOMPARE(resetSpy.count(), 0);
+}
+
+void SystemTrayConfigModelTest::testUnrelatedMoveKeepsDuplicateOrder_data()
+{
+    QTest::addColumn<int>("fallbackCase");
+    QTest::newRow("one ranked and one fallback") << 1;
+    QTest::newRow("one ranked and two fallbacks") << 2;
+}
+
+void SystemTrayConfigModelTest::testUnrelatedMoveKeepsDuplicateOrder()
+{
+    QFETCH(int, fallbackCase);
+    MockTrayModel source({
+        {u"dup"_s, u"ApplicationStatus"_s, u"Zebra"_s},
+        {u"dup"_s, u"ApplicationStatus"_s, u"Alpha"_s},
+        {u"other"_s, u"ApplicationStatus"_s, u"Other"_s},
+    });
+    if (fallbackCase == 2) {
+        source.insert(0, {u"dup"_s, u"ApplicationStatus"_s, u"Ranked"_s});
+    }
+
+    SystemTrayConfigModel model;
+    model.setSourceModel(&source);
+    model.setGroupedByCategory(false);
+    model.setOrder({u"dup"_s});
+    QStringList duplicates = names(model);
+    duplicates.removeOne(u"Other"_s);
+    QCOMPARE(duplicates, fallbackCase == 1 ? (QStringList{u"Zebra"_s, u"Alpha"_s}) : (QStringList{u"Ranked"_s, u"Alpha"_s, u"Zebra"_s}));
+
+    model.move(names(model).indexOf(u"Other"_s), 0);
+    QCOMPARE(names(model), QStringList{u"Other"_s} + duplicates);
+
+    SystemTrayConfigModel reopened;
+    reopened.setSourceModel(&source);
+    reopened.setGroupedByCategory(false);
+    reopened.setOrder(model.order());
+    QCOMPARE(names(reopened), QStringList{u"Other"_s} + duplicates);
+
+    SortedSystemTrayModel preview(nullptr);
+    preview.setSourceModel(&source);
+    preview.previewOrder(&model, model.order());
+    QCOMPARE(names(preview), QStringList{u"Other"_s} + duplicates);
 }
 
 void SystemTrayConfigModelTest::testManualOrderItemIdReads()

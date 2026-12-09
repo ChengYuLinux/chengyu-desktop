@@ -16,6 +16,7 @@
 #include "statusnotifieritemsource.h"
 #include "systemtraymodel.h"
 #include "systemtraysettings.h"
+#include "systemtrayvisibilitymodel.h"
 
 #include <QGuiApplication>
 #include <QMenu>
@@ -402,6 +403,32 @@ QAbstractItemModel *SystemTray::sortedSystemTrayModel()
         m_sortedSystemTrayModel->setSourceModel(systemTrayModel());
     }
     return m_sortedSystemTrayModel;
+}
+
+QAbstractItemModel *SystemTray::activeTrayModel()
+{
+    if (!m_activeTrayModel) {
+        m_activeTrayModel = new SystemTrayVisibilityModel(sortedSystemTrayModel(), Plasma::Types::ActiveStatus, this);
+    }
+    return m_activeTrayModel;
+}
+
+QAbstractItemModel *SystemTray::hiddenTrayModel()
+{
+    if (!m_hiddenTrayModel) {
+        m_hiddenTrayModel = new SystemTrayVisibilityModel(sortedSystemTrayModel(), Plasma::Types::PassiveStatus, this);
+    }
+    return m_hiddenTrayModel;
+}
+
+void SystemTray::setTrayMembershipFrozen(bool frozen)
+{
+    if (m_activeTrayModel) {
+        m_activeTrayModel->setMembershipFrozen(frozen);
+    }
+    if (m_hiddenTrayModel) {
+        m_hiddenTrayModel->setMembershipFrozen(frozen);
+    }
 }
 
 void SystemTray::onEnabledAppletsChanged()

@@ -19,6 +19,7 @@ public:
         QString itemId;
         QString category;
         QString name = {};
+        int status = Plasma::Types::ActiveStatus;
     };
 
     explicit MockTrayModel(const QList<Item> &items = {})
@@ -97,6 +98,12 @@ public:
         endMoveRows();
     }
 
+    void setStatus(int row, int status)
+    {
+        m_items[row].status = status;
+        Q_EMIT dataChanged(index(row, 0), index(row, 0), {static_cast<int>(BaseModel::BaseRole::EffectiveStatus)});
+    }
+
     void setName(int row, const QString &name, const QList<int> &roles = {Qt::DisplayRole})
     {
         m_items[row].name = name;
@@ -122,6 +129,10 @@ public:
             return item.itemId;
         case static_cast<int>(BaseModel::BaseRole::Category):
             return item.category;
+        case static_cast<int>(BaseModel::BaseRole::EffectiveStatus):
+            return item.status;
+        case Qt::UserRole + 10000:
+            return QVariant::fromValue<QObject *>(nullptr);
         default:
             return {};
         }
@@ -131,6 +142,8 @@ public:
     {
         return {
             {Qt::DisplayRole, QByteArrayLiteral("displayText")},
+            {static_cast<int>(BaseModel::BaseRole::EffectiveStatus), QByteArrayLiteral("effectiveStatus")},
+            {Qt::UserRole + 10000, QByteArrayLiteral("applet")},
             {static_cast<int>(BaseModel::BaseRole::ItemId), QByteArrayLiteral("itemId")},
             {static_cast<int>(BaseModel::BaseRole::Category), QByteArrayLiteral("category")},
         };

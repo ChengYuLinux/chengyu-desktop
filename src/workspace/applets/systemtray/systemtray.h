@@ -24,6 +24,7 @@ class SystemTraySettings;
 class StatusNotifierModel;
 class SystemTrayModel;
 class SortedSystemTrayModel;
+class SystemTrayVisibilityModel;
 class KJob;
 
 class SystemTray : public Plasma::Containment
@@ -31,6 +32,8 @@ class SystemTray : public Plasma::Containment
     Q_OBJECT
     Q_PROPERTY(QAbstractItemModel *systemTrayModel READ sortedSystemTrayModel CONSTANT)
     Q_PROPERTY(QAbstractItemModel *systemTraySourceModel READ systemTrayModel CONSTANT)
+    Q_PROPERTY(QAbstractItemModel *activeTrayModel READ activeTrayModel CONSTANT)
+    Q_PROPERTY(QAbstractItemModel *hiddenTrayModel READ hiddenTrayModel CONSTANT)
 
 public:
     SystemTray(QObject *parent, const KPluginMetaData &data, const QVariantList &args);
@@ -41,6 +44,9 @@ public:
     void restoreContents(KConfigGroup &group) override;
 
     QAbstractItemModel *sortedSystemTrayModel();
+    QAbstractItemModel *activeTrayModel();
+    QAbstractItemModel *hiddenTrayModel();
+    Q_INVOKABLE void setTrayMembershipFrozen(bool frozen);
 
     // Invocable utilities
     /**
@@ -101,6 +107,8 @@ private:
     StatusNotifierModel *m_statusNotifierModel = nullptr;
     SystemTrayModel *m_systemTrayModel = nullptr;
     SortedSystemTrayModel *m_sortedSystemTrayModel = nullptr;
+    SystemTrayVisibilityModel *m_activeTrayModel = nullptr;
+    SystemTrayVisibilityModel *m_hiddenTrayModel = nullptr;
 
     QHash<QString /*plugin id*/, int /*config group*/> m_configGroupIds;
 };

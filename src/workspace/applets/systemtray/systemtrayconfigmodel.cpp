@@ -5,6 +5,8 @@
 */
 
 #include "systemtrayconfigmodel.h"
+
+#include <QSet>
 #include "systemtraymodel.h"
 
 #include <algorithm>
@@ -268,9 +270,27 @@ void SystemTrayConfigModel::applyRows(const QList<QPersistentModelIndex> &rows)
 
 QStringList SystemTrayConfigModel::mergedOrder() const
 {
-    QStringList shown;
+    QStringList ids;
+    QHash<QString, int> lastSourceRow;
+    QSet<QString> fallbackDuplicates;
     for (const QPersistentModelIndex &row : m_rows) {
-        shown.append(row.data(s_itemIdRole).toString());
+        const QString id = row.data(s_itemIdRole).toString();
+        if (lastSourceRow.value(id, -1) > row.row()) {
+            fallbackDuplicates.insert(id);
+        }
+        lastSourceRow.insert(id, row.row());
+        ids.append(id);
+    }
+
+    // An ID list ranks occurrences in source order. Keep later occurrences
+    // in fallback order when promoting them would reverse visible duplicates.
+    const auto ranks = fallbackDuplicates.isEmpty() ? SystemTrayItemOrder::SourceRanks{} : m_itemOrder.rankRows(m_sourceModel);
+    QStringList shown;
+    for (int row = 0; row < m_rows.size(); ++row) {
+        const QString &id = ids.at(row);
+        if (!fallbackDuplicates.contains(id) || ranks.values.value(m_rows.at(row).row(), -1) >= 0) {
+            shown.append(id);
+        }
     }
 
     QHash<QString, int> remaining;
