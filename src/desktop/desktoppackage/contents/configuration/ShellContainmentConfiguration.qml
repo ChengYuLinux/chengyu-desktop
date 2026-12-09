@@ -16,7 +16,7 @@ import "shellcontainmentconfiguration"
 Kirigami.AbstractApplicationWindow {
     id: root
 
-    readonly property bool glass: typeof chengyuPlasmaTheme !== "undefined" && chengyuPlasmaTheme.endsWith("-glass")
+    readonly property bool glass: typeof chengyuPlasmaTheme !== "undefined" && (chengyuPlasmaTheme.endsWith("-glass") || chengyuPlasmaTheme === "MacTahoe-Glass")
 
     color: glass ? "transparent" : Kirigami.Theme.backgroundColor
     background: Rectangle {

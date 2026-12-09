@@ -5,6 +5,7 @@
 #include "material.h"
 
 #include <KWindowEffects>
+#include <QGuiApplication>
 #include <QPainter>
 #include <QPainterPath>
 #include <QStyleOption>
@@ -14,7 +15,7 @@ namespace Chengyu
 
 inline QPainterPath glassPopupOutline(const QRectF &bounds, qreal inset = 0)
 {
-    const qreal radius = 10 - inset;
+    const qreal radius = qMax<qreal>(0, chromeMaterial().popupRadius - inset);
     QPainterPath shape;
     shape.addRoundedRect(bounds.adjusted(inset, inset, -inset, -inset), radius, radius);
     return shape;
@@ -27,12 +28,16 @@ inline QRegion glassPopupRegion(const QRect &bounds)
 
 inline QColor glassWidgetTint()
 {
+    const bool compatiblePalette = isMacTahoeGlass(plasmaTheme());
     // The Wayland blur capability may still be arriving when the first frame is drawn.
+    if (compatiblePalette && (isSession() || QGuiApplication::platformName().startsWith(u"wayland"))) {
+        return paletteGlassTint(QGuiApplication::palette());
+    }
     if (isSession()) {
         return glassTint(plasmaTheme() == u"chengyu-light-glass");
     }
 
-    auto tint = glassTint();
+    auto tint = compatiblePalette ? paletteGlassTint(QGuiApplication::palette()) : glassTint();
     if (!KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind)) {
         tint.setAlpha(255);
     }
@@ -72,7 +77,9 @@ inline void drawGlassControl(QPainter &painter,
     case GlassControlSurface::Overlay:
         break;
     }
-    QColor sheen = selected ? option.palette.color(QPalette::Highlight) : glassForeground();
+    const auto &material = inlineGlassMaterial();
+    QColor sheen = selected ? option.palette.color(QPalette::Highlight)
+                            : material.nativePalette ? option.palette.color(QPalette::WindowText) : glassForeground();
     sheen.setAlphaF(selected ? 0.30 : !enabled ? 0.035 : hovered && !passive ? 0.16 : passive ? 0.05 : 0.10);
     const QColor edge = focused && enabled && !passive ? option.palette.color(QPalette::Highlight) : surfaceEdge(surface, passive || !enabled);
 
@@ -80,7 +87,12 @@ inline void drawGlassControl(QPainter &painter,
     const QRectF bounds(option.rect);
     const QRectF outline = bounds.adjusted(inset, inset, -inset, -inset);
     QLinearGradient fill(bounds.topLeft(), bounds.bottomLeft());
-    fill.setColorAt(0, sheen);
+    const bool liquid = enabled && !selected && surface.alphaF() < 1 && material.liquid;
+    fill.setColorAt(0, liquid ? glassSheen(sheen) : sheen);
+    if (liquid) {
+        const qreal edgeEnd = qMin<qreal>(0.5, chromeMaterial().liquidEdgeWidth / qMax<qreal>(1, bounds.height()));
+        fill.setColorAt(edgeEnd, sheen);
+    }
     sheen.setAlphaF(sheen.alphaF() * 0.45);
     fill.setColorAt(1, sheen);
 

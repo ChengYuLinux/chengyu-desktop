@@ -9,12 +9,10 @@ namespace Chengyu
 {
 inline void setupAppletConfigMaterial(PlasmaQuick::ConfigView *view)
 {
-    if (!isSession()) {
-        return;
-    }
-
     auto *context = view->rootContext();
-    context->setContextProperty(QStringLiteral("chengyuWallpaperCatalog"), true);
+    if (isSession()) {
+        context->setContextProperty(QStringLiteral("chengyuWallpaperCatalog"), true);
+    }
     setupQuickWindowMaterial(view, context, true);
 }
 }

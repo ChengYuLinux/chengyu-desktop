@@ -500,7 +500,7 @@ PanelView::VisibilityMode PanelView::visibilityMode() const
 PanelView::OpacityMode PanelView::opacityMode() const
 {
     if (builtinAppearance()) {
-        return Chengyu::isGlass(m_theme.themeName()) ? Translucent : Opaque;
+        return Chengyu::isCompatibleGlassTheme(m_theme.themeName()) ? Translucent : Opaque;
     }
     if (!m_theme.adaptiveTransparencyEnabled()) {
         return PanelView::Translucent;

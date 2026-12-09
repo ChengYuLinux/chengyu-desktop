@@ -36,6 +36,7 @@
 #include <QXmlStreamReader>
 
 #include <algorithm>
+#include <optional>
 
 namespace
 {
@@ -75,6 +76,12 @@ public:
                     m_materialRefresh.start(0);
                 }
             });
+            const auto colors = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("kdeglobals")));
+            connect(colors.get(), &KConfigWatcher::configChanged, this, [this, colors](const KConfigGroup &group, const QByteArrayList &keys) {
+                if (group.name() == u"General" && keys.contains(QByteArrayLiteral("ColorScheme"))) {
+                    m_materialRefresh.start(0);
+                }
+            });
             connect(&m_materialRefresh, &QTimer::timeout, this, &GlassStyle::refreshMaterial);
             qApp->installEventFilter(this);
             m_materialRefresh.start(0);
@@ -91,6 +98,10 @@ public:
             // Use the selected material before any queued refresh can run.
             const QString path = colorSchemePath();
             if (!path.isEmpty()) {
+                if (!Chengyu::isSession() && !m_stockPalette) {
+                    m_stockPalette = palette;
+                    m_stockSchemePath = qApp->property("KDE_COLOR_SCHEME_PATH");
+                }
                 qApp->setProperty("KDE_COLOR_SCHEME_PATH", path);
                 palette = KColorScheme::createApplicationPalette(KSharedConfig::openConfig(path));
             }
@@ -492,7 +503,7 @@ public:
             return;
         }
         if (glassControls() && element == PE_Widget && isSearchBar(widget)) {
-            const auto tint = Chengyu::glassDialogTint(m_plasmaTheme == u"chengyu-light-glass");
+            const auto tint = dialogTint();
             Chengyu::drawGlassControl(*painter, *option, tint, Chengyu::GlassControlSurface::Overlay, 8);
             return;
         }
@@ -549,12 +560,19 @@ public:
             return;
         }
         if (element == PE_PanelMenu || element == PE_PanelTipLabel) {
-            Chengyu::drawPopupSurface(*painter, option->rect, surface(option));
+            Chengyu::drawPopupSurface(*painter, option->rect, Chengyu::popupTint(surface(option)));
             return;
         }
         if (element == PE_Widget && isGlassWindow(widget)) {
             if (isPopup(widget)) {
-                Chengyu::drawPopupSurface(*painter, option->rect, surface(option));
+                // QMenu and tooltips paint through their panel primitives.
+                if (qobject_cast<const QMenu *>(widget) || widget->windowType() == Qt::ToolTip) {
+                    return;
+                }
+                painter->save();
+                painter->setCompositionMode(QPainter::CompositionMode_Source);
+                Chengyu::drawPopupSurface(*painter, option->rect, Chengyu::popupTint(surface(option)));
+                painter->restore();
                 return;
             }
             if (!glassActive()) {
@@ -575,7 +593,7 @@ public:
                 painter->setClipRegion(background, Qt::IntersectClip);
             }
             const auto tint = m_application == Application::Settings && widget->inherits("KMessageDialog")
-                ? Chengyu::glassDialogTint(m_plasmaTheme == u"chengyu-light-glass")
+                ? dialogTint()
                 : widgetTint();
             painter->fillRect(option->rect, tint);
             painter->restore();
@@ -785,6 +803,9 @@ private:
             return QStandardPaths::locate(QStandardPaths::GenericDataLocation,
                                           QStringLiteral("plasma/desktoptheme/") + m_plasmaTheme + QStringLiteral("/colors"));
         }
+        if (Chengyu::isMacTahoeGlass(m_plasmaTheme)) {
+            return {};
+        }
         if (m_glass) {
             return glassColorScheme(m_plasmaTheme == u"chengyu-light-glass");
         }
@@ -818,10 +839,16 @@ private:
     {
         auto *context = quick->rootContext();
         const QString propertyName = QStringLiteral("chengyuPlasmaTheme");
-        if (context->contextProperty(propertyName).toString() != m_plasmaTheme) {
+        const auto baseTint = m_glass ? QVariant(widgetTint()) : QVariant();
+        const bool liquid = m_glass && Chengyu::inlineGlassMaterial().liquid;
+        if (context->contextProperty(propertyName).toString() != m_plasmaTheme
+            || context->contextProperty(QStringLiteral("chengyuPopupBaseTint")) != baseTint
+            || context->contextProperty(QStringLiteral("chengyuLiquidMaterial")).toBool() != liquid) {
             context->setContextProperties({
                 {propertyName, m_plasmaTheme},
-                {QStringLiteral("chengyuDialogTint"), Chengyu::glassDialogTint(m_plasmaTheme == u"chengyu-light-glass")},
+                {QStringLiteral("chengyuDialogTint"), dialogTint()},
+                {QStringLiteral("chengyuPopupBaseTint"), baseTint},
+                {QStringLiteral("chengyuLiquidMaterial"), liquid},
             });
         }
         // The scene graph clears the texture directly and blends it as premultiplied alpha.
@@ -859,7 +886,7 @@ private:
     {
         m_plasmaTheme = Chengyu::plasmaTheme();
         const bool session = Chengyu::isSession();
-        m_glass = !session || Chengyu::isGlass(m_plasmaTheme);
+        m_glass = !session || Chengyu::isCompatibleGlassTheme(m_plasmaTheme);
         if (session) {
             m_sessionTint = Chengyu::glassTint(m_plasmaTheme == u"chengyu-light-glass");
         }
@@ -867,7 +894,22 @@ private:
 
     QColor widgetTint() const
     {
+        if (Chengyu::isMacTahoeGlass(m_plasmaTheme)) {
+            return Chengyu::glassWidgetTint();
+        }
         return m_sessionTint.isValid() ? m_sessionTint : Chengyu::glassWidgetTint();
+    }
+
+    QColor dialogTint() const
+    {
+        if (!Chengyu::isMacTahoeGlass(m_plasmaTheme)) {
+            return Chengyu::glassDialogTint(m_plasmaTheme == u"chengyu-light-glass");
+        }
+        auto color = widgetTint();
+        if (color.alphaF() < 1) {
+            color.setAlphaF(Chengyu::chromeMaterial().dialogOpacity);
+        }
+        return color;
     }
 
     void updateTerminalColorScheme()
@@ -925,14 +967,30 @@ private:
         QScopedValueRollback refreshing(m_refreshingMaterial, true);
         const QString previousTheme = m_plasmaTheme;
         readMaterial();
+        const bool liquid = m_glass && Chengyu::inlineGlassMaterial().liquid;
+        const bool liquidChanged = m_liquidMaterial != liquid;
+        m_liquidMaterial = liquid;
         const QString path = colorSchemePath();
-        auto config = KSharedConfig::openConfig(path.isEmpty() ? QStringLiteral("kdeglobals") : path);
-        if (qApp->property("KDE_COLOR_SCHEME_PATH").toString() != path) {
-            qApp->setProperty("KDE_COLOR_SCHEME_PATH", path);
-        }
-        const auto palette = KColorScheme::createApplicationPalette(config);
-        if (palette != QApplication::palette()) {
-            QApplication::setPalette(palette);
+        if (!Chengyu::isSession() && Chengyu::isMacTahoeGlass(m_plasmaTheme)) {
+            if (m_stockPalette) {
+                qApp->setProperty("KDE_COLOR_SCHEME_PATH", m_stockSchemePath);
+                const auto palette = *m_stockPalette;
+                m_stockPalette.reset();
+                QApplication::setPalette(palette);
+            }
+        } else {
+            if (!Chengyu::isSession() && !m_stockPalette && !path.isEmpty()) {
+                m_stockPalette = QApplication::palette();
+                m_stockSchemePath = qApp->property("KDE_COLOR_SCHEME_PATH");
+            }
+            const auto config = KSharedConfig::openConfig(path.isEmpty() ? QStringLiteral("kdeglobals") : path);
+            if (qApp->property("KDE_COLOR_SCHEME_PATH").toString() != path) {
+                qApp->setProperty("KDE_COLOR_SCHEME_PATH", path);
+            }
+            const auto palette = KColorScheme::createApplicationPalette(config);
+            if (palette != QApplication::palette()) {
+                QApplication::setPalette(palette);
+            }
         }
         if (m_application == Application::Terminal && Chengyu::isSession()) {
             if (m_plasmaTheme != previousTheme) {
@@ -947,9 +1005,11 @@ private:
                 updateWindowMaterial(window);
             }
         }
-        if (m_sidebar.isEnabled()) {
+        const bool hasSidebar = m_sidebar.isEnabled();
+        if (hasSidebar || liquidChanged) {
             for (auto *widget : QApplication::allWidgets()) {
-                if (m_sidebar.rootFor(widget)) {
+                if ((liquidChanged && widget->isVisible() && widget->style() == this)
+                    || (hasSidebar && m_sidebar.rootFor(widget))) {
                     widget->update();
                 }
             }
@@ -978,7 +1038,10 @@ private:
     const Chengyu::SidebarStyle m_sidebar;
     QString m_plasmaTheme;
     QColor m_sessionTint;
+    std::optional<QPalette> m_stockPalette;
+    QVariant m_stockSchemePath;
     bool m_glass = true;
+    bool m_liquidMaterial = false;
     bool m_refreshingMaterial = false;
     bool m_terminalSchemePending = false;
     KConfigWatcher::Ptr m_watcher;

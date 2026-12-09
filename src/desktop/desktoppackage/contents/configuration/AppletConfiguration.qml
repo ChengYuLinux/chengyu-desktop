@@ -31,7 +31,7 @@ Rectangle {
     LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft
     LayoutMirroring.childrenInherit: true
 
-    readonly property bool glass: typeof chengyuPlasmaTheme !== "undefined" && chengyuPlasmaTheme.endsWith("-glass")
+    readonly property bool glass: typeof chengyuPlasmaTheme !== "undefined" && (chengyuPlasmaTheme.endsWith("-glass") || chengyuPlasmaTheme === "MacTahoe-Glass")
     color: glass ? "transparent" : Kirigami.Theme.backgroundColor
 
     component SectionSeparator: Kirigami.Separator {
@@ -416,13 +416,14 @@ Rectangle {
 
         Kirigami.PromptDialog {
             id: messageDialog
+            popupType: QQC2.Popup.Item
             property var item
             preferredWidth: Kirigami.Units.gridUnit * 22
             maximumWidth: Kirigami.Units.gridUnit * 27
             contentPadding: 2 * Kirigami.Units.largeSpacing
             contentBottomPadding: Kirigami.Units.smallSpacing
             background: Chengyu.GlassBackdrop {
-                tint: themeName === "chengyu-light-glass" ? Chengyu.Material.lightDialogTint : Chengyu.Material.darkDialogTint
+                tint: typeof chengyuDialogTint === "undefined" ? Chengyu.Material.dialogTintFor(themeName) : chengyuDialogTint
             }
             QQC2.Overlay.modal: Rectangle {
                 color: Qt.rgba(0.02, 0.03, 0.05, root.glass ? 0.30 : 0.38)

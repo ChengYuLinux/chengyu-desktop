@@ -210,7 +210,20 @@ void Chengyu::SidebarStyle::drawSurface(QPainter &painter, const QStyleOption &o
     edge.setAlphaF(metrics.edgeOpacity);
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.setBrush(fill);
+    if (glass && tint.alphaF() < 1 && inlineGlassMaterial().liquid) {
+        static const auto glassBrush = [] {
+            const auto base = QColor::fromRgbF(1, 1, 1, sidebarMetrics().surfaceOpacity);
+            QLinearGradient gradient(0, 0, 0, chromeMaterial().liquidEdgeWidth);
+            gradient.setColorAt(0, glassSheen(base));
+            gradient.setColorAt(1, base);
+            return QBrush(gradient);
+        }();
+        auto brush = glassBrush;
+        brush.setTransform(QTransform::fromTranslate(rect.left(), rect.top()));
+        painter.setBrush(brush);
+    } else {
+        painter.setBrush(fill);
+    }
     painter.setPen(QPen(edge, 0));
     painter.drawRoundedRect(rect, metrics.radius, metrics.radius);
     painter.restore();

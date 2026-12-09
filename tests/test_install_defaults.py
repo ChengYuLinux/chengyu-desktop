@@ -259,6 +259,7 @@ class DefaultResourcesTest(unittest.TestCase):
             material = ConfigParser()
             material.read(prefix / "share/chengyu/appearance/glass.ini")
             opacity = material.getfloat("Glass", "Opacity")
+            popup_opacity = material.getfloat("Glass", "PopupOpacity")
             themes = prefix / "share/plasma/desktoptheme"
             for variant, tint_key in (("light-glass", "LightTint"), ("dark-glass", "Tint")):
                 tint = rgb(material["Glass"][tint_key])
@@ -271,12 +272,14 @@ class DefaultResourcesTest(unittest.TestCase):
                 terminal.read(prefix / f"share/konsole/chengyu-{variant}.colorscheme")
                 for backdrop in (0, 255):
                     surface = tuple(channel * opacity + backdrop * (1 - opacity) for channel in tint)
+                    popup = tuple(channel * popup_opacity + backdrop * (1 - popup_opacity) for channel in tint)
                     for role in ("ForegroundNormal", "ForegroundInactive", "ForegroundLink", "ForegroundNegative",
                                  "ForegroundActive", "ForegroundNeutral", "ForegroundPositive", "ForegroundVisited"):
                         with self.subTest(variant=variant, backdrop=backdrop, role=role):
                             foreground = rgb(palette["Colors:Window"][role])
                             self.assertEqual(foreground, rgb(settings_palette["Colors:Window"][role]))
                             self.assertGreaterEqual(contrast(foreground, surface), 4.5)
+                            self.assertGreaterEqual(contrast(foreground, popup), 4.5)
                     self.assertGreaterEqual(contrast(rgb(terminal["Foreground"]["Color"]), surface), 4.5)
 
             light = ConfigParser()
@@ -305,10 +308,28 @@ class DefaultResourcesTest(unittest.TestCase):
             layout = prefix / "share/plasma/look-and-feel/org.chengyu.desktop/contents/layouts/org.kde.plasma.desktop-layout.js"
             self.assertNotIn("org.kde.plasma.kickerdash", layout.read_text(encoding="utf-8"))
             glass_theme = prefix / "share/plasma/desktoptheme/chengyu-dark-glass"
-            translucent_panel = ElementTree.parse(glass_theme / "widgets/panel-background.svg").getroot()
-            opaque_panel = ElementTree.parse(glass_theme / "solid/widgets/panel-background.svg").getroot()
-            self.assertLess(float(translucent_panel[0].get("fill-opacity")), 1.0)
-            self.assertEqual(float(opaque_panel[0].get("fill-opacity")), 1.0)
+            material = ConfigParser()
+            material.read(prefix / "share/chengyu/appearance/glass.ini")
+            glass = material["Glass"]
+            for theme, tint_key, is_glass in (
+                ("light", "LightSolidTint", False),
+                ("dark", "SolidTint", False),
+                ("light-glass", "LightTint", True),
+                ("dark-glass", "Tint", True),
+            ):
+                theme_dir = prefix / "share/plasma/desktoptheme" / f"chengyu-{theme}"
+                for directory in ("", "translucent", "solid"):
+                    for asset, opacity_key in (
+                        ("widgets/panel-background.svg", "Opacity"),
+                        ("widgets/background.svg", "Opacity"),
+                        ("widgets/tooltip.svg", "PopupOpacity"),
+                        ("dialogs/background.svg", "PopupOpacity"),
+                    ):
+                        with self.subTest(theme=theme, directory=directory, asset=asset):
+                            fill = ElementTree.parse(theme_dir / directory / asset).getroot()[0]
+                            self.assertEqual(fill.get("fill"), f"rgb({glass[tint_key]})")
+                            expected_opacity = glass.getfloat(opacity_key) if is_glass and directory != "solid" else 1
+                            self.assertEqual(float(fill.get("fill-opacity")), expected_opacity)
             for variant in ("light-glass", "dark-glass"):
                 line_edit = ElementTree.parse(
                     prefix / f"share/plasma/desktoptheme/chengyu-{variant}/widgets/lineedit.svg"
@@ -333,7 +354,6 @@ class DefaultResourcesTest(unittest.TestCase):
                         self.assertEqual(elements[f"{prefix_id}top"][1].get("height"), "0.75")
 
             legacy = [
-                "share/plasma/desktoptheme/MacTahoe-Glass/metadata.json",
                 "share/plasma/shells/org.kde.plasma.desktop/contents/activitymanager/ActivityManager.qml",
                 "share/chengyu/notifications/background.svg",
                 "share/kwin/builtin-effects/tileseditor.json",
@@ -347,7 +367,7 @@ class DefaultResourcesTest(unittest.TestCase):
                 path = prefix / relative_path
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
-            custom = prefix / "share/plasma/desktoptheme/local-theme/metadata.json"
+            custom = prefix / "share/plasma/desktoptheme/MacTahoe-Glass/metadata.json"
             custom.parent.mkdir(parents=True)
             custom.write_text("Local theme", encoding="utf-8")
 

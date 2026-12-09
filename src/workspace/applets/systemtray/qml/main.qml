@@ -268,6 +268,9 @@ ContainmentItem {
         PlasmaCore.AppletPopup {
             id: dialog
             objectName: "popupWindow"
+            readonly property bool chengyuTrayChrome: [
+                "chengyu-light", "chengyu-dark", "chengyu-light-glass", "chengyu-dark-glass", "MacTahoe-Glass"
+            ].includes(KSvg.ImageSet.imageSetName)
             visualParent: root
             popupDirection: switch (Plasmoid.location) {
                 case PlasmaCore.Types.TopEdge:

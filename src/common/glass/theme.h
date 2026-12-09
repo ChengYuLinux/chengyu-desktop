@@ -48,6 +48,31 @@ inline bool isGlass(QStringView plasmaTheme)
     return plasmaTheme == u"chengyu-light-glass" || plasmaTheme == u"chengyu-dark-glass";
 }
 
+inline bool isMacTahoeGlass(QStringView plasmaTheme)
+{
+    return plasmaTheme == u"MacTahoe-Glass";
+}
+
+inline bool isCompatibleGlassTheme(QStringView plasmaTheme)
+{
+    return isGlass(plasmaTheme) || isMacTahoeGlass(plasmaTheme);
+}
+
+inline bool liquidEdgeConfigured()
+{
+    static const bool enabled = [] {
+        const auto setting = qgetenv("CHENGYU_LIQUID_EDGE");
+        return isSession() ? setting != QByteArrayView("0") : setting == QByteArrayView("1");
+    }();
+    return enabled;
+}
+
+inline bool isLiquidEdgeTheme(QStringView plasmaTheme)
+{
+    return isSession() ? isCompatibleGlassTheme(plasmaTheme)
+                       : liquidEdgeConfigured() && isMacTahoeGlass(plasmaTheme);
+}
+
 inline bool isPanelTheme(QStringView plasmaTheme)
 {
     return plasmaTheme == u"chengyu-light" || plasmaTheme == u"chengyu-dark" || isGlass(plasmaTheme);

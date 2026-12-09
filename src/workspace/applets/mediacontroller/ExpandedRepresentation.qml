@@ -10,6 +10,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Window
 import Qt5Compat.GraphicalEffects
 
 import org.kde.plasma.plasmoid
@@ -18,7 +19,6 @@ import org.kde.plasma.components as PlasmaComponents3
 import org.kde.plasma.extras as PlasmaExtras
 import org.kde.coreaddons as KCoreAddons
 import org.kde.kirigami as Kirigami
-import org.kde.ksvg as KSvg
 import org.kde.plasma.private.mpris as Mpris
 
 PlasmaExtras.Representation {
@@ -36,8 +36,7 @@ PlasmaExtras.Representation {
     readonly property alias playerSelector: playerSelector
     readonly property int controlSize: Kirigami.Units.iconSizes.medium
 
-    readonly property bool usesShellSurface: KSvg.ImageSet.imageSetName.startsWith("chengyu-")
-        && Plasmoid.containment?.pluginName === "org.kde.plasma.systemtray"
+    readonly property bool usesShellSurface: Window.window?.chengyuTrayChrome === true
     readonly property bool softwareRendering: GraphicsInfo.api === GraphicsInfo.Software
     readonly property var appletInterface: root
     property real rate: mpris2Model.currentPlayer?.rate ?? 1

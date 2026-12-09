@@ -26,8 +26,11 @@ Item {
 
     property bool floatingPrefix: floatingPanelSvg.usedPrefix === "floating"
     readonly property bool verticalPanel: containment?.plasmoid?.formFactor === PlasmaCore.Types.Vertical
+    readonly property bool macTahoeGlass: KSvg.ImageSet.imageSetName === "MacTahoe-Glass"
     readonly property bool chengyuGlass: KSvg.ImageSet.imageSetName === "chengyu-light-glass"
         || KSvg.ImageSet.imageSetName === "chengyu-dark-glass"
+    readonly property bool singleFrame: chengyuGlass || macTahoeGlass
+    readonly property bool solidFrame: isOpaque || (macTahoeGlass && isAdaptive && touchingWindowOrKeyboard)
 
     readonly property real spacingAtMinSize: Math.floor(Math.max(1, panel.thickness - Kirigami.Units.iconSizes.smallMedium)/2)
     KSvg.FrameSvgItem {
@@ -73,7 +76,7 @@ Item {
     property real rightShadowMargin: -(width - floatingTranslucentItem.width - floatingTranslucentItem.x)
     property real bottomShadowMargin: -(height - floatingTranslucentItem.height - floatingTranslucentItem.y)
 
-    property var panelMask: chengyuGlass ? floatingTranslucentItem.mask
+    property var panelMask: singleFrame ? floatingTranslucentItem.mask
         : floatingness === 0 ? (panelOpacity === 1 ? opaqueItem.mask : translucentItem.mask)
         : (panelOpacity === 1 ? floatingOpaqueItem.mask : floatingTranslucentItem.mask)
 
@@ -153,7 +156,7 @@ Item {
 
     KSvg.FrameSvgItem {
         id: translucentItem
-        visible: !root.chengyuGlass && root.floatingness === 0 && root.panelOpacity !== 1
+        visible: !root.singleFrame && root.floatingness === 0 && root.panelOpacity !== 1
         enabledBorders: panel.enabledBorders
         anchors.fill: floatingTranslucentItem
         imagePath: root.containment?.plasmoid?.backgroundHints === PlasmaCore.Types.NoBackground ? "" : "widgets/panel-background"
@@ -162,26 +165,26 @@ Item {
         id: floatingTranslucentItem
         // A glass panel keeps one frame and mask while its position animates.
         // Blending two translucent frames would briefly increase the tint opacity.
-        visible: root.chengyuGlass || (root.floatingness !== 0 && root.panelOpacity !== 1)
-        enabledBorders: root.chengyuGlass ? panel.enabledBorders : KSvg.FrameSvg.AllBorders
+        visible: root.singleFrame || (root.floatingness !== 0 && root.panelOpacity !== 1)
+        enabledBorders: root.chengyuGlass || root.floatingness === 0 ? panel.enabledBorders : KSvg.FrameSvg.AllBorders
         x: root.rightEdge ? root.fixedLeftFloatingPadding + root.fixedRightFloatingPadding * (1 - root.floatingness) : root.leftFloatingPadding
         y: root.bottomEdge ? root.fixedTopFloatingPadding + root.fixedBottomFloatingPadding * (1 - root.floatingness) : root.topFloatingPadding
         width: root.verticalPanel ? panel.thickness : parent.width - root.leftFloatingPadding - root.rightFloatingPadding
         height: root.verticalPanel ? parent.height - root.topFloatingPadding - root.bottomFloatingPadding : panel.thickness
 
         imagePath: root.containment?.plasmoid?.backgroundHints === PlasmaCore.Types.NoBackground ? ""
-            : root.chengyuGlass && root.isOpaque ? "solid/widgets/panel-background" : "widgets/panel-background"
+            : root.singleFrame && root.solidFrame ? "solid/widgets/panel-background" : "widgets/panel-background"
     }
     KSvg.FrameSvgItem {
         id: floatingOpaqueItem
-        visible: !root.chengyuGlass && root.floatingness !== 0 && root.panelOpacity !== 0
+        visible: !root.singleFrame && root.floatingness !== 0 && root.panelOpacity !== 0
         opacity: root.panelOpacity
         anchors.fill: floatingTranslucentItem
         imagePath: root.containment?.plasmoid?.backgroundHints === PlasmaCore.Types.NoBackground ? "" : "solid/widgets/panel-background"
     }
     KSvg.FrameSvgItem {
         id: opaqueItem
-        visible: !root.chengyuGlass && root.panelOpacity !== 0 && root.floatingness === 0
+        visible: !root.singleFrame && root.panelOpacity !== 0 && root.floatingness === 0
         opacity: root.panelOpacity
         enabledBorders: panel.enabledBorders
         anchors.fill: floatingTranslucentItem

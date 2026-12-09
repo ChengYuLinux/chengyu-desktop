@@ -24,6 +24,8 @@ static WindowType scopeToType(const QString &scope)
     static const QHash<QString, WindowType> scopeToType{
         {QStringLiteral("desktop"), WindowType::Desktop},
         {QStringLiteral("dock"), WindowType::Dock},
+        // Keep Dock behavior for a shell from the liquid edge pilot during a mixed-version startup.
+        {QStringLiteral("chengyu-managed-dock"), WindowType::Dock},
         {QStringLiteral("critical-notification"), WindowType::CriticalNotification},
         {QStringLiteral("notification"), WindowType::Notification},
         {QStringLiteral("tooltip"), WindowType::Tooltip},
