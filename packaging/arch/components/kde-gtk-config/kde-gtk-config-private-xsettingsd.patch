@@ -1,7 +1,10 @@
 --- a/kded/config_editor/xsettings.cpp
 +++ b/kded/config_editor/xsettings.cpp
-@@ -5,19 +5,29 @@
+@@ -3,21 +3,32 @@
  
+ #include "xsettings.h"
+ 
++#include <syslog.h>
  #include <unistd.h>
  
 +#include <QDeadlineTimer>
@@ -32,7 +35,7 @@
  
  void replaceValueInXSettingsdContents(QString &xSettingsdContents, const QString &paramName, const QVariant &paramValue)
  {
-@@ -43,70 +53,155 @@
+@@ -43,70 +54,167 @@
      }
  }
  
@@ -79,7 +82,7 @@
 +    {
 +        m_process.setProgram(QStringLiteral("/usr/lib/chengyu/xsettingsd"));
 +        m_process.setArguments({QStringLiteral("-c"), configFilePath()});
-+        m_process.setProcessChannelMode(QProcess::ForwardedErrorChannel);
++        m_process.setStandardErrorFile(QProcess::nullDevice());
 +
 +        m_startupTimer.setSingleShot(true);
 +        m_retryTimer.setSingleShot(true);
@@ -95,15 +98,18 @@
 +            }
 +            m_ready = false;
 +            if (status == QProcess::CrashExit || exitCode != 0) {
++                syslog(LOG_WARNING, "chengyu xsettingsd: helper %s (exit code %d)", status == QProcess::CrashExit ? "crashed" : "failed", exitCode);
 +                scheduleRetry();
 +            } else {
 +                // The helper yields when another XSettings manager takes ownership.
++                m_yielded = true;
 +                m_retryTimer.stop();
 +            }
 +        });
 +        connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
 +            if (error == QProcess::FailedToStart) {
 +                m_startupTimer.stop();
++                syslog(LOG_WARNING, "chengyu xsettingsd: %s", qPrintable(m_process.errorString()));
 +                scheduleRetry();
 +            }
 +        });
@@ -128,6 +134,13 @@
 +
 +    void scheduleReload()
 +    {
++        if (m_yielded) {
++            return;
++        }
++        if (m_retries == s_maxRetries && !m_retryTimer.isActive() && m_process.state() == QProcess::NotRunning) {
++            m_retries = 0;
++            start();
++        }
 +        m_reloadPending = true;
 +        m_reloadTimer.start(100);
 +    }
@@ -144,7 +157,7 @@
 +    void startupTimedOut()
 +    {
 +        if (!m_ready && m_process.state() != QProcess::NotRunning) {
-+            qWarning("Timed out waiting for the XSettings selection owner");
++            syslog(LOG_WARNING, "chengyu xsettingsd: timed out waiting for the selection owner");
 +            m_startupTimer.stop();
 +            m_process.kill();
 +        }
@@ -172,14 +185,15 @@
 +
 +    void scheduleRetry()
 +    {
-+        constexpr int maxRetries = 3;
-+        if (m_retries < maxRetries) {
++        if (m_retries < s_maxRetries) {
 +            m_retryTimer.start(250 << m_retries);
 +            ++m_retries;
 +        } else {
-+            qWarning("Giving up restarting the XSettings selection owner");
++            syslog(LOG_WARNING, "chengyu xsettingsd: restart budget exhausted");
 +        }
 +    }
++
++    static constexpr int s_maxRetries = 3;
 +
 +    QProcess m_process;
 +    QTimer m_startupTimer;
@@ -188,6 +202,7 @@
 +    QElapsedTimer m_uptime;
 +    int m_retries = 0;
 +    bool m_ready = false;
++    bool m_yielded = false;
 +    bool m_reloadPending = false;
 +};
 +

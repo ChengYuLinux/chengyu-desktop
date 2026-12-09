@@ -1098,7 +1098,7 @@
           },
           {
             "filename": "kde-gtk-config-private-xsettingsd.patch",
-            "sha256": "c5ead74cdf59f0e1ef346d9421dbd96e0c38e969f08d20dafd106ad7b6e16336"
+            "sha256": "51f5ae64390e3dbe6570670fc3ecd5dab1d99e2501dc3f60df1d6bff6fe33c6f"
           }
         ],
         "drop_depends": [
@@ -1114,7 +1114,7 @@
         "patches": [
           {
             "filename": "chengyu-require-xfixes-disconnect.patch",
-            "sha256": "24b5a398a5ce1d8787d11106ea95dfe462eb007149cc98701780e5aaf3c857d7"
+            "sha256": "6810bba5df5245dc91003716153e2a1109cd6e6d85b0c7f69723d13fb0389664"
           }
         ],
         "required": [
