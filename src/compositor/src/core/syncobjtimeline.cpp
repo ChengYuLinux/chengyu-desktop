@@ -177,24 +177,30 @@ void SyncTimeline::signal(uint64_t timelinePoint)
     drmSyncobjTimelineSignal(m_drmFd, &m_handle, &timelinePoint, 1);
 }
 
-void SyncTimeline::moveInto(uint64_t timelinePoint, const FileDescriptor &fd)
+bool SyncTimeline::moveInto(uint64_t timelinePoint, const FileDescriptor &fd)
 {
     uint32_t tempHandle = 0;
-    drmSyncobjCreate(m_drmFd, 0, &tempHandle);
-    drmSyncobjImportSyncFile(m_drmFd, tempHandle, fd.get());
-    drmSyncobjTransfer(m_drmFd, m_handle, timelinePoint, tempHandle, 0, 0);
+    if (!fd.isValid() || drmSyncobjCreate(m_drmFd, 0, &tempHandle) != 0) {
+        return false;
+    }
+    const bool imported = drmSyncobjImportSyncFile(m_drmFd, tempHandle, fd.get()) == 0
+        && drmSyncobjTransfer(m_drmFd, m_handle, timelinePoint, tempHandle, 0, 0) == 0;
     drmSyncobjDestroy(m_drmFd, tempHandle);
+    return imported;
 }
 
 FileDescriptor SyncTimeline::exportSyncFile(uint64_t timelinePoint)
 {
     uint32_t tempHandle = 0;
     int syncFileFd = -1;
-    drmSyncobjCreate(m_drmFd, 0, &tempHandle);
-    drmSyncobjTransfer(m_drmFd, tempHandle, 0, m_handle, timelinePoint, 0);
-    drmSyncobjExportSyncFile(m_drmFd, tempHandle, &syncFileFd);
+    if (drmSyncobjCreate(m_drmFd, 0, &tempHandle) != 0) {
+        return {};
+    }
+    const bool exported = drmSyncobjTransfer(m_drmFd, tempHandle, 0, m_handle, timelinePoint, 0) == 0
+        && drmSyncobjExportSyncFile(m_drmFd, tempHandle, &syncFileFd) == 0;
     drmSyncobjDestroy(m_drmFd, tempHandle);
-    return FileDescriptor(syncFileFd);
+    FileDescriptor fd(syncFileFd);
+    return exported ? std::move(fd) : FileDescriptor{};
 }
 
 bool SyncTimeline::isMaterialized(uint64_t timelinePoint)

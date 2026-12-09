@@ -37,6 +37,7 @@
 #include <spa/buffer/meta.h>
 #include <spa/pod/dynamic.h>
 
+#include <limits>
 #include <utility>
 
 namespace KWin
@@ -547,7 +548,7 @@ pw_buffer *ScreenCastStream::dequeueBuffer()
                 static_cast<spa_meta_sync_timeline *>(spa_buffer_find_meta_data(spaBuffer,
                                                                                 SPA_META_SyncTimeline,
                                                                                 sizeof(spa_meta_sync_timeline)));
-            return dmabuf->synctimeline->isMaterialized(synctmeta->release_point);
+            return !synctmeta || dmabuf->synctimeline->isMaterialized(synctmeta->release_point);
         }
 
         return true;
@@ -604,9 +605,6 @@ void ScreenCastStream::record(std::chrono::nanoseconds timestamp, Contents conte
     case ScreencastV1Interface::Metadata:
         effectiveContents |= Content::Cursor;
         m_source->setRenderCursor(false);
-        if (effectiveContents & Content::Cursor) {
-            addCursorMetadata(spa_buffer, Cursors::self()->currentCursor());
-        }
         break;
     case ScreencastV1Interface::Embedded:
         effectiveContents |= Content::Cursor | Content::Video;
@@ -622,12 +620,26 @@ void ScreenCastStream::record(std::chrono::nanoseconds timestamp, Contents conte
         return;
     }
 
+    const auto returnFailedCapture = [&](bool rendered) {
+        if (rendered) {
+            // Only this buffer could have been overwritten. The next capture
+            // repairs the whole frame and records full damage for other buffers.
+            buffer->m_age = 0;
+        }
+        pw_stream_return_buffer(m_pwStream, pwBuffer);
+        if (!std::exchange(m_captureFailed, true)) {
+            scheduleRecord(Content::Video);
+        }
+    };
+
     spa_meta_sync_timeline *synctmeta = nullptr;
-    Region damage;
+    std::optional<Region> renderedDamage;
     if (effectiveContents & Content::Video) {
-        const Region repair = m_damageJournal.accumulate(buffer->m_age, Region::infinite());
+        const Region repair = m_captureFailed ? Region::infinite() : m_damageJournal.accumulate(buffer->m_age, Region::infinite());
+        bool attemptedRender = false;
         const auto render = [&]() -> std::optional<Region> {
             if (auto memfd = dynamic_cast<MemFdScreenCastBuffer *>(buffer)) {
+                attemptedRender = true;
                 return m_source->render(memfd->view.image(), repair);
             }
             auto dmabuf = static_cast<DmaBufScreenCastBuffer *>(buffer);
@@ -635,44 +647,44 @@ void ScreenCastStream::record(std::chrono::nanoseconds timestamp, Contents conte
                 synctmeta = static_cast<spa_meta_sync_timeline *>(spa_buffer_find_meta_data(spa_buffer,
                                                                                             SPA_META_SyncTimeline,
                                                                                             sizeof(spa_meta_sync_timeline)));
+                if (!synctmeta || synctmeta->release_point > std::numeric_limits<uint64_t>::max() - 2) {
+                    qCWarning(KWIN_SCREENCAST) << objectName() << "Invalid explicit synchronization metadata";
+                    return std::nullopt;
+                }
                 FileDescriptor syncFileFd = dmabuf->synctimeline->exportSyncFile(synctmeta->release_point);
+                if (!syncFileFd.isValid()) {
+                    qCWarning(KWIN_SCREENCAST) << objectName() << "Failed to export the buffer release fence";
+                    return std::nullopt;
+                }
                 EGLNativeFence fence = EGLNativeFence::importFence(m_source->renderDevice()->eglDisplay(), std::move(syncFileFd));
-                if (fence.waitSync() != EGL_TRUE) {
+                if (!fence.waitSync()) {
                     qCWarning(KWIN_SCREENCAST) << objectName() << "Failed to wait on the buffer fence";
                     return std::nullopt;
                 }
             }
+            attemptedRender = true;
             return m_source->render(dmabuf->framebuffer.get(), repair);
         };
-        const auto renderedDamage = render();
+        renderedDamage = render();
         if (!renderedDamage || !context->makeCurrent()) {
-            // Painting may have consumed scene damage or partially overwritten the buffer.
-            // Fully repair the next capture and keep this buffer on the producer side.
-            for (ScreenCastBuffer *cached : std::as_const(m_allBuffers)) {
-                cached->m_age = 0;
-            }
-            m_damageJournal.clear();
-            pw_stream_return_buffer(m_pwStream, pwBuffer);
-            if (!std::exchange(m_captureFailed, true)) {
-                scheduleRecord(Content::Video);
-            }
+            returnFailedCapture(attemptedRender);
             return;
         }
-
-        damage = std::exchange(m_captureFailed, false) ? Region(Rect(QPoint(), m_resolution)) : *renderedDamage;
-        bumpBufferAge(buffer);
-        m_damageJournal.add(damage);
     }
 
     if (spa_data[0].type == SPA_DATA_DmaBuf) {
         if (synctmeta) {
+            const uint64_t acquirePoint = synctmeta->release_point + 1;
+            const uint64_t releasePoint = acquirePoint + 1;
             EGLNativeFence fence(m_source->renderDevice()->eglDisplay());
-
-            synctmeta->acquire_point = synctmeta->release_point + 1;
-            synctmeta->release_point = synctmeta->acquire_point + 1;
-
             auto dmabuf = static_cast<DmaBufScreenCastBuffer *>(buffer);
-            dmabuf->synctimeline->moveInto(synctmeta->acquire_point, fence.takeFileDescriptor());
+            if (!fence.isValid() || !dmabuf->synctimeline->moveInto(acquirePoint, fence.fileDescriptor())) {
+                qCWarning(KWIN_SCREENCAST) << objectName() << "Failed to create or import the capture completion fence";
+                returnFailedCapture(true);
+                return;
+            }
+            synctmeta->acquire_point = acquirePoint;
+            synctmeta->release_point = releasePoint;
         } else {
             // Implicit sync is broken on Nvidia and with llvmpipe
             if (context->glPlatform()->isNvidia() || context->isSoftwareRenderer()) {
@@ -681,6 +693,16 @@ void ScreenCastStream::record(std::chrono::nanoseconds timestamp, Contents conte
                 glFlush();
             }
         }
+    }
+
+    Region damage;
+    if (renderedDamage) {
+        damage = std::exchange(m_captureFailed, false) ? Region(Rect(QPoint(), m_resolution)) : *renderedDamage;
+        bumpBufferAge(buffer);
+        m_damageJournal.add(damage);
+    }
+    if (m_cursor.mode == ScreencastV1Interface::Metadata && (effectiveContents & Content::Cursor)) {
+        addCursorMetadata(spa_buffer, Cursors::self()->currentCursor());
     }
 
     addDamage(spa_buffer, damage);

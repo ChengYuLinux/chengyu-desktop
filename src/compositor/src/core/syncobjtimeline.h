@@ -106,7 +106,7 @@ public:
 
     const FileDescriptor &fileDescriptor();
     void signal(uint64_t timelinePoint);
-    void moveInto(uint64_t timelinePoint, const FileDescriptor &fd);
+    bool moveInto(uint64_t timelinePoint, const FileDescriptor &fd);
     FileDescriptor exportSyncFile(uint64_t timelinePoint);
     bool isMaterialized(uint64_t timelinePoint);
 
