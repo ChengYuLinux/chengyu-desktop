@@ -413,7 +413,7 @@ void Xwayland::dispatchEvents(DispatchEventsMode mode)
     const int connectionError = xcb_connection_has_error(connection);
     if (connectionError) {
         qCWarning(KWIN_XWL, "The X11 connection broke (error %d)", connectionError);
-        m_launcher->stop();
+        m_launcher->handleX11ConnectionFailure();
         return;
     }
 
@@ -477,7 +477,7 @@ void Xwayland::handleXwaylandFinished()
 void Xwayland::handleXwaylandReady()
 {
     if (!createX11Connection()) {
-        Q_EMIT errorOccurred();
+        m_launcher->handleX11ConnectionFailure();
         return;
     }
 
@@ -518,6 +518,11 @@ void Xwayland::registerReady()
 
     // create selection owner for WM_S0 - magic X display number expected by XWayland
     xcb_set_selection_owner(kwinApp()->x11Connection(), selectionOwner, atoms->wm_s0, XCB_CURRENT_TIME);
+    if (xcb_flush(kwinApp()->x11Connection()) <= 0) {
+        m_launcher->handleX11ConnectionFailure();
+        return;
+    }
+    m_launcher->markX11Ready();
 }
 
 void Xwayland::refreshEavesdropping()

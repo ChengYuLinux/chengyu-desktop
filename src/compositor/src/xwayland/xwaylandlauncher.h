@@ -71,6 +71,8 @@ public:
     void disable();
     bool start();
     void stop();
+    void markX11Ready();
+    void handleX11ConnectionFailure();
 
     QString displayName() const;
     QString xauthority() const;
@@ -108,6 +110,8 @@ private Q_SLOTS:
 
 private:
     void setListening(bool enabled);
+    void failStartup();
+    void applyCrashPolicy();
 
     std::unique_ptr<QProcess> m_xwaylandProcess;
     std::unique_ptr<QSocketNotifier> m_readyNotifier;
@@ -129,6 +133,7 @@ private:
 
     bool m_enabled = false;
     bool m_stopping = false;
+    bool m_x11Ready = false;
     int m_crashCount = 0;
     FileDescriptor m_readyFd;
     FileDescriptor m_xcbConnectionFd;

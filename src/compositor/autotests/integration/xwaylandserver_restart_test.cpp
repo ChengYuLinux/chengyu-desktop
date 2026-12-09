@@ -8,6 +8,7 @@
 
 #include "compositor.h"
 #include "main.h"
+#include "options.h"
 #include "scene/workspacescene.h"
 #include "wayland_server.h"
 #include "workspace.h"
@@ -19,6 +20,9 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 
+#include <cstring>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <xcb/xcb_icccm.h>
 
 namespace KWin
@@ -114,16 +118,27 @@ void XwaylandServerRestartTest::testRestart()
 void XwaylandServerRestartTest::testRetryBeforeReady_data()
 {
     QTest::addColumn<bool>("starts");
-    QTest::newRow("clean-exit-before-displayfd") << true;
-    QTest::newRow("failed-to-start") << false;
+    QTest::addColumn<bool>("exhaustBudget");
+    QTest::newRow("clean-exit-before-displayfd") << true << false;
+    QTest::newRow("failed-to-start") << false << false;
+    QTest::newRow("clean-exit-exhausts-budget") << true << true;
 }
 
 void XwaylandServerRestartTest::testRetryBeforeReady()
 {
     QFETCH(bool, starts);
+    QFETCH(bool, exhaustBudget);
     auto *xwayland = static_cast<Xwl::Xwayland *>(kwinApp()->xwayland());
     auto *launcher = xwayland->xwaylandLauncher();
     launcher->stop();
+    QVERIFY(QMetaObject::invokeMethod(launcher, "resetCrashCount"));
+    const int maxCrashCount = options->xwaylandMaxCrashCount();
+    const auto restoreCrashCountLimit = qScopeGuard([maxCrashCount]() {
+        options->setXwaylandMaxCrashCount(maxCrashCount);
+    });
+    if (exhaustBudget) {
+        options->setXwaylandMaxCrashCount(1);
+    }
 
     QTemporaryDir path;
     QVERIFY(path.isValid());
@@ -143,19 +158,42 @@ void XwaylandServerRestartTest::testRetryBeforeReady()
         qputenv("PATH", originalPath);
     });
     qputenv("PATH", QFile::encodeName(path.path()));
-    launcher->start();
+
+    // Queue a regular transport connection before yielding to the launcher.
+    // The failing child never accepts it, so the listener stays readable.
+    const QByteArray display = launcher->displayName().toLatin1();
+    QVERIFY(display.startsWith(':'));
+    const QByteArray socketPath = "/tmp/.X11-unix/X" + display.mid(1);
+    sockaddr_un address{};
+    QVERIFY(socketPath.size() < sizeof(address.sun_path));
+    address.sun_family = AF_UNIX;
+    std::memcpy(address.sun_path, socketPath.constData(), socketPath.size());
+    const FileDescriptor pendingClient(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
+    QVERIFY(pendingClient.isValid());
+    QCOMPARE(::connect(pendingClient.get(), reinterpret_cast<const sockaddr *>(&address), sizeof(address)), 0);
 
     QTRY_COMPARE(finished.count(), 1);
+    QTest::qWait(250);
+    QCOMPARE(finished.count(), 1);
     QCOMPARE(ready.count(), 0);
-    QCOMPARE(errors.count(), starts ? 0 : 1);
+    QCOMPARE(errors.count(), 1);
     QVERIFY(!launcher->process());
     QVERIFY(!kwinApp()->x11Connection());
 
+    if (exhaustBudget) {
+        QTRY_COMPARE(finished.count(), 2);
+        QTest::qWait(1200);
+        QCOMPARE(finished.count(), 2);
+        QCOMPARE(errors.count(), 2);
+        QVERIFY(!launcher->start());
+        return;
+    }
+
     qputenv("PATH", originalPath);
-    bool started = false;
-    QTRY_VERIFY(started || (started = launcher->start()));
     QTRY_COMPARE(ready.count(), 1);
     QTRY_VERIFY(kwinApp()->x11Connection());
+    auto client = Test::createX11Connection();
+    QVERIFY(!xcb_connection_has_error(client.get()));
     launcher->stop();
 }
 

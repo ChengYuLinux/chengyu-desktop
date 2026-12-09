@@ -316,6 +316,7 @@ void XwaylandLauncher::stop()
         return;
     }
     m_stopping = true;
+    m_x11Ready = false;
     disconnect(m_xwaylandProcess.get(), nullptr, this, nullptr);
     m_readyNotifier.reset();
     m_readyFd.reset();
@@ -337,15 +338,48 @@ void XwaylandLauncher::stop()
     setListening(m_enabled && !m_retryTimer->isActive());
 }
 
+void XwaylandLauncher::markX11Ready()
+{
+    m_x11Ready = true;
+}
+
+void XwaylandLauncher::handleX11ConnectionFailure()
+{
+    if (m_x11Ready) {
+        stop();
+    } else {
+        failStartup();
+    }
+}
+
 void XwaylandLauncher::handleXwaylandFinished(int exitCode, QProcess::ExitStatus exitStatus)
 {
     qCDebug(KWIN_XWL) << "Xwayland process has quit with exit status:" << exitStatus << "exit code:" << exitCode;
 
-    if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+    if (!m_x11Ready) {
+        failStartup();
+    } else if (exitStatus == QProcess::NormalExit && exitCode == 0) {
         stop();
+    } else {
+        applyCrashPolicy();
+    }
+}
+
+void XwaylandLauncher::failStartup()
+{
+    if (!m_xwaylandProcess || m_stopping) {
         return;
     }
+    qCWarning(KWIN_XWL) << "Xwayland failed before X11 setup completed";
+    // An ordinary client may still be queued on a listening socket we
+    // own. Delay rearming it and charge this attempt to the crash budget.
+    m_retryTimer->start(std::chrono::seconds(1));
+    applyCrashPolicy();
+    Q_EMIT errorOccurred();
+}
 
+void XwaylandLauncher::applyCrashPolicy()
+{
 #if KWIN_BUILD_NOTIFICATIONS
     KNotification::event(QStringLiteral("xwaylandcrash"), i18n("Xwayland has crashed"));
 #endif
@@ -380,12 +414,13 @@ void XwaylandLauncher::handleXwaylandError(QProcess::ProcessError error)
     switch (error) {
     case QProcess::FailedToStart:
         qCWarning(KWIN_XWL) << "Xwayland process failed to start";
-        // A pending client keeps the listening socket readable. Wait before
-        // rearming it so a missing executable cannot spin the event loop.
-        m_retryTimer->start(1000);
-        stop();
-        break;
+        failStartup();
+        return;
     case QProcess::Crashed:
+        if (!m_x11Ready) {
+            // finished() will account for this startup failure once.
+            return;
+        }
         qCWarning(KWIN_XWL) << "Xwayland process crashed";
         break;
     case QProcess::Timedout:
