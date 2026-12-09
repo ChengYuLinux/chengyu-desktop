@@ -15,6 +15,7 @@
 #include "activities.h"
 #endif
 #include "appmenu.h"
+#include "chengyuliquidedge.h"
 #include "client_machine.h"
 #include "compositor.h"
 #include "core/output.h"
@@ -22,6 +23,7 @@
 #include "decorations/decorationpalette.h"
 #include "focuschain.h"
 #include "input.h"
+#include "layershellv1window.h"
 #include "outline.h"
 #include "placement.h"
 #include "pointer_input.h"
@@ -32,11 +34,17 @@
 #include "tiles/tilemanager.h"
 #include "useractions.h"
 #include "virtualdesktops.h"
+#include "wayland/clientconnection.h"
+#include "wayland/layershell_v1.h"
 #include "wayland/output.h"
 #include "wayland/plasmawindowmanagement.h"
 #include "wayland/surface.h"
+#include "wayland/xdgshell.h"
 #include "wayland_server.h"
 #include "workspace.h"
+#include "xdgshellwindow.h"
+
+#include "../../common/glass/theme.h"
 
 #include <KDecoration3/DecoratedWindow>
 #include <KDecoration3/Decoration>
@@ -50,6 +58,36 @@
 
 namespace KWin
 {
+
+ChengyuLiquidEdgeRole chengyuLiquidEdgeRole(const Window *window, quint32 plasmaShellPid)
+{
+    if (!plasmaShellPid || (!window->isDock() && !window->isAppletPopup())) {
+        return ChengyuLiquidEdgeRole::None;
+    }
+    const auto *surface = window->surface();
+    if (!surface || quint32(surface->client()->processId()) != plasmaShellPid) {
+        return ChengyuLiquidEdgeRole::None;
+    }
+
+    const QString appId = window->resourceClass();
+    if (appId != u"plasmashell" && appId != u"org.kde.plasmashell") {
+        return ChengyuLiquidEdgeRole::None;
+    }
+
+    if (window->isDock()) {
+        const auto *dock = qobject_cast<const LayerShellV1Window *>(window);
+        if (dock && dock->shellSurface() && dock->shellSurface()->scope() == Chengyu::liquidDockScope) {
+            return ChengyuLiquidEdgeRole::Dock;
+        }
+    } else {
+        const auto *popup = qobject_cast<const XdgToplevelWindow *>(window);
+        if (popup && popup->shellSurface() && Chengyu::isLiquidTrayPopupTitle(popup->shellSurface()->title())) {
+            return ChengyuLiquidEdgeRole::TrayPopup;
+        }
+    }
+
+    return ChengyuLiquidEdgeRole::None;
+}
 
 QHash<QString, std::weak_ptr<Decoration::DecorationPalette>> Window::s_palettes;
 std::shared_ptr<Decoration::DecorationPalette> Window::s_defaultPalette;

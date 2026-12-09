@@ -13,7 +13,7 @@ set(chengyu_controls
 
 set(glass_material "${CMAKE_CURRENT_LIST_DIR}/../../../defaults/appearance/glass.ini")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${glass_material}")
-file(STRINGS "${glass_material}" material_entries REGEX "^(Tint|LightTint|DialogOpacity|PopupOpacity|EdgeOnDark|EdgeOnLight|EdgeOpacity|Sidebar[A-Za-z]+)=")
+file(STRINGS "${glass_material}" material_entries REGEX "^(Tint|LightTint|DialogOpacity|PopupOpacity|PopupRadius|EdgeOnDark|EdgeOnLight|EdgeOpacity|Sidebar[A-Za-z]+)=")
 foreach(entry IN LISTS material_entries)
     string(REGEX MATCH "^([^=]+)=(.*)$" match "${entry}")
     set("${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}")

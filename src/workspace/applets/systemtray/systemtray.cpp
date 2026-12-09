@@ -18,6 +18,8 @@
 #include "systemtraysettings.h"
 #include "systemtrayvisibilitymodel.h"
 
+#include "../../../common/glass/theme.h"
+
 #include <QGuiApplication>
 #include <QMenu>
 #include <QMetaMethod>
@@ -119,6 +121,14 @@ SystemTray::~SystemTray()
 {
     // When the applet is about to be deleted, delete now to avoid calling loadConfig()
     delete m_settings;
+}
+
+QString SystemTray::liquidEdgeWindowTitle() const
+{
+    if (Chengyu::liquidEdgeRequested() && KWindowSystem::isPlatformWayland()) {
+        return Chengyu::liquidTrayPopupTitle.toString();
+    }
+    return {};
 }
 
 void SystemTray::init()

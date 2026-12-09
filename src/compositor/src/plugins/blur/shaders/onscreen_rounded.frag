@@ -8,7 +8,12 @@ uniform float offset;
 uniform vec2 halfpixel;
 uniform vec4 box;
 uniform vec4 cornerRadius;
+#ifdef CHENGYU_LIQUID_EDGE
+// Width and displacement in device pixels, followed by highlight strength.
+uniform vec3 lens;
+#else
 uniform float lensWidth;
+#endif
 uniform float opacity;
 
 in vec2 uv;
@@ -19,13 +24,23 @@ out vec4 fragColor;
 void main(void)
 {
     float distance = sdfRoundedBox(vertex, box.xy, box.zw, cornerRadius);
+#ifdef CHENGYU_LIQUID_EDGE
+    // The client-provided region already clips the shell chrome.
+    float coverage = 1.0;
+    float edge = smoothstep(-lens.x, 0.0, distance);
+    float displacement = lens.y;
+    float highlight = lens.z;
+#else
     float antialiasWidth = max(fwidth(distance), 0.001);
     float coverage = 1.0 - clamp(0.5 + distance / antialiasWidth, 0.0, 1.0);
     float edge = smoothstep(-lensWidth, 0.0, distance);
+    float displacement = 0.25 * lensWidth;
+    float highlight = 0.10;
+#endif
     vec2 screenGradient = vec2(dFdx(distance), dFdy(distance));
     vec2 normal = screenGradient / max(length(screenGradient), 0.001);
     vec2 inward = normal.x * dFdx(uv) + normal.y * dFdy(uv);
-    vec2 samplePoint = clamp(uv - inward * edge * (0.25 * lensWidth), halfpixel, vec2(1.0) - halfpixel);
+    vec2 samplePoint = clamp(uv - inward * edge * displacement, halfpixel, vec2(1.0) - halfpixel);
 
     vec4 sum = texture(texUnit, samplePoint + vec2(-halfpixel.x * 2.0, 0.0) * offset);
     sum += texture(texUnit, samplePoint + vec2(-halfpixel.x, halfpixel.y) * offset) * 2.0;
@@ -38,6 +53,6 @@ void main(void)
 
     vec4 glass = (sum / 12.0) * colorMatrix;
     float light = max(dot(normal, vec2(-0.6, 0.8)), 0.0);
-    glass.rgb = mix(glass.rgb, vec3(glass.a), edge * edge * light * 0.10);
+    glass.rgb = mix(glass.rgb, vec3(glass.a), edge * edge * light * highlight);
     fragColor = glass * (opacity * coverage);
 }

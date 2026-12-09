@@ -268,6 +268,11 @@ ContainmentItem {
         PlasmaCore.AppletPopup {
             id: dialog
             objectName: "popupWindow"
+            // QWindow's xdg-toplevel title carries the exact opt-in marker for this popup.
+            title: Plasmoid.liquidEdgeWindowTitle
+            readonly property bool chengyuTrayChrome: [
+                "chengyu-light", "chengyu-dark", "chengyu-light-glass", "chengyu-dark-glass", "MacTahoe-Glass"
+            ].includes(KSvg.ImageSet.imageSetName)
             visualParent: root
             popupDirection: switch (Plasmoid.location) {
                 case PlasmaCore.Types.TopEdge:

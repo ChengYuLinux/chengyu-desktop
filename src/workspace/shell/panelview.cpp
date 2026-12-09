@@ -45,7 +45,7 @@ using namespace Qt::StringLiterals;
 
 static const int MINSIZE = 10;
 
-PanelView::PanelView(ShellCorona *corona, QScreen *targetScreen, QWindow *parent)
+PanelView::PanelView(ShellCorona *corona, QScreen *targetScreen, const Plasma::Containment *initialContainment, QWindow *parent)
     : PlasmaQuick::ContainmentView(corona, parent)
     , m_offset(0)
     , m_maxLength(0)
@@ -67,7 +67,9 @@ PanelView::PanelView(ShellCorona *corona, QScreen *targetScreen, QWindow *parent
     m_layerWindow = LayerShellQt::Window::get(this);
     m_layerWindow->setLayer(LayerShellQt::Window::LayerTop);
     m_layerWindow->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
-    m_layerWindow->setScope(QStringLiteral("dock"));
+    // Layer-shell fixes the scope when it creates the surface.
+    const bool liquidDock = Chengyu::liquidEdgeRequested() && Chengyu::panelRole(initialContainment) == Chengyu::PanelRole::Dock;
+    m_layerWindow->setScope(liquidDock ? Chengyu::liquidDockScope.toString() : QStringLiteral("dock"));
     m_layerWindow->setCloseOnDismissed(false);
 
     if (targetScreen) {
@@ -500,7 +502,7 @@ PanelView::VisibilityMode PanelView::visibilityMode() const
 PanelView::OpacityMode PanelView::opacityMode() const
 {
     if (builtinAppearance()) {
-        return Chengyu::isGlass(m_theme.themeName()) ? Translucent : Opaque;
+        return Chengyu::isCompatibleGlassTheme(m_theme.themeName()) ? Translucent : Opaque;
     }
     if (!m_theme.adaptiveTransparencyEnabled()) {
         return PanelView::Translucent;

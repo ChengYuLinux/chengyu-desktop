@@ -1821,7 +1821,7 @@ void ShellCorona::createWaitingPanels()
 
         // TODO: does a similar check make sense?
         // Q_ASSERT(qBound(0, requestedScreen, m_screenPool->count() - 1) == requestedScreen);
-        auto *panel = new PanelView(this, screen);
+        auto *panel = new PanelView(this, screen, cont);
         if (panel->rendererInterface()->graphicsApi() != QSGRendererInterface::Software) {
             connect(panel, &QQuickWindow::sceneGraphError, this, &ShellCorona::glInitializationFailed);
         }

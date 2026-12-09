@@ -28,7 +28,7 @@ import org.kde.plasma.plasmoid
 KCMUtils.AbstractKCM {
     id: iconsPage
 
-    readonly property bool glass: typeof chengyuPlasmaTheme !== "undefined" && chengyuPlasmaTheme.endsWith("-glass")
+    readonly property bool glass: typeof chengyuPlasmaTheme !== "undefined" && (chengyuPlasmaTheme.endsWith("-glass") || chengyuPlasmaTheme === "MacTahoe-Glass")
 
     // The configuration window already draws the glass behind the entire page.
     framedView: glass

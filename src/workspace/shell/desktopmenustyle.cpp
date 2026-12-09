@@ -65,13 +65,13 @@ void DesktopMenuStyle::drawPrimitive(PrimitiveElement element, const QStyleOptio
         return;
     }
 
-    const auto surface = Chengyu::glassEnabled() ? Chengyu::glassWidgetTint() : option->palette.color(QPalette::Window);
+    const auto surface = Chengyu::glassEnabled() ? Chengyu::popupTint(Chengyu::glassWidgetTint()) : option->palette.color(QPalette::Window);
     Chengyu::drawPopupSurface(*painter, option->rect, surface);
 }
 
 void DesktopMenuStyle::drawControl(ControlElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const
 {
-    if (element == CE_MenuItem && Chengyu::glassEnabled()) {
+    if (element == CE_MenuItem && Chengyu::glassEnabled() && !Chengyu::isMacTahoeGlass(Chengyu::plasmaTheme())) {
         if (const auto *menu = qstyleoption_cast<const QStyleOptionMenuItem *>(option)) {
             auto item = *menu;
             const auto foreground = Chengyu::glassForeground(Chengyu::plasmaTheme() == u"chengyu-light-glass");

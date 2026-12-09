@@ -48,6 +48,37 @@ inline bool isGlass(QStringView plasmaTheme)
     return plasmaTheme == u"chengyu-light-glass" || plasmaTheme == u"chengyu-dark-glass";
 }
 
+inline bool isMacTahoeGlass(QStringView plasmaTheme)
+{
+    return plasmaTheme == u"MacTahoe-Glass";
+}
+
+inline bool isCompatibleGlassTheme(QStringView plasmaTheme)
+{
+    return isGlass(plasmaTheme) || isMacTahoeGlass(plasmaTheme);
+}
+
+inline constexpr QStringView liquidDockScope = u"chengyu-managed-dock";
+inline constexpr QStringView liquidTrayPopupTitle = u"org.chengyu.SystemTrayPopup";
+
+inline bool isLiquidTrayPopupTitle(QStringView title)
+{
+    // Qt Wayland can append its translated application display name.
+    constexpr QStringView separator = u" — ";
+    if (title == liquidTrayPopupTitle) {
+        return true;
+    }
+    return title.startsWith(liquidTrayPopupTitle)
+        && title.size() > liquidTrayPopupTitle.size() + separator.size()
+        && title.sliced(liquidTrayPopupTitle.size()).startsWith(separator);
+}
+
+inline bool liquidEdgeRequested()
+{
+    static const bool enabled = qgetenv("CHENGYU_LIQUID_EDGE") == QByteArrayView("1");
+    return enabled;
+}
+
 inline bool isPanelTheme(QStringView plasmaTheme)
 {
     return plasmaTheme == u"chengyu-light" || plasmaTheme == u"chengyu-dark" || isGlass(plasmaTheme);

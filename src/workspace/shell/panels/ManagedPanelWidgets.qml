@@ -16,7 +16,7 @@ Controls.ApplicationWindow {
     // qmllint disable unqualified
     readonly property bool glass: typeof chengyuPlasmaTheme !== "undefined" && chengyuPlasmaTheme.length > 0
     readonly property color surface: glass
-        ? (chengyuPlasmaTheme === "chengyu-light-glass" ? Chengyu.Material.lightDialogTint : Chengyu.Material.darkDialogTint)
+        ? chengyuDialogTint
         : (typeof chengyuWindowTint === "undefined" ? palette.window : chengyuWindowTint)
     readonly property color foreground: typeof chengyuWindowForeground === "undefined" ? systemPalette.windowText : chengyuWindowForeground
     readonly property color divider: typeof chengyuSectionDivider === "undefined" ? palette.mid : chengyuSectionDivider

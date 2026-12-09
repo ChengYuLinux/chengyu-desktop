@@ -3,12 +3,14 @@ pragma Singleton
 import QtQuick
 
 QtObject {
+    readonly property real popupOpacity: @PopupOpacity@
     readonly property color darkPopupTint: Qt.rgba(@Tint@, @PopupOpacity@)
     readonly property color lightPopupTint: Qt.rgba(@LightTint@, @PopupOpacity@)
 
     readonly property color darkDialogTint: Qt.rgba(@Tint@, @DialogOpacity@)
     readonly property color lightDialogTint: Qt.rgba(@LightTint@, @DialogOpacity@)
 
+    readonly property int popupRadius: @PopupRadius@
     readonly property int sidebarRadius: @SidebarRadius@
     readonly property int sidebarRowRadius: @SidebarRowRadius@
     readonly property int sidebarInset: @SidebarInset@
@@ -18,6 +20,16 @@ QtObject {
     readonly property real sidebarRowOpacity: @SidebarRowOpacity@
     readonly property real sidebarHoverOpacity: @SidebarHoverOpacity@
     readonly property real sidebarPressedOpacity: @SidebarPressedOpacity@
+
+    function dialogTintFor(theme: string): color {
+        return theme === "chengyu-light-glass" ? lightDialogTint : darkDialogTint
+    }
+
+    function overlayTint(target: color, base: color): color {
+        if (base.a >= 1 || base.r !== target.r || base.g !== target.g || base.b !== target.b)
+            return target
+        return Qt.alpha(target, Math.max(0, (target.a - base.a) / (1 - base.a)))
+    }
 
     function isLightSurface(surface: color): bool {
         return (Math.max(surface.r, surface.g, surface.b) + Math.min(surface.r, surface.g, surface.b)) / 2 > 0.5

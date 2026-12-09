@@ -227,10 +227,11 @@ Kirigami.ScrollablePage {
 
     Kirigami.Dialog {
         id: variantDialog
+        popupType: QQC2.Popup.Item
         title: i18nc("@title:window A two-tone skin variant can be selected here", "Select Variant")
 
         background: Chengyu.GlassBackdrop {
-            tint: themeName === "chengyu-light-glass" ? Chengyu.Material.lightDialogTint : Chengyu.Material.darkDialogTint
+            tint: typeof chengyuDialogTint === "undefined" ? Chengyu.Material.dialogTintFor(themeName) : chengyuDialogTint
         }
 
         ColumnLayout {

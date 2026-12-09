@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "scene/borderradius.h"
+
 #include "effect/effect.h"
 #include "opengl/glutils.h"
 #include "scene/item.h"
@@ -44,6 +46,9 @@ struct BlurEffectData
     std::unordered_map<RenderView *, BlurRenderData> render;
 
     std::unique_ptr<BackgroundEffectItem> blurItem;
+    qreal liquidEdgeRadius = 0;
+    RegionF liquidMask;
+    BorderRadius liquidMaskCorners;
 };
 
 class BlurEffect : public KWin::Effect
@@ -82,6 +87,9 @@ public Q_SLOTS:
 #endif
     void setupDecorationConnections(EffectWindow *w);
 
+private Q_SLOTS:
+    void setLiquidThemePreview(const QString &theme);
+
 private:
     void initBlurStrengthValues();
     RegionF blurRegion(EffectWindow *w) const;
@@ -90,6 +98,9 @@ private:
     bool shouldBlur(const EffectWindow *w, int mask, const WindowPaintData &data) const;
     void updateBlurRegion(EffectWindow *w);
     void updateGlassMode();
+    void watchLiquidPlasmaShell();
+    void resolveLiquidPlasmaShell(const QString &owner);
+    void updateLiquidWindowRole(EffectWindow *window, BlurEffectData &data);
     bool usesLightGlassBlur(const Window *window) const;
     void blur(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, int mask, const Region &deviceRegion, WindowPaintData &data);
     GLTexture *ensureNoiseTexture();
@@ -104,7 +115,7 @@ private:
         int halfpixelLocation;
     } m_onscreenPass;
 
-    struct
+    struct RoundedOnscreenPass
     {
         std::unique_ptr<GLShader> shader;
         int mvpMatrixLocation;
@@ -113,9 +124,11 @@ private:
         int halfpixelLocation;
         int boxLocation;
         int cornerRadiusLocation;
-        int lensWidthLocation;
+        int lensLocation;
         int opacityLocation;
-    } m_roundedOnscreenPass;
+    };
+    RoundedOnscreenPass m_roundedOnscreenPass;
+    RoundedOnscreenPass m_liquidOnscreenPass;
 
     struct
     {
@@ -146,6 +159,12 @@ private:
 
     bool m_valid = false;
     bool m_chengyuGlass = false;
+    bool m_macTahoeGlass = false;
+    bool m_liquidEdge = false;
+    bool m_liquidThemePreview = false;
+    quint32 m_liquidPlasmaShellPid = 0;
+    quint64 m_liquidOwnerRevision = 0;
+    quint64 m_liquidPreviewRevision = 0;
 #if KWIN_BUILD_X11
     long net_wm_blur_region = 0;
 #endif

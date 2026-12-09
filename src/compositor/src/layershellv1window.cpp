@@ -16,6 +16,8 @@
 #include "wayland_server.h"
 #include "workspace.h"
 
+#include "../../common/glass/theme.h"
+
 namespace KWin
 {
 
@@ -24,6 +26,7 @@ static WindowType scopeToType(const QString &scope)
     static const QHash<QString, WindowType> scopeToType{
         {QStringLiteral("desktop"), WindowType::Desktop},
         {QStringLiteral("dock"), WindowType::Dock},
+        {Chengyu::liquidDockScope.toString(), WindowType::Dock},
         {QStringLiteral("critical-notification"), WindowType::CriticalNotification},
         {QStringLiteral("notification"), WindowType::Notification},
         {QStringLiteral("tooltip"), WindowType::Tooltip},

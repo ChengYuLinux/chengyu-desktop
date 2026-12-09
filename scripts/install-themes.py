@@ -61,7 +61,6 @@ def remove_obsolete_resources(prefix):
         return
 
     obsolete = [
-        "share/plasma/desktoptheme/MacTahoe-Glass",
         "share/plasma/plasmoids/org.kde.plasma.activitypager",
         "share/plasma/shells/org.kde.plasma.desktop/contents/activitymanager",
         "share/chengyu/notifications/background.svg",
@@ -193,7 +192,7 @@ def main(prefix):
         install_text(share / "color-schemes" / f"{scheme}.colors", colors)
 
         tint = (material["Tint" if dark else "LightTint"] if glass
-                else "26,36,42" if dark else "236,241,246")
+                else material["SolidTint" if dark else "LightSolidTint"])
         opacity = material["Opacity"] if glass else "1"
         theme = share / "plasma/desktoptheme" / plasma_id
         install_text(theme / "metadata.json", json.dumps({
@@ -213,7 +212,7 @@ def main(prefix):
         edge = material["EdgeOnDark" if dark else "EdgeOnLight"]
         surface = (frame.replace("@GLASS_TINT@", tint).replace("@EDGE_COLOR@", edge)
                    .replace("@EDGE_OPACITY@", material["EdgeOpacity"]))
-        general_frame = frame_geometry(surface, 10, 1)
+        general_frame = frame_geometry(surface, int(material["PopupRadius"]), 1)
         panel_frame = frame_geometry(surface, int(material["DockRadius"]), float(material["PanelEdgeWidth"]))
         top_frame = frame_geometry(surface, int(material["TopPanelRadius"]), float(material["PanelEdgeWidth"]), "north-")
         panel_body, _, _ = panel_frame.rpartition("</svg>")
@@ -223,8 +222,10 @@ def main(prefix):
                        "dialogs/background.svg"):
             is_panel = target == "widgets/panel-background.svg"
             target_frame = panel_frame if is_panel else general_frame
+            popup = target in ("widgets/tooltip.svg", "dialogs/background.svg")
             for variant_dir in ("", "solid", "translucent"):
-                surface_opacity = "1" if variant_dir == "solid" and is_panel else opacity
+                surface_opacity = ("1" if variant_dir == "solid"
+                                   else material["PopupOpacity"] if glass and popup else opacity)
                 install_text(theme / variant_dir / target, target_frame.replace("@GLASS_OPACITY@", surface_opacity))
         install_text(theme / "widgets/translucentbackground.svg", general_frame.replace("@GLASS_OPACITY@", opacity))
         if glass:

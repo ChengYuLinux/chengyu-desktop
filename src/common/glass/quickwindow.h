@@ -5,7 +5,13 @@
 #include "material.h"
 
 #include <KWindowEffects>
+#include <QEvent>
 #include <QGuiApplication>
+#include <QPalette>
+#include <QPointer>
+
+#include <memory>
+#include <optional>
 #include <QQmlContext>
 #include <QQuickWindow>
 
@@ -14,32 +20,62 @@ namespace Chengyu
 // A Quick window either draws its own background in QML or uses the scene clear color.
 inline void setupQuickWindowMaterial(QQuickWindow *window, QQmlContext *context, bool useClearColor = false)
 {
-    if (!window || !isSession()) {
+    if (!window || !context) {
         return;
     }
 
     if (!window->handle()) {
+        // Reserve an alpha-capable surface so a mapped stock window can switch themes in place.
         auto format = window->format();
         format.setAlphaBufferSize(8);
         window->setFormat(format);
     }
 
-    const auto update = [window, context, useClearColor] {
+    struct State {
+        bool glass = false;
+        std::optional<QColor> clearColor;
+    };
+    const auto state = std::make_shared<State>();
+    const auto update = [window, context = QPointer(context), useClearColor, state] {
+        if (!context) {
+            return;
+        }
         const QString theme = plasmaTheme();
+        const bool session = isSession();
         const bool light = theme == u"chengyu-light" || theme == u"chengyu-light-glass";
-        const bool glass = isGlass(theme)
+        const bool macTahoe = isMacTahoeGlass(theme);
+        const bool glass = (session ? isCompatibleGlassTheme(theme) : macTahoe)
             && (QGuiApplication::platformName().startsWith(u"wayland") || KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind));
-        const QColor surface = glass ? glassTint(light) : solidTint(light);
+        if (!session && !glass && !state->glass) {
+            return;
+        }
+        const auto palette = QGuiApplication::palette();
+        const QColor surface = glass ? (macTahoe ? paletteGlassTint(palette) : glassTint(light))
+                                     : session && isPanelTheme(theme) ? solidTint(light) : palette.color(QPalette::Window);
+        auto dialog = surface;
+        dialog.setAlphaF(glass ? chromeMaterial().dialogOpacity : 1);
         context->setContextProperties({
             {QStringLiteral("chengyuPlasmaTheme"), glass ? theme : QString()},
-            {QStringLiteral("chengyuWindowTint"), surface},
-            {QStringLiteral("chengyuWindowForeground"), glassForeground(light)},
-            {QStringLiteral("chengyuSectionDivider"), surfaceEdge(surface, true)},
+            {QStringLiteral("chengyuWindowTint"), session || glass ? QVariant(surface) : QVariant()},
+            {QStringLiteral("chengyuWindowForeground"), session || glass ? QVariant(macTahoe ? palette.color(QPalette::WindowText) : glassForeground(light)) : QVariant()},
+            {QStringLiteral("chengyuDialogTint"), dialog},
+            {QStringLiteral("chengyuPopupBaseTint"), glass ? QVariant(surface) : QVariant()},
+            {QStringLiteral("chengyuSectionDivider"), session || glass ? QVariant(surfaceEdge(surface, true)) : QVariant()},
         });
         if (useClearColor) {
-            window->setColor(glass ? QColor::fromRgba(qPremultiply(surface.rgba())) : QColor(Qt::transparent));
+            if (glass && !state->glass) {
+                state->clearColor = window->color();
+            }
+            window->setColor(glass ? QColor::fromRgba(qPremultiply(surface.rgba()))
+                                   : session ? QColor(Qt::transparent) : state->clearColor.value_or(window->color()));
+            if (!glass) {
+                state->clearColor.reset();
+            }
         }
-        KWindowEffects::enableBlurBehind(window, glass);
+        if (state->glass != glass || session) {
+            KWindowEffects::enableBlurBehind(window, glass);
+        }
+        state->glass = glass;
     };
     const auto watcher = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("plasmarc")));
     QObject::connect(watcher.get(), &KConfigWatcher::configChanged, window, [watcher, update](const KConfigGroup &group) {
@@ -47,6 +83,29 @@ inline void setupQuickWindowMaterial(QQuickWindow *window, QQmlContext *context,
             update();
         }
     });
+    class PaletteWatcher final : public QObject
+    {
+    public:
+        PaletteWatcher(QQuickWindow *window, decltype(update) refresh)
+            : QObject(window)
+            , m_refresh(std::move(refresh))
+        {
+            qGuiApp->installEventFilter(this);
+        }
+
+    protected:
+        bool eventFilter(QObject *watched, QEvent *event) override
+        {
+            if (watched == qGuiApp && event->type() == QEvent::ApplicationPaletteChange) {
+                m_refresh();
+            }
+            return false;
+        }
+
+    private:
+        decltype(update) m_refresh;
+    };
+    new PaletteWatcher(window, update);
     update();
 }
 }

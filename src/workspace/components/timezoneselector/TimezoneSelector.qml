@@ -281,6 +281,7 @@ Item {
         }
 
         Chengyu.GlassBackdrop {
+            overWindowTint: false
             anchors.fill: zoomButtons
             anchors.margins: -Kirigami.Units.smallSpacing
             visible: glass
@@ -349,6 +350,7 @@ Item {
 
             Chengyu.GlassBackdrop {
                 id: mapToolbarBackdrop
+                overWindowTint: false
                 parent: null
             }
 
