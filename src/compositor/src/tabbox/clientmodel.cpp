@@ -69,7 +69,7 @@ QVariant ClientModel::data(const QModelIndex &index, int role) const
     case MinimizedRole:
         return client->isMinimized();
     case CloseableRole:
-        return client->isCloseable();
+        return !tabBox->config().isPreview() && client->isCloseable();
     case IconRole:
         if (client->isDesktop()) {
             return QIcon::fromTheme(QStringLiteral("user-desktop"));
@@ -246,6 +246,9 @@ void ClientModel::createClientList(bool partialReset)
 
 void ClientModel::close(int i)
 {
+    if (tabBox->config().isPreview()) {
+        return;
+    }
     QModelIndex ind = index(i, 0);
     if (!ind.isValid()) {
         return;

@@ -75,6 +75,7 @@ private:
 class KWIN_EXPORT TabBox : public QObject
 {
     Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.kde.kwin.TabBox")
 
 public:
     explicit TabBox();
@@ -210,6 +211,8 @@ public:
     }
     void setCurrentIndex(QModelIndex index, bool notifyEffects = true);
 
+    Q_SCRIPTABLE void preview(const QString &layoutName, bool showDesktop);
+
 public Q_SLOTS:
     /**
      * Notify effects that the tab box is being shown, and only display the
@@ -273,6 +276,7 @@ private Q_SLOTS:
 
 private:
     TabBoxMode m_tabBoxMode;
+    TabBoxMode m_modeBeforePreview = TabBoxWindowsMode;
     TabBoxHandlerImpl *m_tabBox;
     int m_delayShowTime;
 

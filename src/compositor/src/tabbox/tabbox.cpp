@@ -29,7 +29,10 @@
 #include "workspace.h"
 // Qt
 #include <QAction>
+#include <QDBusConnection>
+#include <QGuiApplication>
 #include <QKeyEvent>
+#include <QWindow>
 // KDE
 #include <KConfig>
 #include <KConfigGroup>
@@ -292,6 +295,8 @@ TabBox::TabBox()
     Workspace::self()->forEachWindow([this](Window *window) {
         watchWindow(window);
     });
+
+    QDBusConnection::sessionBus().registerObject(QStringLiteral("/TabBox"), this, QDBusConnection::ExportScriptableContents);
 }
 
 TabBox::~TabBox() = default;
@@ -385,6 +390,8 @@ void TabBox::setMode(TabBoxMode mode)
         break;
     case TabBoxCurrentAppWindowsAlternativeMode:
         m_tabBox->setConfig(m_alternativeCurrentApplicationConfig);
+        break;
+    case TabBoxPreviewMode:
         break;
     }
 }
@@ -483,12 +490,14 @@ bool TabBox::haveActiveClient()
 void TabBox::show()
 {
     m_scrollAccumulator.reset();
-    Q_EMIT tabBoxAdded(m_tabBoxMode);
-    if (isDisplayed()) {
-        m_isShown = false;
-        return;
+    if (mode() != TabBoxPreviewMode) {
+        Q_EMIT tabBoxAdded(m_tabBoxMode);
+        if (isDisplayed()) {
+            m_isShown = false;
+            return;
+        }
+        workspace()->setShowingDesktop(false);
     }
-    workspace()->setShowingDesktop(false);
     reference();
     m_isShown = true;
     m_tabBox->show();
@@ -501,7 +510,9 @@ void TabBox::hide(bool abort)
         m_isShown = false;
         unreference();
     }
-    Q_EMIT tabBoxClosed();
+    if (mode() != TabBoxPreviewMode) {
+        Q_EMIT tabBoxClosed();
+    }
     if (isDisplayed()) {
         qCDebug(KWIN_TABBOX) << "Tab box was not properly closed by an effect";
     }
@@ -510,6 +521,9 @@ void TabBox::hide(bool abort)
 
 void TabBox::reconfigure()
 {
+    if (mode() == TabBoxPreviewMode) {
+        close(true);
+    }
     KSharedConfigPtr c = kwinApp()->config();
     KConfigGroup config = c->group(QStringLiteral("TabBox"));
 
@@ -521,7 +535,7 @@ void TabBox::reconfigure()
     m_alternativeCurrentApplicationConfig = m_alternativeConfig;
     m_alternativeCurrentApplicationConfig.setClientApplicationsMode(TabBoxConfig::AllWindowsCurrentApplication);
 
-    m_tabBox->setConfig(m_defaultConfig);
+    setMode(mode());
 
     m_delayShowTime = config.readEntry<int>("DelayTime", 90);
 
@@ -782,6 +796,50 @@ void TabBox::slotWalkBackThroughCurrentAppWindowsAlternative()
     navigatingThroughWindows(false, m_cutWalkThroughCurrentAppWindowsAlternativeReverse, TabBoxCurrentAppWindowsAlternativeMode);
 }
 
+void TabBox::preview(const QString &layoutName, bool showDesktop)
+{
+    if (!m_ready || !options->focusPolicyIsReasonable()) {
+        return; // not supported.
+    }
+    if (isGrabbed() || isDisplayed()) {
+        close(true);
+    }
+    if (!establishTabBoxGrab()) {
+        return;
+    }
+    m_noModifierGrab = m_tabGrab = true;
+
+    input()->keyboard()->update();
+    input()->pointer()->setEnableConstraints(false);
+
+    m_modeBeforePreview = mode();
+    m_tabBoxMode = TabBoxPreviewMode;
+    TabBoxConfig config;
+    config.setPreview(true);
+    config.setShowTabBox(true);
+    config.setLayoutName(layoutName);
+    config.setShowDesktopMode(showDesktop ? TabBoxConfig::ShowDesktopClient : TabBoxConfig::DoNotShowDesktopClient);
+    // Awkward to have the KCM disappear.
+    config.setHighlightWindows(false);
+    m_tabBox->setConfig(config);
+
+    reset();
+    show();
+
+    // A broken QML layout can leave the handler without a visible window.
+    QTimer::singleShot(0, this, [this]() {
+        if (mode() != TabBoxPreviewMode) {
+            return;
+        }
+        for (const QWindow *window : QGuiApplication::topLevelWindows()) {
+            if (window->isVisible() && m_tabBox->containsPos(window->geometry().center())) {
+                return;
+            }
+        }
+        close(true);
+    });
+}
+
 bool TabBox::toggle(ElectricBorder eb)
 {
     if (m_borderAlternativeActivate.contains(eb)) {
@@ -975,7 +1033,8 @@ void TabBox::keyPress(const KeyboardKeyEvent &keyEvent)
         {m_cutWalkThroughCurrentAppWindowsAlternative, m_cutWalkThroughCurrentAppWindowsAlternativeReverse},
     }};
 
-    const int currentModeIdx = static_cast<int>(mode());
+    const bool previewing = mode() == TabBoxPreviewMode;
+    const int currentModeIdx = static_cast<int>(previewing ? m_modeBeforePreview : mode());
     for (int i = 0; i < TABBOX_MODE_COUNT; ++i) {
         // Start checking from the current mode so in case of collision we stay
         const int idx = (i + currentModeIdx) % TABBOX_MODE_COUNT;
@@ -984,6 +1043,13 @@ void TabBox::keyPress(const KeyboardKeyEvent &keyEvent)
         direction = matchShortcuts(keyEvent, shortcuts[idx].first, shortcuts[idx].second);
         if (direction == Steady) {
             continue;
+        }
+
+        if (previewing) {
+            close(true);
+            const auto &shortcut = direction == Forward ? shortcuts[idx].first : shortcuts[idx].second;
+            navigatingThroughWindows(direction == Forward, shortcut, testedMode);
+            return;
         }
 
         // Check if we need to switch modes
@@ -1026,12 +1092,16 @@ void TabBox::keyPress(const KeyboardKeyEvent &keyEvent)
 
 void TabBox::close(bool abort)
 {
+    const bool previewing = mode() == TabBoxPreviewMode;
     if (isGrabbed()) {
         removeTabBoxGrab();
     }
-    hide(abort);
+    hide(abort || previewing);
     m_tabGrab = false;
     m_noModifierGrab = false;
+    if (previewing) {
+        setMode(m_modeBeforePreview);
+    }
 
     input()->keyboard()->update();
     input()->pointer()->setEnableConstraints(true);
@@ -1039,6 +1109,10 @@ void TabBox::close(bool abort)
 
 void TabBox::accept(bool closeTabBox)
 {
+    if (mode() == TabBoxPreviewMode) {
+        close(true);
+        return;
+    }
     Window *c = currentClient();
     if (closeTabBox) {
         close();
@@ -1062,6 +1136,8 @@ QList<QKeySequence> TabBox::activationShortcut(TabBoxMode mode) const
         return m_cutWalkThroughCurrentAppWindows;
     case TabBoxCurrentAppWindowsAlternativeMode:
         return m_cutWalkThroughCurrentAppWindowsAlternative;
+    case TabBoxPreviewMode:
+        return {};
     }
     return {};
 }
