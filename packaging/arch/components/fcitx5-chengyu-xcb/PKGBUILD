@@ -11,7 +11,7 @@ makedepends=(cairo extra-cmake-modules gettext iso-codes ninja nlohmann-json
 options=(!debug)
 source=("fcitx5-$pkgver.tar.gz::https://github.com/fcitx/fcitx5/archive/refs/tags/$pkgver.tar.gz"
         chengyu-defer-xcb.patch)
-sha256sums=('b23ee86542c6edb85d6a90036d93501d16c6d9ebd5d84e9b72b8be72cca12c05' '16396ddc8c1b2c3a055a5806e1171c763e78b795490bbd1f6e0153edf38080ac')
+sha256sums=('b23ee86542c6edb85d6a90036d93501d16c6d9ebd5d84e9b72b8be72cca12c05' '5c1a134a418bf12989d13a3cf90415f8bf53c50b3ce607ecec7a72b430dac4b9')
 
 prepare() {
     patch -d "fcitx5-$pkgver" -Np1 -i "$srcdir/chengyu-defer-xcb.patch"
