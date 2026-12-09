@@ -178,7 +178,7 @@ ecm_mark_as_test(testOpenGLContextAttributeBuilder)
 set(testXkb_SRCS
     test_xkb.cpp
 )
-qt_add_dbus_interface(testXkb_SRCS ${CMAKE_SOURCE_DIR}/src/org.freedesktop.DBus.Properties.xml dbusproperties_interface)
+qt_add_dbus_interface(testXkb_SRCS ${PROJECT_SOURCE_DIR}/src/org.freedesktop.DBus.Properties.xml dbusproperties_interface)
 add_executable(testXkb ${testXkb_SRCS})
 target_link_libraries(testXkb
     kwin

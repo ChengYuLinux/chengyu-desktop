@@ -39,6 +39,10 @@
 
 #include <QAbstractEventDispatcher>
 #include <QDataStream>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
+#include <QDBusServiceWatcher>
 #include <QDir>
 #include <QFile>
 #include <QRandomGenerator>
@@ -364,6 +368,24 @@ Xwayland::~Xwayland()
 
 void Xwayland::init()
 {
+    if (qEnvironmentVariableIntValue("CHENGYU_FCITX_DEFER_X11") == 1) {
+        auto *watcher = new QDBusServiceWatcher(QStringLiteral("org.fcitx.Fcitx5"),
+                                                QDBusConnection::sessionBus(),
+                                                QDBusServiceWatcher::WatchForOwnerChange,
+                                                this);
+        connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &, const QString &owner) {
+            // The startup hook handles an existing Fcitx. An owner arriving
+            // later can use initfd while this server is still running.
+            if (owner.isEmpty() || !kwinApp()->x11Connection()) {
+                return;
+            }
+            auto call = QDBusMessage::createMethodCall(owner, QStringLiteral("/controller"),
+                                                        QStringLiteral("org.fcitx.Fcitx.Controller1"), QStringLiteral("OpenX11Connection"));
+            call.setArguments({m_launcher->initDisplayName()});
+            call.setAutoStartService(false);
+            QDBusConnection::sessionBus().asyncCall(call);
+        });
+    }
     m_launcher->enable();
 
     auto env = m_app->processStartupEnvironment();
@@ -478,6 +500,12 @@ void Xwayland::handleXwaylandReady()
 
 void Xwayland::registerReady()
 {
+    if (!kwinApp()->x11Connection()) {
+        return;
+    }
+
+    xcb_xfixes_set_client_disconnect_mode(kwinApp()->x11Connection(), XCB_XFIXES_CLIENT_DISCONNECT_FLAGS_TERMINATE);
+
     // Helper window to claim _NET_WM_CM_S0 and WM_S0 selections. It will be destroyed together with our connection.
     const xcb_window_t selectionOwner = xcb_generate_id(kwinApp()->x11Connection());
     xcb_create_window(kwinApp()->x11Connection(), XCB_COPY_FROM_PARENT, selectionOwner, kwinApp()->x11RootWindow(), 0, 0, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, XCB_COPY_FROM_PARENT, 0, nullptr);
@@ -596,7 +624,7 @@ void Xwayland::runXWaylandStartupScripts()
 
     QDir scriptDir(XWAYLAND_SESSION_SCRIPTS);
     QStringList scripts = scriptDir.entryList(QStringList(), QDir::Files, QDir::Name);
-    scripts << QString(LIBEXEC_DIR) + QStringLiteral("/plasma-setup-xwayland");
+    scripts << LIBEXEC_DIR + QStringLiteral("/plasma-kded6-x11");
 
     for (const QString &script : std::as_const(scripts)) {
         const QString path = scriptDir.filePath(script);

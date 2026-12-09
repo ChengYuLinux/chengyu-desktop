@@ -17,6 +17,14 @@ fi
 
 export CHENGYU_SESSION=1
 export CHENGYU_PREFIX="$prefix"
+# The private XCB addon defers only Fcitx's startup connection. It is
+# inherited by autostart, the user bus and KWin's virtual keyboard launcher.
+fcitx_addon_dir="$prefix/lib/fcitx5"
+if [[ -r $fcitx_addon_dir/libxcb.so ]]; then
+    fcitx_addon_dirs=${FCITX_ADDON_DIRS-/usr/lib/fcitx5}
+    export CHENGYU_FCITX_DEFER_X11=1
+    export FCITX_ADDON_DIRS="$fcitx_addon_dir${fcitx_addon_dirs:+:$fcitx_addon_dirs}"
+fi
 export XDG_CURRENT_DESKTOP=KDE
 export XDG_SESSION_DESKTOP=KDE
 export XDG_DATA_DIRS="$prefix/share/chengyu/xdg:$prefix/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"

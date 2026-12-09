@@ -27,7 +27,7 @@ depends=(
     'qt6-location' 'qt6-positioning' 'qt6-svg' 'qt6-tools' 'qt6-virtualkeyboard' 'qt6-wayland=6.12.1'
     'sdl2' 'solid' 'sonnet' 'systemd-libs' 'systemsettings' 'union' 'vulkan-icd-loader' 'wayland'
     'xcb-util' 'xcb-util-cursor' 'xcb-util-image' 'xcb-util-keysyms' 'xcb-util-wm' 'xdg-desktop-portal-kde'
-    'xdg-user-dirs' 'xorg-xmessage' 'xorg-xrdb' 'xorg-xwayland' 'zlib'
+    'xdg-user-dirs' 'xorg-xmessage' 'xorg-xrdb' 'xorg-xwayland>=23.1.0' 'zlib'
 )
 makedepends=('cmake' 'ninja' 'pkgconf' 'extra-cmake-modules' 'qcoro' 'plasma-wayland-protocols'
              'wayland-protocols' 'vulkan-headers' 'xorgproto')
