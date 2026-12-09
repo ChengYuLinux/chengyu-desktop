@@ -324,6 +324,14 @@ void SortedSystemTrayModelTest::testDuplicateRanksAfterSourceChanges()
     source.setItemId(0, u"unlisted"_s);
     QCOMPARE(names(), (QStringList{u"Second"_s, u"Listed"_s, u"Third"_s, u"First"_s, u"Other"_s}));
     QCOMPARE(second.row(), 0);
+
+    source.move(3, 1);
+    QCOMPARE(names(), (QStringList{u"Third"_s, u"Listed"_s, u"Second"_s, u"First"_s, u"Other"_s}));
+    QCOMPARE(second.row(), 2);
+
+    source.reverseLayout();
+    QCOMPARE(names(), (QStringList{u"Second"_s, u"Listed"_s, u"Third"_s, u"First"_s, u"Other"_s}));
+    QCOMPARE(second.row(), 0);
     QCOMPARE(resetSpy.count(), 0);
 }
 
@@ -334,6 +342,7 @@ void SortedSystemTrayModelTest::testManualOrderItemIdReads()
         SortedSystemTrayModel proxy(nullptr);
         proxy.setSourceModel(&source);
         QCOMPARE(proxy.rowCount(), count);
+        QVERIFY(proxy.index(0, 0).isValid());
         source.takeItemIdReads();
 
         QObject editor;

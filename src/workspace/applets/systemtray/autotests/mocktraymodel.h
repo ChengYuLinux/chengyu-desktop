@@ -7,6 +7,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <algorithm>
 #include <utility>
 
 #include "../systemtraymodel.h"
@@ -35,6 +36,20 @@ public:
         beginInsertRows(QModelIndex(), row, row);
         m_items.insert(row, item);
         endInsertRows();
+    }
+
+    void reverseLayout()
+    {
+        Q_EMIT layoutAboutToBeChanged({}, VerticalSortHint);
+        const auto previous = persistentIndexList();
+        std::ranges::reverse(m_items);
+        QModelIndexList updated;
+        updated.reserve(previous.size());
+        for (const QModelIndex &oldIndex : previous) {
+            updated.append(index(m_items.size() - 1 - oldIndex.row(), oldIndex.column()));
+        }
+        changePersistentIndexList(previous, updated);
+        Q_EMIT layoutChanged({}, VerticalSortHint);
     }
 
     void setItemId(int row, const QString &id)
