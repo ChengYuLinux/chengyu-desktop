@@ -93,6 +93,12 @@ bool ItemRendererOpenGL::beginFrame(const RenderTarget &renderTarget, const Rend
 
 void ItemRendererOpenGL::endFrame()
 {
+    if (EglContext::currentContext() != m_context.get()) {
+        // A failed context restore can leave another GPU's context current.
+        m_context->popFramebuffer();
+        m_releasePoints.clear();
+        return;
+    }
     m_context->streamingVbo()->endOfFrame();
     m_context->popFramebuffer();
 
@@ -228,7 +234,7 @@ bool ItemRendererOpenGL::createRenderNode(Item *item, RenderContext *context, co
     // For multi-gpu copies, preprocess may change the active EGL context,
     // and switching back can fail in the case of a GPU reset.
     item->preprocess(this);
-    if (!EglContext::currentContext()) {
+    if (EglContext::currentContext() != m_context.get() || m_context->isFailed()) {
         return false;
     }
 
@@ -441,7 +447,7 @@ bool ItemRendererOpenGL::renderItem(const RenderTarget &renderTarget, const Rend
     const auto map = vbo->map<GLVertex2D>(totalVertexCount);
     if (!map) {
         EglContext::currentContext()->setFailed();
-        return true;
+        return false;
     }
 
     for (int i = 0, v = 0; i < renderContext.renderNodes.count(); i++) {

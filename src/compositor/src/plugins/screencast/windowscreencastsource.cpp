@@ -109,22 +109,27 @@ void WindowScreenCastSource::setNextPresentationTimestamp(std::chrono::nanosecon
     // TODO use the timestamp for rendering, once we have a SceneView to do that with
 }
 
-Region WindowScreenCastSource::render(QImage *target, const Region &bufferDamage)
+std::optional<Region> WindowScreenCastSource::render(QImage *target, const Region &bufferDamage)
 {
     const auto offscreenTexture = GLTexture::allocate(GL_RGBA8, target->size());
     if (!offscreenTexture) {
-        return Region{};
+        return std::nullopt;
     }
     offscreenTexture->setContentTransform(OutputTransform::FlipY);
 
     GLFramebuffer offscreenTarget(offscreenTexture.get());
-    render(&offscreenTarget, Region::infinite());
-    grabTexture(offscreenTexture.get(), target);
-    return Rect(QPoint(), target->size());
+    const auto damage = render(&offscreenTarget, Region::infinite());
+    if (!damage || !grabTexture(&offscreenTarget, target)) {
+        return std::nullopt;
+    }
+    return damage;
 }
 
-Region WindowScreenCastSource::render(GLFramebuffer *target, const Region &bufferDamage)
+std::optional<Region> WindowScreenCastSource::render(GLFramebuffer *target, const Region &bufferDamage)
 {
+    if (!target->valid()) {
+        return std::nullopt;
+    }
     RenderTarget renderTarget(target);
     RenderViewport viewport(boundingRect(), devicePixelRatio(), renderTarget, QPoint());
 
@@ -132,22 +137,24 @@ Region WindowScreenCastSource::render(GLFramebuffer *target, const Region &buffe
     auto renderer = scene->renderer(m_renderDevice);
 
     if (!renderer->beginFrame(renderTarget, viewport)) {
-        return {};
+        return std::nullopt;
     }
     glClearColor(0.0, 0.0, 0.0, 0.0);
     glClear(GL_COLOR_BUFFER_BIT);
     for (const auto &window : m_windows) {
         if (!renderer->renderItem(renderTarget, viewport, window->windowItem(), Scene::PAINT_WINDOW_TRANSFORMED, Region::infinite(), WindowPaintData{}, {}, {})) {
-            return {};
+            renderer->endFrame();
+            return std::nullopt;
         }
     }
     if (m_renderCursor && scene->cursorItem()->isVisible()) {
         if (!renderer->renderItem(renderTarget, viewport, scene->cursorItem(), 0, Region::infinite(), WindowPaintData{}, {}, {})) {
-            return {};
+            renderer->endFrame();
+            return std::nullopt;
         }
     }
     renderer->endFrame();
-    return Rect(QPoint(), target->size());
+    return Region(Rect(QPoint(), target->size()));
 }
 
 uint WindowScreenCastSource::refreshRate() const

@@ -148,6 +148,7 @@ private:
 
     QList<ScreenCastBuffer *> m_allBuffers;
     DamageJournal m_damageJournal;
+    bool m_captureFailed = false;
 };
 
 } // namespace KWin

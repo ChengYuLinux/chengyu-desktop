@@ -105,8 +105,11 @@ std::optional<QImage> ScreenShotManager::takeScreenShot(LogicalOutput *screen, S
     if (!beginInfo) {
         return std::nullopt;
     }
-    sceneView.paint(beginInfo->renderTarget, QPoint(), fullDamage);
-    if (!layer.endFrame(fullDamage, fullDamage, nullptr)) {
+    if (!sceneView.paint(beginInfo->renderTarget, QPoint(), fullDamage)) {
+        layer.cancelFrame();
+        return std::nullopt;
+    }
+    if (!layer.endFrame(fullDamage, fullDamage, nullptr) || !context->makeCurrent()) {
         return std::nullopt;
     }
 
@@ -175,8 +178,11 @@ std::optional<QImage> ScreenShotManager::takeScreenShot(const Rect &area, Screen
     if (!beginInfo) {
         return std::nullopt;
     }
-    sceneView.paint(beginInfo->renderTarget, QPoint(), fullDamage);
-    if (!layer.endFrame(fullDamage, fullDamage, nullptr)) {
+    if (!sceneView.paint(beginInfo->renderTarget, QPoint(), fullDamage)) {
+        layer.cancelFrame();
+        return std::nullopt;
+    }
+    if (!layer.endFrame(fullDamage, fullDamage, nullptr) || !context->makeCurrent()) {
         return std::nullopt;
     }
 
@@ -235,10 +241,12 @@ std::optional<QImage> ScreenShotManager::takeScreenShot(Window *window, ScreenSh
             || (!shadow && item == w->shadowItem());
     }, {});
     if (!windowRender) {
+        renderer->endFrame();
         return std::nullopt;
     }
     if ((flags & ScreenShotFlag::ScreenShotIncludeCursor) && scene->cursorItem()->isVisible()) {
         if (!renderer->renderItem(renderTarget, viewport, scene->cursorItem(), 0, Region::infinite(), WindowPaintData{}, {}, {})) {
+            renderer->endFrame();
             return std::nullopt;
         }
     }

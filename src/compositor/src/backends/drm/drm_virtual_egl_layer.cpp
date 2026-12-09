@@ -81,8 +81,19 @@ std::optional<OutputLayerBeginFrameInfo> VirtualEglGbmLayer::beginFrame(OutputFr
     };
 }
 
+void VirtualEglGbmLayer::cancelFrame()
+{
+    m_gbmSwapchain->discard(m_currentSlot);
+    m_currentSlot.reset();
+    m_query.reset();
+}
+
 bool VirtualEglGbmLayer::endFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
 {
+    if (!m_eglBackend->openglContext()->makeCurrent()) {
+        cancelFrame();
+        return false;
+    }
     if (frame && m_query) {
         m_query->end();
         frame->addRenderTimeQuery(std::move(m_query));

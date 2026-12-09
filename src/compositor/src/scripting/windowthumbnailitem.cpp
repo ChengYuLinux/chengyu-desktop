@@ -149,6 +149,7 @@ void WindowThumbnailSource::update()
     }
     renderer->renderBackground(offscreenRenderTarget, offscreenViewport, offscreenRenderTarget.transformedRect());
     if (!renderer->renderItem(offscreenRenderTarget, offscreenViewport, m_handle->windowItem(), mask, Region::infinite(), WindowPaintData{}, {}, {})) {
+        renderer->endFrame();
         return;
     }
     renderer->endFrame();

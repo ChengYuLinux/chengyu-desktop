@@ -26,16 +26,18 @@ static GLenum closestGLType(QImage::Format format)
     }
 }
 
-static void grabTexture(GLTexture *texture, QImage *target)
+static bool grabTexture(GLFramebuffer *framebuffer, QImage *target)
 {
-    const QSize size = texture->size();
-    EglContext *context = EglContext::currentContext();
+    EglContext *context = framebuffer->context();
+    if (!context->makeCurrent()) {
+        return false;
+    }
 
-    texture->bind();
-    GLFramebuffer fbo(texture);
-    context->pushFramebuffer(&fbo);
+    const QSize size = framebuffer->size();
+    context->pushFramebuffer(framebuffer);
     context->glReadnPixels(0, 0, size.width(), size.height(), closestGLType(target->format()), GL_UNSIGNED_BYTE, target->sizeInBytes(), target->bits());
     context->popFramebuffer();
+    return true;
 }
 
 static inline Region scaleRegion(const Region &region, qreal scale, const Rect &bounds)

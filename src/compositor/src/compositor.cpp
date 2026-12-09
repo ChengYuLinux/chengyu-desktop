@@ -575,14 +575,24 @@ static bool prepareRendering(RenderView *view, LogicalOutput *logicalOutput, Bac
 
 static bool renderLayer(RenderView *view, LogicalOutput *logicalOutput, BackendOutput *backendOutput, const std::shared_ptr<OutputFrame> &frame, const Region &surfaceDamage)
 {
-    auto beginInfo = view->layer()->beginFrame(frame.get());
+    OutputLayer *layer = view->layer();
+    auto beginInfo = layer->beginFrame(frame.get());
     if (!beginInfo) {
+        layer->addDeviceRepaint(Region::infinite());
         return false;
     }
-    auto &[renderTarget, repaint] = beginInfo.value();
+    auto &[renderTarget, repaint] = *beginInfo;
     const Region bufferDamage = surfaceDamage.united(repaint).intersected(renderTarget.transformedRect());
-    view->paint(renderTarget, view->renderOffset(), bufferDamage);
-    return view->layer()->endFrame(bufferDamage, surfaceDamage, frame.get());
+    if (!view->paint(renderTarget, view->renderOffset(), bufferDamage)) {
+        layer->cancelFrame();
+        layer->addDeviceRepaint(Region::infinite());
+        return false;
+    }
+    if (!layer->endFrame(bufferDamage, surfaceDamage, frame.get())) {
+        layer->addDeviceRepaint(Region::infinite());
+        return false;
+    }
+    return true;
 }
 
 static OutputLayer *findLayer(std::span<OutputLayer *const> layers, OutputLayerType type)

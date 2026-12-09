@@ -69,6 +69,11 @@ std::optional<OutputLayerBeginFrameInfo> EglGbmLayer::beginFrame(OutputFrame *fr
                                     m_requiredAlphaBits);
 }
 
+void EglGbmLayer::cancelFrame()
+{
+    m_surface.cancelRendering();
+}
+
 bool EglGbmLayer::endFrame(const Region &renderedDeviceRegion, const Region &damagedDeviceRegion, OutputFrame *frame)
 {
     return m_surface.endRendering(damagedDeviceRegion, frame);

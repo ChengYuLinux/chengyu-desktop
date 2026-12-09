@@ -13,6 +13,7 @@
 #include "core/renderdevice.h"
 #include "core/syncobjtimeline.h"
 #include "opengl/eglcontext.h"
+#include "opengl/eglnativefence.h"
 #include "opengl/glutils.h"
 #include "utils/common.h"
 
@@ -164,6 +165,19 @@ void EglSwapchain::release(std::shared_ptr<EglSwapchainSlot> slot, FileDescripto
             m_slots[i]->m_age = 1;
         } else if (m_slots[i]->m_age > 0) {
             m_slots[i]->m_age++;
+        }
+    }
+}
+
+void EglSwapchain::discard(const std::shared_ptr<EglSwapchainSlot> &slot)
+{
+    slot->m_age = 0;
+    if (m_context->makeCurrent()) {
+        EGLNativeFence fence(m_context->displayObject());
+        if (fence.isValid()) {
+            slot->m_releasePoint->addReleaseFence(fence.takeFileDescriptor());
+        } else {
+            glFinish();
         }
     }
 }

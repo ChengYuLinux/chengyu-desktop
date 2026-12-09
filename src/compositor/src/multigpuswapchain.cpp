@@ -419,9 +419,16 @@ std::optional<MultiGpuSwapchain::Ret> MultiGpuSwapchain::copyRgbBuffer(GraphicsB
     if (!m_firstCopy) {
         return std::nullopt;
     }
+    EglContext *const previousContext = EglContext::currentContext();
     auto ret = m_firstCopy->copy(buffer, damage, std::move(sync), frame, releasePoint);
+    if (previousContext && !previousContext->makeCurrent()) {
+        return std::nullopt;
+    }
     if (m_secondCopy && ret) {
         ret = m_secondCopy->copy(ret->buffer, damage, std::move(ret->sync), frame, std::move(ret->releasePoint));
+        if (previousContext && !previousContext->makeCurrent()) {
+            return std::nullopt;
+        }
     }
     return ret;
 }
@@ -799,8 +806,7 @@ std::optional<MultiGpuSwapchain::Ret> EglMultiGpuCopy::copy(GraphicsBuffer *buff
     EglContext *previousContext = EglContext::currentContext();
     const auto restoreContext = qScopeGuard([previousContext]() {
         if (previousContext) {
-            // TODO make the calling code responsible for this?
-            // If this makeCurrent fails, things might crash :/
+            // copyRgbBuffer() checks the restore before using the result.
             (void)previousContext->makeCurrent();
         }
     });

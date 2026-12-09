@@ -34,7 +34,7 @@ std::optional<OutputLayerBeginFrameInfo> ScreencastLayer::beginFrame(OutputFrame
 {
     Q_ASSERT(m_buffer);
 
-    if (!m_buffer->context()->makeCurrent()) {
+    if (!m_buffer->valid() || !m_buffer->context()->makeCurrent()) {
         return std::nullopt;
     }
 

@@ -588,6 +588,9 @@ void EglContext::pushFramebuffer(GLFramebuffer *fbo)
 GLFramebuffer *EglContext::popFramebuffer()
 {
     const auto ret = m_fbos.pop();
+    if (currentContext() != this) {
+        return ret;
+    }
     if (const auto fbo = currentFramebuffer(); fbo != ret) {
         if (fbo) {
             glBindFramebuffer(GL_FRAMEBUFFER, fbo->handle());
