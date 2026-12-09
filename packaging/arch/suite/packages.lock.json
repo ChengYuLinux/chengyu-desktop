@@ -1114,7 +1114,7 @@
         "patches": [
           {
             "filename": "chengyu-require-xfixes-disconnect.patch",
-            "sha256": "8115e9253d638d32c43667dfa1e5ca10c5f5cf050220138bf27431ed9435501a"
+            "sha256": "f6634dcccbbee4cf40b48e287a1d30822538c4d45f30f7e613960b403158e3eb"
           }
         ],
         "required": [

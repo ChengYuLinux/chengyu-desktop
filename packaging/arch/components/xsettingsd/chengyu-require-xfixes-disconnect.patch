@@ -35,3 +35,21 @@
    }
  #endif
  
+@@ -118,6 +120,17 @@
+       return false;
+ 
+     windows_.push_back(win);
++  }
++
++  // The last application can disconnect while our connection still counts as
++  // a regular client. Setting the XFixes flag does not recheck idle exit.
++  // Once our selection is ready, close a regular client on the same init
++  // display so Xwayland rechecks its remaining clients itself.
++  XSync(display_, False);
++  if (Display* client = XOpenDisplay(DisplayString(display_))) {
++    XCloseDisplay(client);
++  } else {
++    fprintf(stderr, "%s: Unable to recheck Xwayland idle state\n", kProgName);
+   }
+ 
+   return true;

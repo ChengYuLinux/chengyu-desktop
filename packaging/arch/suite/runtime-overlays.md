@@ -17,7 +17,7 @@ GTK 的原版 Arch 归档提供已签名的包元数据和文件清单，新增�
 
 ## XWayland 的 XSettings
 
-X11 GTK 模块通过自身的 `QProcess` 启动 `/usr/lib/chengyu/xsettingsd`，并向这个子进程发送配置重载信号。私有守护进程使用锁定的 xsettingsd 1.0.4 源码。它在拥有 XSettings selection 的同一 X11 连接上设置并读取 XFixes 6 的 `Terminate` 模式。XWayland 可在最后一个普通 X11 客户端退出后关闭。再次启动时，新模块与新守护进程从同一用户配置恢复 GTK 主题。其他会话仍可使用系统的 `xsettingsd`。
+X11 GTK 模块通过自身的 `QProcess` 启动 `/usr/lib/chengyu/xsettingsd`，并向这个子进程发送配置重载信号。私有守护进程使用锁定的 xsettingsd 1.0.4 源码。它在拥有 XSettings selection 的同一 X11 连接上设置并读取 XFixes 6 的 `Terminate` 模式。取得 selection 后，守护进程在同一个初始化显示打开并关闭一次普通连接。若首个应用在守护进程完成初始化前就已退出，这次关闭会让 XWayland 按照自己的客户端列表重新检查空闲状态。再次启动时，新模块与新守护进程从同一用户配置恢复 GTK 主题。其他会话仍可使用系统的 `xsettingsd`。
 
 ## 配套桌面和输入法
 
