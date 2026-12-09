@@ -338,10 +338,15 @@ void Osd::schedulePreviewPlacement()
     }
 }
 
+static QSize naturalPreviewSize(const QQuickWindow *preview)
+{
+    return {preview->property("naturalWidth").toInt(), preview->property("naturalHeight").toInt()};
+}
+
 void Osd::requestPreviewPlacement()
 {
     auto *preview = static_cast<QQuickWindow *>(m_previewObject.get());
-    const QSize requestedSize = preview->size();
+    const QSize requestedSize = naturalPreviewSize(preview);
     if (requestedSize.isEmpty()) {
         return;
     }
@@ -374,12 +379,12 @@ void Osd::requestPreviewPlacement()
         if (areaSize.isEmpty()) {
             return;
         }
-        preview->setMaximumSize(areaSize);
+        preview->setProperty("previewMaximumSize", areaSize);
         if (generation != m_previewGeneration) {
             // Changing screen or size has already scheduled a new request.
             return;
         }
-        if (preview->size() != requestedSize.boundedTo(areaSize)) {
+        if (requestedSize != naturalPreviewSize(preview) || preview->size() != requestedSize.boundedTo(areaSize)) {
             schedulePreviewPlacement();
             return;
         }
