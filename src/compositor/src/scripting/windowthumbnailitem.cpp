@@ -84,21 +84,30 @@ std::shared_ptr<WindowThumbnailSource> WindowThumbnailSource::getOrCreate(QQuick
     const WindowThumbnailSourceKey key{window, handle};
 
     static std::map<WindowThumbnailSourceKey, std::weak_ptr<WindowThumbnailSource>> sources;
-    auto &source = sources[key];
-    if (!source.expired()) {
-        return source.lock();
+    if (auto source = sources[key].lock()) {
+        return source;
     }
 
-    auto s = std::make_shared<WindowThumbnailSource>(Compositor::self()->primaryDevice(), window, handle);
-    source = s;
+    auto source = std::shared_ptr<WindowThumbnailSource>(
+        new WindowThumbnailSource(Compositor::self()->primaryDevice(), window, handle),
+        [key](WindowThumbnailSource *source) {
+            const auto entry = sources.find(key);
+            if (entry != sources.end() && entry->second.expired()) {
+                sources.erase(entry);
+            }
+            delete source;
+        });
+    sources[key] = source;
 
-    QObject::connect(handle, &Window::destroyed, handle, [key]() {
-        sources.erase(key);
-    });
-    QObject::connect(window, &QQuickWindow::destroyed, handle, [key]() {
-        sources.erase(key);
-    });
-    return s;
+    const auto removeSource = [key, identity = source.get()]() {
+        const auto entry = sources.find(key);
+        if (entry != sources.end() && entry->second.lock().get() == identity) {
+            sources.erase(entry);
+        }
+    };
+    QObject::connect(handle, &Window::destroyed, source.get(), removeSource);
+    QObject::connect(window, &QQuickWindow::destroyed, source.get(), removeSource);
+    return source;
 }
 
 WindowThumbnailSource::Frame WindowThumbnailSource::acquire()
