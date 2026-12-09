@@ -683,26 +683,25 @@ QRectF AppletsLayout::desktopWidgetDropRect(const QPointF &position) const
 
 std::pair<QSizeF, QSizeF> AppletsLayout::desktopWidgetSizeBounds(const ItemContainer *item) const
 {
-    const auto minimumHint = layoutSizeHint(item, "minimumWidth", "minimumHeight").expandedTo(m_minimumItemSize);
-    const auto minimum = m_layoutManager->cellAlignedContainingSize(minimumHint);
+    const auto minimumHint = layoutSizeHint(item, "minimumWidth", "minimumHeight");
+    const auto minimum = m_layoutManager->cellAlignedContainingSize(minimumHint.expandedTo(m_minimumItemSize));
     const QVariant paddedMaximum = item->property("desktopWidgetMaximumSize");
     const QSizeF maximumHint = paddedMaximum.isValid() ? paddedMaximum.toSizeF() : layoutSizeHint(item, "maximumWidth", "maximumHeight");
 
-    // Desktop widget dimensions reserve whole cells. A finite maximum belongs
-    // to the cell containing it: a fixed 76 px widget still needs five 16 px
-    // cells. The last partial cell of the desktop itself is unavailable.
-    const auto maxAligned = [](qreal hint, qreal minimum, qreal extent, qreal cell) {
+    // Validate size hints against each other, then reserve enough whole cells
+    // for the applet and the desktop's minimum footprint.
+    const auto maxAligned = [](qreal hint, qreal minimumHint, qreal minimumFootprint, qreal extent, qreal cell) {
         const qreal available = std::floor(extent / cell) * cell;
         if (!std::isfinite(hint) || hint < 0) {
             return available;
         }
-        if (hint < minimum) {
+        if (hint < minimumHint) {
             return 0.0;
         }
-        return std::min(available, std::ceil(hint / cell) * cell);
+        return std::min(available, std::max(minimumFootprint, std::ceil(hint / cell) * cell));
     };
-    return {minimum, QSizeF(maxAligned(maximumHint.width(), minimumHint.width(), width(), cellWidth()),
-                           maxAligned(maximumHint.height(), minimumHint.height(), height(), cellHeight()))};
+    return {minimum, QSizeF(maxAligned(maximumHint.width(), minimumHint.width(), minimum.width(), width(), cellWidth()),
+                           maxAligned(maximumHint.height(), minimumHint.height(), minimum.height(), height(), cellHeight()))};
 }
 
 bool AppletsLayout::reserveDesktopWidgetFit(AppletContainer *item)
