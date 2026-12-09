@@ -315,7 +315,7 @@ private:
     QList<DesktopWidgetChange> m_desktopWidgetHistory;
     std::optional<DesktopWidgetChange> m_desktopWidgetGeometryChange;
     QPointer<Plasma::Applet> m_desktopWidgetBeingAdded;
-    QRectF m_desktopWidgetAdditionPlacement;
+    std::optional<QPointF> m_desktopWidgetAdditionDropPosition;
     QPointer<ItemContainer> m_selectedDesktopWidget;
 
     QSizeF m_minimumItemSize;

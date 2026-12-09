@@ -677,7 +677,8 @@ QRectF AppletsLayout::desktopWidgetDropRect(const QPointF &position) const
         return {};
     }
     const auto size = m_layoutManager->cellAlignedContainingSize(m_defaultItemSize.expandedTo(m_minimumItemSize));
-    return desktopWidgetPlacement(size, position, true);
+    const auto preferred = desktopWidgetPlacement(size, position, true);
+    return preferred.isEmpty() ? desktopWidgetPlacement(m_layoutManager->cellAlignedContainingSize(m_minimumItemSize), position, true) : preferred;
 }
 
 bool AppletsLayout::reserveDesktopWidgetFit(AppletContainer *item)
@@ -763,8 +764,8 @@ bool AppletsLayout::addDesktopWidget(const QString &pluginId, const QPointF &pos
     });
     const auto preferredSize = m_layoutManager->cellAlignedContainingSize(m_defaultItemSize.expandedTo(m_minimumItemSize));
     auto placement = desktopWidgetPlacement(preferredSize, position, placedByDrop);
-    if (placement.isEmpty() && !placedByDrop) {
-        placement = desktopWidgetPlacement(m_layoutManager->cellAlignedContainingSize(m_minimumItemSize), position, false);
+    if (placement.isEmpty()) {
+        placement = desktopWidgetPlacement(m_layoutManager->cellAlignedContainingSize(m_minimumItemSize), position, placedByDrop);
     }
     if (placement.isEmpty()) {
         return false;
@@ -780,7 +781,7 @@ bool AppletsLayout::addDesktopWidget(const QString &pluginId, const QPointF &pos
     auto *const pendingIdentity = applet.get();
     const QPointer pending(pendingIdentity);
     m_desktopWidgetBeingAdded = pending;
-    m_desktopWidgetAdditionPlacement = placement;
+    m_desktopWidgetAdditionDropPosition = placedByDrop ? std::optional(position) : std::nullopt;
     auto &state = m_desktopWidgetSnapshot[pending];
     state.applet = pending;
     state.added = true;
@@ -791,7 +792,7 @@ bool AppletsLayout::addDesktopWidget(const QString &pluginId, const QPointF &pos
     const auto clearAddition = qScopeGuard([&] {
         if (self) {
             self->m_desktopWidgetBeingAdded.clear();
-            self->m_desktopWidgetAdditionPlacement = {};
+            self->m_desktopWidgetAdditionDropPosition.reset();
             if (!keep) {
                 self->m_desktopWidgetSnapshot.remove(pendingIdentity);
                 // Detach the rejected item before destroy() changes its
@@ -841,7 +842,7 @@ bool AppletsLayout::addDesktopWidget(const QString &pluginId, const QPointF &pos
     if (!pending || !canAdd() || !item || !m_desktopWidgetSnapshot.contains(pending)) {
         return false;
     }
-    Q_EMIT target->appletCreated(pending, placement);
+    Q_EMIT target->appletCreated(pending, QRectF(item->position(), item->size()));
     if (!pending || !canAdd() || !item || !m_desktopWidgetSnapshot.contains(pending)) {
         return false;
     }
@@ -1639,31 +1640,50 @@ void AppletsLayout::appletAdded(Plasma::Applet *applet)
         if (!m_desktopWidgetEditing || !m_desktopWidgetSnapshot.contains(applet)) {
             return;
         }
-        const auto minimum = layoutSizeHint(container, "minimumWidth", "minimumHeight").expandedTo(m_minimumItemSize);
-        const auto placement = m_desktopWidgetAdditionPlacement;
-        // The library reserves a default rectangle before the applet's size hints
-        // are available. Try the initialized size at that same grid position.
-        const auto preferred = container->initialSize().expandedTo(layoutSizeHint(container, "preferredWidth", "preferredHeight"));
-        if (std::isfinite(preferred.width()) && std::isfinite(preferred.height())
-            && (preferred.width() > minimum.width() || preferred.height() > minimum.height())) {
-            const auto preferredSize = m_layoutManager->cellAlignedContainingSize(preferred.expandedTo(minimum));
-            const QRectF preferredPlacement(placement.topLeft(), preferredSize);
-            if (m_layoutManager->isRectAvailable(preferredPlacement)) {
-                container->setPosition(preferredPlacement.topLeft());
-                container->setSize(preferredSize);
-                if (m_layoutManager->assignSpace(container, preferredPlacement)) {
-                    if (container) {
-                        container->cancelPendingSizeHintAdjustment();
-                    }
-                    return;
-                }
-            }
+        // Size hints are known only after the applet has been initialized.
+        // Round maximum dimensions down and minimum dimensions up to cells.
+        const auto minimum = m_layoutManager->cellAlignedContainingSize(
+            layoutSizeHint(container, "minimumWidth", "minimumHeight").expandedTo(m_minimumItemSize));
+        const auto maximumHint = layoutSizeHint(container, "maximumWidth", "maximumHeight");
+        const auto maxAligned = [](qreal hint, qreal extent, qreal cell) {
+            const qreal limit = std::isfinite(hint) && hint >= 0 ? std::min(hint, extent) : extent;
+            return std::floor(limit / cell) * cell;
+        };
+        const QSizeF maximum(maxAligned(maximumHint.width(), width(), cellWidth()),
+                             maxAligned(maximumHint.height(), height(), cellHeight()));
+        if (minimum.width() > maximum.width() || minimum.height() > maximum.height()) {
+            return;
         }
-        const auto size = m_layoutManager->cellAlignedContainingSize(placement.size().expandedTo(minimum));
-        container->setPosition(placement.topLeft());
-        container->setSize(size);
-        if (placement.size() != size || !m_layoutManager->assignSpace(container, placement)) {
-            m_layoutManager->positionItemAndAssign(container);
+        const auto align = [&](const QSizeF &size) {
+            return m_layoutManager->cellAlignedContainingSize(size.expandedTo(minimum).boundedTo(maximum));
+        };
+
+        const QSizeF preferredHint = layoutSizeHint(container, "preferredWidth", "preferredHeight");
+        const QSizeF initial = container->initialSize();
+        const QSizeF preferred(std::isfinite(preferredHint.width()) && preferredHint.width() > 0 ? preferredHint.width() : initial.width(),
+                               std::isfinite(preferredHint.height()) && preferredHint.height() > 0 ? preferredHint.height() : initial.height());
+        const auto dropPosition = m_desktopWidgetAdditionDropPosition;
+        for (const auto &size : {align(preferred), align(m_defaultItemSize), minimum}) {
+            // Re-evaluate the grid position for the actual size, including
+            // the right-hand edge for RTL and the pointer anchor for a drop.
+            const auto placement = desktopWidgetPlacement(size, dropPosition.value_or(QPointF()), dropPosition.has_value());
+            if (placement.isEmpty()) {
+                continue;
+            }
+            container->setPosition(placement.topLeft());
+            if (!container) {
+                return;
+            }
+            container->setSize(size);
+            if (container && m_layoutManager->assignSpace(container, placement)) {
+                if (container) {
+                    container->cancelPendingSizeHintAdjustment();
+                }
+                return;
+            }
+            if (!container) {
+                return;
+            }
         }
         return;
     }
