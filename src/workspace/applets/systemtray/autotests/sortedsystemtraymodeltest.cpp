@@ -348,6 +348,7 @@ void SortedSystemTrayModelTest::testManualOrderItemIdReads()
         QObject editor;
         const QStringList order = MockTrayModel::reverseOrder(count);
         proxy.previewOrder(&editor, order);
+        QVERIFY(proxy.index(0, 0).isValid());
         // Measure the sort itself. Reading proxy rows for the assertion below
         // would also read ItemId, so do it after taking the count.
         const int reads = source.takeItemIdReads();

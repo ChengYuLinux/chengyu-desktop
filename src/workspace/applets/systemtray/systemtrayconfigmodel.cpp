@@ -183,11 +183,30 @@ void SystemTrayConfigModel::move(int from, int to)
         return;
     }
 
+    auto proposedRows = m_rows;
+    proposedRows.move(from, to);
+    const auto [order, keptFallbackDuplicates] = mergedOrder(proposedRows);
+    if (keptFallbackDuplicates) {
+        SystemTrayItemOrder proposedOrder;
+        proposedOrder.setOrder(order);
+        const auto ranks = proposedOrder.rankRows(m_sourceModel);
+        auto roundTrip = proposedRows;
+        std::sort(roundTrip.begin(), roundTrip.end(), [&ranks](const auto &left, const auto &right) {
+            const int comparison = SortedSystemTrayModel::compare(left, right, ranks.values);
+            return comparison == 0 ? left.row() < right.row() : comparison < 0;
+        });
+        if (roundTrip != proposedRows) {
+            // The saved ID list cannot represent this drop without moving
+            // a fallback occurrence. Keep the current order and preview.
+            return;
+        }
+    }
+
     beginMoveRows(QModelIndex(), from, from, QModelIndex(), to > from ? to + 1 : to);
-    m_rows.move(from, to);
+    m_rows = std::move(proposedRows);
     endMoveRows();
 
-    setOrder(mergedOrder());
+    setOrder(order);
 }
 
 QList<QPersistentModelIndex> SystemTrayConfigModel::sortedEntries(int excludeFirst, int excludeLast) const
@@ -268,12 +287,12 @@ void SystemTrayConfigModel::applyRows(const QList<QPersistentModelIndex> &rows)
     }
 }
 
-QStringList SystemTrayConfigModel::mergedOrder() const
+std::pair<QStringList, bool> SystemTrayConfigModel::mergedOrder(const QList<QPersistentModelIndex> &rows) const
 {
     QStringList ids;
     QHash<QString, int> lastSourceRow;
     QSet<QString> fallbackDuplicates;
-    for (const QPersistentModelIndex &row : m_rows) {
+    for (const QPersistentModelIndex &row : rows) {
         const QString id = row.data(s_itemIdRole).toString();
         if (lastSourceRow.value(id, -1) > row.row()) {
             fallbackDuplicates.insert(id);
@@ -286,9 +305,9 @@ QStringList SystemTrayConfigModel::mergedOrder() const
     // in fallback order when promoting them would reverse visible duplicates.
     const auto ranks = fallbackDuplicates.isEmpty() ? SystemTrayItemOrder::SourceRanks{} : m_itemOrder.rankRows(m_sourceModel);
     QStringList shown;
-    for (int row = 0; row < m_rows.size(); ++row) {
+    for (int row = 0; row < rows.size(); ++row) {
         const QString &id = ids.at(row);
-        if (!fallbackDuplicates.contains(id) || ranks.values.value(m_rows.at(row).row(), -1) >= 0) {
+        if (!fallbackDuplicates.contains(id) || ranks.values.value(rows.at(row).row(), -1) >= 0) {
             shown.append(id);
         }
     }
@@ -312,7 +331,7 @@ QStringList SystemTrayConfigModel::mergedOrder() const
         order.append(*next++);
     }
 
-    return order;
+    return {order, !fallbackDuplicates.isEmpty()};
 }
 
 #include "moc_systemtrayconfigmodel.cpp"

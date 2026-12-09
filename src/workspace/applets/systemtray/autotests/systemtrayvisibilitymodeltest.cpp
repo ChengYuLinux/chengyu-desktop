@@ -88,6 +88,14 @@ void SystemTrayVisibilityModelTest::testQuickObjectsSurvivePreview()
             InstanceProbe { id: activeInstances; model: root.activeModel }
             InstanceProbe { id: hiddenInstances; model: root.hiddenModel }
 
+            function mappedIndex() {
+                let index = hiddenGrid.model.index(0, 0);
+                while (index.valid && index.model.hasOwnProperty("mapToSource")) {
+                    index = index.model.mapToSource(index);
+                }
+                return index;
+            }
+
             function snapshot() {
                 activeGrid.forceLayout();
                 hiddenGrid.forceLayout();
@@ -134,6 +142,12 @@ void SystemTrayVisibilityModelTest::testQuickObjectsSurvivePreview()
         QCOMPARE(state.at(1).at(0).toList().at(0).toString(), hiddenFirst);
     };
     assertIds(initial, u"A"_s, u"C"_s);
+    const auto mappedIndex = [&root]() {
+        QVariant index;
+        QMetaObject::invokeMethod(root.get(), "mappedIndex", Q_RETURN_ARG(QVariant, index));
+        return index.value<QModelIndex>();
+    };
+    QCOMPARE(mappedIndex(), source.index(2, 0));
 
     QSignalSpy activeMoves(&active, &QAbstractItemModel::rowsMoved);
     QSignalSpy hiddenMoves(&hidden, &QAbstractItemModel::rowsMoved);
@@ -153,13 +167,17 @@ void SystemTrayVisibilityModelTest::testQuickObjectsSurvivePreview()
     QTRY_COMPARE(snapshot(), reversed);
     QCOMPARE(activeMoves.count(), 1);
     QCOMPARE(hiddenMoves.count(), 1);
+    QCOMPARE(mappedIndex(), source.index(3, 0));
 
     sorted.clearOrderPreview(&editor);
     QTRY_COMPARE(snapshot(), initial);
 
     active.setMembershipFrozen(true);
     hidden.setMembershipFrozen(true);
+    QSignalSpy activeChanges(&active, &QAbstractItemModel::dataChanged);
     source.setStatus(0, Plasma::Types::PassiveStatus);
+    QCOMPARE(activeChanges.count(), 1);
+    QCOMPARE(activeChanges.first().at(2).value<QList<int>>(), QList<int>{static_cast<int>(BaseModel::BaseRole::EffectiveStatus)});
     QCOMPARE(snapshot(), initial);
     sorted.previewOrder(&editor, reverseOrder);
     QTRY_COMPARE(snapshot(), reversed);

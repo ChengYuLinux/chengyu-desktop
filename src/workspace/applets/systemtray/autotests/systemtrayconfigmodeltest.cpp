@@ -41,6 +41,7 @@ private Q_SLOTS:
     void testUnrankedDuplicateAfterRemoval();
     void testUnrelatedMoveKeepsDuplicateOrder_data();
     void testUnrelatedMoveKeepsDuplicateOrder();
+    void testRejectUnrepresentableDuplicateDrop();
     void testManualOrderItemIdReads();
 };
 
@@ -463,6 +464,36 @@ void SystemTrayConfigModelTest::testUnrelatedMoveKeepsDuplicateOrder()
     preview.setSourceModel(&source);
     preview.previewOrder(&model, model.order());
     QCOMPARE(names(preview), QStringList{u"Other"_s} + duplicates);
+}
+
+void SystemTrayConfigModelTest::testRejectUnrepresentableDuplicateDrop()
+{
+    MockTrayModel source({
+        {u"dup"_s, u"ApplicationStatus"_s, u"Zulu"_s},
+        {u"dup"_s, u"ApplicationStatus"_s, u"Zebra"_s},
+        {u"dup"_s, u"ApplicationStatus"_s, u"Alpha"_s},
+        {u"other"_s, u"ApplicationStatus"_s, u"Other"_s},
+    });
+    SystemTrayConfigModel model;
+    model.setSourceModel(&source);
+    model.setGroupedByCategory(false);
+    model.setOrder({u"dup"_s});
+    const QStringList before{u"Zulu"_s, u"Alpha"_s, u"Other"_s, u"Zebra"_s};
+    QCOMPARE(names(model), before);
+
+    QSignalSpy moves(&model, &QAbstractItemModel::rowsMoved);
+    QSignalSpy edits(&model, &SystemTrayConfigModel::orderChanged);
+    model.move(2, 3);
+    QCOMPARE(names(model), before);
+    QCOMPARE(model.order(), QStringList{u"dup"_s});
+    QCOMPARE(moves.count(), 0);
+    QCOMPARE(edits.count(), 0);
+
+    model.move(2, 1);
+    QCOMPARE(names(model), (QStringList{u"Zulu"_s, u"Other"_s, u"Alpha"_s, u"Zebra"_s}));
+    QCOMPARE(model.order(), (QStringList{u"dup"_s, u"other"_s}));
+    QCOMPARE(moves.count(), 1);
+    QCOMPARE(edits.count(), 1);
 }
 
 void SystemTrayConfigModelTest::testManualOrderItemIdReads()

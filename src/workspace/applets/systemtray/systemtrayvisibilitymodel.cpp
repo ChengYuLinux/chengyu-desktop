@@ -77,12 +77,17 @@ int SystemTrayVisibilityModel::rowCount(const QModelIndex &parent) const
     return parent.isValid() ? 0 : m_rows.size();
 }
 
-QVariant SystemTrayVisibilityModel::data(const QModelIndex &index, int role) const
+QModelIndex SystemTrayVisibilityModel::mapToSource(const QModelIndex &index) const
 {
     if (!checkIndex(index, CheckIndexOption::IndexIsValid | CheckIndexOption::ParentIsInvalid)) {
         return {};
     }
-    return m_rows.at(index.row()).data(role);
+    return m_rows.at(index.row());
+}
+
+QVariant SystemTrayVisibilityModel::data(const QModelIndex &index, int role) const
+{
+    return mapToSource(index).data(role);
 }
 
 QHash<int, QByteArray> SystemTrayVisibilityModel::roleNames() const
@@ -141,3 +146,5 @@ void SystemTrayVisibilityModel::synchronize(int insertedFirst, int insertedLast)
         }
     }
 }
+
+#include "moc_systemtrayvisibilitymodel.cpp"

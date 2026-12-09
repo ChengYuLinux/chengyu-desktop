@@ -50,7 +50,7 @@ PlasmaComponents3.ScrollView {
 
         pixelAligned: true
 
-        readonly property int itemCount: model.count
+        readonly property int itemCount: hiddenTasks.count
 
         model: root.hiddenModel
         delegate: ItemLoader {

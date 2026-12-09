@@ -12,6 +12,7 @@
 #include <QPersistentModelIndex>
 #include <QPointer>
 #include <qqmlregistration.h>
+#include <utility>
 
 class SystemTrayConfigModel : public QAbstractListModel
 {
@@ -51,7 +52,7 @@ private:
     QList<QPersistentModelIndex> buildRows(int excludeFirst = -1, int excludeLast = -1) const;
     void update(int excludeFirst = -1, int excludeLast = -1);
     void applyRows(const QList<QPersistentModelIndex> &rows);
-    QStringList mergedOrder() const;
+    std::pair<QStringList, bool> mergedOrder(const QList<QPersistentModelIndex> &rows) const;
 
     QPointer<QAbstractItemModel> m_sourceModel;
     QList<QPersistentModelIndex> m_rows;

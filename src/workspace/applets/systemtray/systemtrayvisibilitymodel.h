@@ -9,10 +9,13 @@
 
 class SystemTrayVisibilityModel : public QAbstractListModel
 {
+    Q_OBJECT
+
 public:
     SystemTrayVisibilityModel(QAbstractItemModel *source, int status, QObject *parent = nullptr);
 
     void setMembershipFrozen(bool frozen);
+    Q_INVOKABLE QModelIndex mapToSource(const QModelIndex &index) const;
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
