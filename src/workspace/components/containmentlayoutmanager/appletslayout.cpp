@@ -1641,6 +1641,24 @@ void AppletsLayout::appletAdded(Plasma::Applet *applet)
         }
         const auto minimum = layoutSizeHint(container, "minimumWidth", "minimumHeight").expandedTo(m_minimumItemSize);
         const auto placement = m_desktopWidgetAdditionPlacement;
+        // The library reserves a default rectangle before the applet's size hints
+        // are available. Try the initialized size at that same grid position.
+        const auto preferred = container->initialSize().expandedTo(layoutSizeHint(container, "preferredWidth", "preferredHeight"));
+        if (std::isfinite(preferred.width()) && std::isfinite(preferred.height())
+            && (preferred.width() > minimum.width() || preferred.height() > minimum.height())) {
+            const auto preferredSize = m_layoutManager->cellAlignedContainingSize(preferred.expandedTo(minimum));
+            const QRectF preferredPlacement(placement.topLeft(), preferredSize);
+            if (m_layoutManager->isRectAvailable(preferredPlacement)) {
+                container->setPosition(preferredPlacement.topLeft());
+                container->setSize(preferredSize);
+                if (m_layoutManager->assignSpace(container, preferredPlacement)) {
+                    if (container) {
+                        container->cancelPendingSizeHintAdjustment();
+                    }
+                    return;
+                }
+            }
+        }
         const auto size = m_layoutManager->cellAlignedContainingSize(placement.size().expandedTo(minimum));
         container->setPosition(placement.topLeft());
         container->setSize(size);
