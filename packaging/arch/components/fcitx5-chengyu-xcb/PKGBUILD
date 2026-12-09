@@ -1,0 +1,33 @@
+pkgname=fcitx5-chengyu-xcb
+pkgver=5.1.25
+pkgrel=1
+pkgdesc='Fcitx 5 XCB addon for the Chengyu Wayland session'
+arch=(x86_64)
+url=https://github.com/fcitx/fcitx5
+license=(LGPL-2.1-or-later)
+depends=("fcitx5=$pkgver" libxcb libxkbcommon libxkbcommon-x11 libxkbfile xcb-util xcb-util-keysyms xcb-util-wm)
+makedepends=(cairo extra-cmake-modules gettext iso-codes ninja nlohmann-json
+             plasma-wayland-protocols wayland-protocols xcb-imdkit xkeyboard-config yoga)
+options=(!debug)
+source=("fcitx5-$pkgver.tar.gz::https://github.com/fcitx/fcitx5/archive/refs/tags/$pkgver.tar.gz"
+        chengyu-defer-xcb.patch)
+sha256sums=('b23ee86542c6edb85d6a90036d93501d16c6d9ebd5d84e9b72b8be72cca12c05' '16396ddc8c1b2c3a055a5806e1171c763e78b795490bbd1f6e0153edf38080ac')
+
+prepare() {
+    patch -d "fcitx5-$pkgver" -Np1 -i "$srcdir/chengyu-defer-xcb.patch"
+}
+
+build() {
+    CFLAGS="$CFLAGS -march=x86-64 -mtune=generic" \
+    CXXFLAGS="$CXXFLAGS -march=x86-64 -mtune=generic" \
+    cmake -S "fcitx5-$pkgver" -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_SKIP_RPATH=ON \
+        -DENABLE_TEST=OFF -DENABLE_TESTING_ADDONS=OFF -DENABLE_ENCHANT=OFF \
+        -DENABLE_EMOJI=OFF -DBUILD_SPELL_DICT=OFF -DEVENT_LOOP_BACKEND=systemd \
+        -DUSE_SYSTEM_YOGA=ON
+    cmake --build build --target xcb --parallel "${CHENGYU_JOBS:-4}"
+}
+
+package() {
+    install -Dm755 build/bin/libxcb.so "$pkgdir/opt/chengyu-desktop/lib/fcitx5/libxcb.so"
+}

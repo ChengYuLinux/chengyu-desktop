@@ -41,9 +41,8 @@ def digest(path):
 
 
 def read_component(inputs, record, keyring, revoked):
-    path = inputs / record["filename"]
-    if digest(path) != record["sha256"]:
-        raise ValueError(f"{path.name}: checksum differs from lock")
+    path = input_file(inputs, record)
+    check_digest(path, record)
     signature = path.with_name(path.name + ".sig")
     result = subprocess.run(
         ["gpgv", "--status-fd", "1", "--keyring", str(keyring), str(signature), str(path)],
@@ -71,7 +70,8 @@ def read_component(inputs, record, keyring, revoked):
                     raise ValueError(f"{path.name}: review the package install script before bundling")
             if not entry.isdir() and entry.name not in PACKAGE_METADATA:
                 files.add(str(name))
-    if metadata["pkgname"] != [record["name"]] or metadata["pkgver"] != [record["version"]]:
+    if (metadata["pkgname"] != [record["name"]] or metadata["pkgver"] != [record["version"]]
+            or metadata["arch"] not in (["x86_64"], ["any"])):
         raise ValueError(f"{path.name}: package identity differs from lock")
     return Component(path, record, metadata, files)
 
@@ -122,6 +122,111 @@ def app_files(stage, stock):
         if re.search(r"\((?:RPATH|RUNPATH)\)", dynamic):
             raise ValueError(f"{path}: contains a build-time library search path")
     return (stock | stage_files) - exports, exports | (stock & stage_files)
+
+
+def input_file(directory, record):
+    name = record["filename"]
+    if Path(name).name != name:
+        raise ValueError(f"expected an input basename: {name}")
+    return directory / name
+
+
+def check_digest(path, record):
+    if digest(path) != record["sha256"]:
+        raise ValueError(f"{path}: checksum differs from lock")
+
+
+def prepare_source(record, cache, destination):
+    cached = input_file(cache, record)
+    if not cached.exists():
+        with tempfile.TemporaryDirectory(dir=cache, prefix=".download-") as directory:
+            download = Path(directory) / cached.name
+            subprocess.run(["curl", "-fLsS", "--proto", "=https", "--proto-redir", "=https",
+                            "-o", str(download), record["url"]], check=True)
+            check_digest(download, record)
+            download.replace(cached)
+    local = destination / cached.name
+    shutil.copyfile(cached, local)
+    check_digest(local, record)
+
+
+def stage_runtime_backports(data, cache, work, claims, external):
+    """Build from the locked source and merge the resulting stages against stock ownership."""
+    source_inputs = work / "source-inputs"
+    source_inputs.mkdir()
+    cache.mkdir(parents=True, exist_ok=True)
+    sources = {record["name"]: record for record in data["components"]}
+    for record in sources.values():
+        prepare_source(record, cache, source_inputs)
+        if patch := record.get("patch"):
+            source = input_file(LOCK.parent.parent / "components" / record["name"], patch)
+            target = source_inputs / source.name
+            shutil.copyfile(source, target)
+            check_digest(target, patch)
+    stages = work / "runtime-components"
+    with (work / "runtime-sources.log").open("w") as log:
+        try:
+            subprocess.run(
+                ["bash", str(LOCK.with_name("stage-kde-backports.sh")), str(work / "source-build"),
+                 str(source_inputs), str(stages), sources["kdeplasma-addons"]["filename"],
+                 sources["plasma-keyboard"]["filename"], sources["kemoji"]["filename"],
+                 sources["kde-gtk-config"]["filename"], sources["kde-gtk-config"]["patch"]["filename"]],
+                check=True, stdout=log, stderr=subprocess.STDOUT,
+            )
+        except subprocess.CalledProcessError:
+            print(Path(log.name).read_text(), file=sys.stderr)
+            raise
+    return merge_runtime_backports(data, stages, work / "stage-runtime", claims, external)
+
+
+def merge_runtime_backports(data, stages, destination, claims, external):
+    additions = {}
+    removed = set()
+    provenance = []
+    for record in data["components"]:
+        owner = record["name"]
+        stage = stages / owner
+        files, _ = app_files(stage, set())
+        missing = set(record["required"]) - files
+        if missing:
+            raise ValueError(f"{owner}: missing built paths {sorted(missing)}")
+        stock = {path for path, name in claims.items() if name == owner}
+        obsolete = stock - files if record.get("replace") else set(record.get("remove", []))
+        if obsolete - stock or obsolete & files:
+            raise ValueError(f"{owner}: invalid removal list")
+        if record.get("preserve_stock") and stock - files:
+            raise ValueError(f"{owner}: missing stock paths {sorted(stock - files)}")
+        for name in sorted(files):
+            if not name.startswith("usr/") or any(char in name for char in "*?[]"):
+                raise ValueError(f"{owner}: unsupported runtime path {name}")
+            if name in additions or claims.get(name, owner) != owner:
+                raise ValueError(f"{owner}: conflicting runtime path {name}")
+            path = stage / name
+            if path.is_symlink() and not path.resolve().is_relative_to(stage):
+                raise ValueError(f"{owner}: symbolic link leaves its stage: {name}")
+            additions[name] = path
+        removed.update(obsolete)
+        provenance.append({**record, "files": sorted(files), "removed": sorted(obsolete)})
+    metadata = "usr/share/chengyu/suite/runtime-kde-backports.json"
+    final_paths = (claims.keys() - removed) | additions.keys()
+    if metadata in final_paths:
+        raise ValueError(f"runtime provenance path already exists: {metadata}")
+    final_paths.add(metadata)
+    directories = {str(parent) for path in final_paths for parent in PurePosixPath(path).parents}
+    conflicts = directories & final_paths
+    if conflicts:
+        raise ValueError(f"runtime paths are also directories: {sorted(conflicts)}")
+    for path, source in additions.items():
+        target = destination / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target, follow_symlinks=False)
+    target = destination / metadata
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({"components": provenance, "depends": data["depends"],
+                                  "external_inputs": [item.origin for item in external]}, indent=2) + "\n")
+    installed = additions.keys() | {metadata}
+    excluded = removed | (claims.keys() & additions.keys())
+    return destination, installed, excluded
 
 
 def array(name, elements):
@@ -192,9 +297,11 @@ def main():
     parser.add_argument("--stages", type=Path, required=True, help="isolated CMake install trees")
     parser.add_argument("--apps", type=Path, required=True, help="ChengYuLinux source checkouts for the staged builds")
     parser.add_argument("--output", type=Path, required=True, help="directory for the package files and build logs")
+    parser.add_argument("--source-cache", type=Path, help="cache for locked source archives (default: INPUTS/sources)")
     args = parser.parse_args()
     lock = json.loads(LOCK.read_text())
     inputs, stages, output = (path.resolve() for path in (args.inputs, args.stages, args.output))
+    source_cache = args.source_cache.resolve() if args.source_cache else inputs / "sources"
     output.mkdir(parents=True, exist_ok=True)
     claims = {}
     planned = []
@@ -206,25 +313,46 @@ def main():
     with tempfile.TemporaryDirectory(prefix="chengyu-suite-") as temporary:
         work = Path(temporary)
         keyring = work / "archlinux.gpg"
-        subprocess.run(["gpg", "--batch", "--no-options", "--dearmor", "--output", str(keyring),
+        subprocess.run(["gpg", "--batch", "--no-options", "--homedir", str(work), "--dearmor", "--output", str(keyring),
                         str(ARCH_KEYRING / "archlinux.gpg")], check=True)
         revoked = [
             line.upper() for line in (ARCH_KEYRING / "archlinux-revoked").read_text().splitlines()
             if re.fullmatch(r"[a-fA-F0-9]{8,64}", line)
         ]
-        records = lock["runtime"] + list(lock["applications"].values())
+        backports = lock.get("runtime_backports")
+        external_records = backports["external_inputs"] if backports else []
+        records = lock["runtime"] + list(lock["applications"].values()) + external_records
         with ThreadPoolExecutor(max_workers=6) as pool:
             components = list(pool.map(lambda record: read_component(inputs, record, keyring, revoked), records))
         n_runtime = len(lock["runtime"])
+        n_bundled = n_runtime + len(lock["applications"])
         runtime = components[:n_runtime]
+        external = components[n_bundled:]
         for component in runtime:
             for name in component.files:
                 if name in claims:
                     raise ValueError(f"{name}: claimed by {claims[name]} and {component.origin['name']}")
                 claims[name] = component.origin["name"]
         runtime_release = f'{lock["runtime_version"]}-{lock["runtime_pkgrel"]}'
-        planned.append(("chengyu-runtime", runtime_release, runtime, None, set(), [lock["desktop"]]))
-        for component in components[n_runtime:]:
+        runtime_stage = None
+        runtime_excluded = set()
+        runtime_requires = [lock["desktop"]]
+        if backports:
+            external_versions = {item.origin["name"]: [item.origin["version"]] for item in external}
+            if external_versions.keys() & {item.origin["name"] for item in components[:n_bundled]}:
+                raise ValueError("external runtime inputs must be unbundled Arch packages")
+            for requirement in backports["depends"]:
+                if not satisfied_by(requirement, external_versions):
+                    raise ValueError(f"no locked external runtime input satisfies {requirement}")
+            runtime_stage, installed, runtime_excluded = stage_runtime_backports(
+                backports, source_cache, work, claims, external,
+            )
+            for path in runtime_excluded:
+                del claims[path]
+            claims.update(dict.fromkeys(installed, "chengyu-runtime"))
+            runtime_requires.extend(backports["depends"])
+        planned.append(("chengyu-runtime", runtime_release, runtime, runtime_stage, runtime_excluded, runtime_requires))
+        for component in components[n_runtime:n_bundled]:
             app = component.origin["name"]
             stage = work / ("stage-" + app)
             shutil.copytree(stages / app, stage, symlinks=True)
@@ -244,6 +372,13 @@ def main():
             package_version = f"{upstream_version}-{component.origin['pkgrel']}"
             planned.append(("chengyu-" + app, package_version, [component], stage, excluded,
                             ["chengyu-runtime=" + lock["runtime_version"]]))
+
+        for component in external:
+            conflicts = component.files & claims.keys()
+            if conflicts:
+                raise ValueError(f"{component.origin['name']}: external package paths conflict with the suite: {sorted(conflicts)}")
+        if backports:
+            shutil.copyfile(work / "runtime-sources.log", output / "runtime-sources.log")
 
         for item in planned:
             name, version = item[:2]

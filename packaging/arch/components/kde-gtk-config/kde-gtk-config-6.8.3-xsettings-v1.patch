@@ -1,0 +1,974 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 08f149671c5396ae9dd63499b014459687971481..8d51e06db5b2c4991fd176bff5db94fcc7f0edc8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -55,6 +55,7 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/config.h.cmake kded/config.h)
+ 
+ add_subdirectory(gtk3proxies)
+ add_subdirectory(kded)
++add_subdirectory(kded-xsettingsd)
+ add_subdirectory(kconf_update)
+ add_subdirectory(color-reload-module)
+ add_subdirectory(window-decorations-reload-module)
+diff --git a/kded-xsettingsd/CMakeLists.txt b/kded-xsettingsd/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..a7ba4c9e44ae5f1b898a508f31bafa56fce2ba75
+--- /dev/null
++++ b/kded-xsettingsd/CMakeLists.txt
+@@ -0,0 +1,46 @@
++# SPDX-FileCopyrightText: 2026 David Edmundson <kde@davidedmundson.co.uk>
++# SPDX-FileCopyrightText: 2026 Artem Grinev <agrinev98@gmail.com>
++# SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++
++add_library(gtkconfig_xsettings MODULE)
++
++target_sources(gtkconfig_xsettings
++  PRIVATE
++    gtkconfig-xsettings.cpp
++    ../kded/configvalueprovider.cpp
++    ../kded/config_editor/xsettings.cpp
++    ../kded/config_editor/settings_ini.cpp
++    ../kded/config_editor/utils.cpp
++)
++
++target_compile_definitions(gtkconfig_xsettings
++  PUBLIC
++    -DQT_NO_SIGNALS_SLOTS_KEYWORDS
++)
++
++target_link_libraries(gtkconfig_xsettings
++  PRIVATE
++    KWinBridge
++  PUBLIC
++    Qt::DBus
++    PkgConfig::GIO
++    PkgConfig::GObject
++)
++
++target_link_libraries(gtkconfig_xsettings
++  PUBLIC
++    Qt::Svg
++    KF6::ColorScheme
++    KF6::CoreAddons
++    KF6::ConfigCore
++    KF6::DBusAddons
++    KF6::GuiAddons
++    PkgConfig::GTK+3
++)
++
++target_include_directories(gtkconfig_xsettings
++  PRIVATE
++    ../kded
++)
++
++install(TARGETS gtkconfig_xsettings DESTINATION ${KDE_INSTALL_PLUGINDIR}/kf6/kded-x11)
+diff --git a/kded-xsettingsd/gtkconfig-xsettings.cpp b/kded-xsettingsd/gtkconfig-xsettings.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b0b0f55e0b74c4baaa6d6b5d51f42d118dbec613
+--- /dev/null
++++ b/kded-xsettingsd/gtkconfig-xsettings.cpp
+@@ -0,0 +1,261 @@
++/*
++ * SPDX-FileCopyrightText: 2026 David Edmundson <kde@davidedmundson.co.uk>
++ * SPDX-FileCopyrightText: 2026 Artem Grinev <agrinev98@gmail.com>
++ *
++ * SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++ */
++
++/*
++ * XSettings-focused kded plugin. Contains only XSettings and xsettingsd-related actions.
++ */
++
++#include "gtkconfig-xsettings.h"
++
++#include <KPluginFactory>
++
++#include <QDBusConnection>
++
++#include "config_editor/settings_ini.h"
++#include "config_editor/utils.h"
++#include "config_editor/xsettings.h"
++
++K_PLUGIN_CLASS_WITH_JSON(GtkConfigXSettings, "gtkconfig-xsettings.json")
++
++GtkConfigXSettings::GtkConfigXSettings(QObject *parent, const QVariantList &)
++    : KDEDModule(parent)
++    , configValueProvider(new ConfigValueProvider())
++    , kdeglobalsConfigWatcher(KConfigWatcher::create(KSharedConfig::openConfig()))
++    , kwinConfigWatcher(KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("kwinrc"))))
++    , kcminputConfigWatcher(KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("kcminputrc"))))
++{
++    QDBusConnection::sessionBus().connect(QStringLiteral("org.kde.GtkConfig"),
++                                          QStringLiteral("/GtkConfig"),
++                                          QStringLiteral("org.kde.GtkConfig"),
++                                          QStringLiteral("gtk2ThemeChanged"),
++                                          this,
++                                          SLOT(onGtk2ThemeChanged(QString)));
++
++    connect(kdeglobalsConfigWatcher.data(), &KConfigWatcher::configChanged, this, &GtkConfigXSettings::onKdeglobalsSettingsChange);
++    connect(kwinConfigWatcher.data(), &KConfigWatcher::configChanged, this, &GtkConfigXSettings::onKWinSettingsChange);
++    connect(kcminputConfigWatcher.data(), &KConfigWatcher::configChanged, this, &GtkConfigXSettings::onKCMInputSettingsChange);
++    applyAllSettings();
++}
++
++void GtkConfigXSettings::setGtk2Theme(const QString &themeName, const bool preferDarkTheme) const
++{
++    XSettingsEditor::setValue(QStringLiteral("Net/ThemeName"), Utils::gtk2ThemeName(themeName, preferDarkTheme));
++}
++
++void GtkConfigXSettings::setFont() const
++{
++    const QString configFontName = configValueProvider->fontName(false);
++    XSettingsEditor::setValue(QStringLiteral("Gtk/FontName"), configFontName);
++}
++
++void GtkConfigXSettings::setIconTheme() const
++{
++    const QString iconThemeName = configValueProvider->iconThemeName();
++    XSettingsEditor::setValue(QStringLiteral("Net/IconThemeName"), iconThemeName);
++}
++
++void GtkConfigXSettings::setSoundTheme() const
++{
++    const QString soundThemeName = configValueProvider->soundThemeName();
++    XSettingsEditor::setValue(QStringLiteral("Net/SoundThemeName"), soundThemeName);
++}
++
++void GtkConfigXSettings::setEventSoundsEnabled() const
++{
++    const bool soundsEnabled = configValueProvider->eventSoundsEnabled();
++    XSettingsEditor::setValue(QStringLiteral("Net/EnableEventSounds"), soundsEnabled);
++}
++
++void GtkConfigXSettings::setCursorTheme() const
++{
++    const QString cursorThemeName = configValueProvider->cursorThemeName();
++    XSettingsEditor::setValue(QStringLiteral("Gtk/CursorThemeName"), cursorThemeName);
++}
++
++void GtkConfigXSettings::setCursorSize() const
++{
++    // Not KWindowSystem: this module can run on xcb inside a Wayland session
++    qreal xwaylandScale = 1.0;
++    if (qgetenv("XDG_SESSION_TYPE") != "x11") {
++        xwaylandScale = configValueProvider->x11GlobalScaleFactor();
++    }
++
++    const int cursorSize = configValueProvider->cursorSize();
++    XSettingsEditor::setValue(QStringLiteral("Gtk/CursorThemeSize"), int(cursorSize * xwaylandScale));
++}
++
++void GtkConfigXSettings::setIconsOnButtons() const
++{
++    const bool iconsOnButtonsConfigValue = configValueProvider->iconsOnButtons();
++    XSettingsEditor::setValue(QStringLiteral("Gtk/ButtonImages"), iconsOnButtonsConfigValue);
++}
++
++void GtkConfigXSettings::setIconsInMenus() const
++{
++    const bool iconsInMenusConfigValue = configValueProvider->iconsInMenus();
++    XSettingsEditor::setValue(QStringLiteral("Gtk/MenuImages"), iconsInMenusConfigValue);
++}
++
++void GtkConfigXSettings::setToolbarStyle() const
++{
++    const int toolbarStyle = configValueProvider->toolbarStyle();
++    XSettingsEditor::setValue(QStringLiteral("Gtk/ToolbarStyle"), toolbarStyle);
++}
++
++void GtkConfigXSettings::setScrollbarBehavior() const
++{
++    const bool scrollbarBehavior = configValueProvider->scrollbarBehavior();
++    XSettingsEditor::setValue(QStringLiteral("Gtk/PrimaryButtonWarpsSlider"), scrollbarBehavior);
++}
++
++void GtkConfigXSettings::setDoubleClickInterval() const
++{
++    const int doubleClickInterval = configValueProvider->doubleClickInterval();
++    XSettingsEditor::setValue(QStringLiteral("Net/DoubleClickTime"), doubleClickInterval);
++}
++
++void GtkConfigXSettings::setCursorBlinkRate() const
++{
++    const bool cursorBlinkEnabled = configValueProvider->cursorBlinkRate() > 0;
++    int cursorBlinkRate = qBound(100, configValueProvider->cursorBlinkRate(), 2500);
++    if (!cursorBlinkEnabled) {
++        cursorBlinkRate = 1000;
++    }
++
++    XSettingsEditor::setValue(QStringLiteral("Net/CursorBlink"), cursorBlinkEnabled);
++    XSettingsEditor::setValue(QStringLiteral("Net/CursorBlinkTime"), cursorBlinkRate);
++}
++
++void GtkConfigXSettings::setWindowDecorationsButtonsOrder() const
++{
++    const QString windowDecorationsButtonOrder = configValueProvider->windowDecorationsButtonsOrder();
++    XSettingsEditor::setValue(QStringLiteral("Gtk/DecorationLayout"), windowDecorationsButtonOrder);
++}
++
++void GtkConfigXSettings::setEnableAnimations() const
++{
++    const bool enableAnimations = configValueProvider->enableAnimations();
++    XSettingsEditor::setValue(QStringLiteral("Gtk/EnableAnimations"), enableAnimations);
++}
++
++void GtkConfigXSettings::setGlobalScale() const
++{
++    const unsigned scaleFactor = configValueProvider->x11GlobalScaleFactor();
++    XSettingsEditor::setValue(QStringLiteral("Gdk/WindowScalingFactor"), scaleFactor);
++}
++
++void GtkConfigXSettings::setTextScale() const
++{
++    const double x11Scale = configValueProvider->x11GlobalScaleFactor();
++    const int x11ScaleIntegerPart = int(x11Scale);
++
++    int x11TextDpiAbsolute = 96 * 1024 * x11Scale;
++
++    XSettingsEditor::unsetValue(QStringLiteral("Xft/DPI"));
++    XSettingsEditor::setValue(QStringLiteral("Gdk/UnscaledDPI"), x11TextDpiAbsolute / x11ScaleIntegerPart);
++}
++
++void GtkConfigXSettings::applyAllSettings() const
++{
++    setGtk2Theme(SettingsIniEditor::value(QStringLiteral("gtk-theme-name")), configValueProvider->preferDarkTheme());
++    setFont();
++    setIconTheme();
++    setSoundTheme();
++    setEventSoundsEnabled();
++    setCursorTheme();
++    setCursorSize();
++    setIconsOnButtons();
++    setIconsInMenus();
++    setToolbarStyle();
++    setScrollbarBehavior();
++    setDoubleClickInterval();
++    setCursorBlinkRate();
++    setWindowDecorationsButtonsOrder();
++    setEnableAnimations();
++    setGlobalScale();
++    setTextScale();
++}
++
++void GtkConfigXSettings::onGtk2ThemeChanged(const QString &themeName) const
++{
++    XSettingsEditor::setValue(QStringLiteral("Net/ThemeName"), themeName);
++}
++
++void GtkConfigXSettings::onKdeglobalsSettingsChange(const KConfigGroup &group, const QByteArrayList &names) const
++{
++    if (group.name() == QStringLiteral("KDE")) {
++        if (names.contains(QByteArrayLiteral("AnimationDurationFactor"))) {
++            setEnableAnimations();
++        }
++        if (names.contains(QByteArrayLiteral("LookAndFeelPackage"))) {
++            applyAllSettings();
++        }
++        if (names.contains(QByteArrayLiteral("ShowIconsInMenuItems"))) {
++            setIconsInMenus();
++        }
++        if (names.contains(QByteArrayLiteral("ShowIconsOnPushButtons"))) {
++            setIconsOnButtons();
++        }
++        if (!names.contains(QByteArrayLiteral("ScrollbarLeftClickNavigatesByPage"))) {
++            setScrollbarBehavior();
++        }
++        if (names.contains(QByteArrayLiteral("DoubleClickInterval"))) {
++            setDoubleClickInterval();
++        }
++        if (names.contains(QByteArrayLiteral("CursorBlinkRate"))) {
++            setCursorBlinkRate();
++        }
++    } else if (group.name() == QStringLiteral("Icons")) {
++        if (names.contains(QByteArrayLiteral("Theme"))) {
++            setIconTheme();
++        }
++    } else if (group.name() == QLatin1String("Sounds")) {
++        if (names.contains(QByteArrayLiteral("Theme"))) {
++            setSoundTheme();
++        }
++        if (names.contains(QByteArrayLiteral("Enable"))) {
++            setEventSoundsEnabled();
++        }
++    } else if (group.name() == QStringLiteral("General")) {
++        if (names.contains(QByteArrayLiteral("font"))) {
++            setFont();
++        }
++    } else if (group.name() == QStringLiteral("Toolbar style")) {
++        if (names.contains(QByteArrayLiteral("ToolButtonStyle"))) {
++            setToolbarStyle();
++        }
++    }
++}
++
++void GtkConfigXSettings::onKWinSettingsChange(const KConfigGroup &group, const QByteArrayList &names) const
++{
++    if (group.name() == QStringLiteral("org.kde.kdecoration2")) {
++        if (names.contains(QByteArrayLiteral("ButtonsOnRight")) || names.contains(QByteArrayLiteral("ButtonsOnLeft"))) {
++            setWindowDecorationsButtonsOrder();
++        }
++    } else if (group.name() == QStringLiteral("Xwayland")) {
++        if (names.contains(QByteArrayLiteral("Scale"))) {
++            setGlobalScale();
++            setTextScale();
++            setCursorSize();
++        }
++    }
++}
++
++void GtkConfigXSettings::onKCMInputSettingsChange(const KConfigGroup &group, const QByteArrayList &names) const
++{
++    if (group.name() == QStringLiteral("Mouse")) {
++        if (names.contains("cursorTheme")) {
++            setCursorTheme();
++        }
++        if (names.contains("cursorSize")) {
++            setCursorSize();
++        }
++    }
++}
++
++#include "gtkconfig-xsettings.moc"
+diff --git a/kded-xsettingsd/gtkconfig-xsettings.h b/kded-xsettingsd/gtkconfig-xsettings.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ddd5f125c951be27025965557e346863a93f08c3
+--- /dev/null
++++ b/kded-xsettingsd/gtkconfig-xsettings.h
+@@ -0,0 +1,53 @@
++/*
++ * SPDX-FileCopyrightText: 2026 David Edmundson <kde@davidedmundson.co.uk>
++ * SPDX-FileCopyrightText: 2026 Artem Grinev <agrinev98@gmail.com>
++ *
++ * SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++ */
++
++#pragma once
++
++#include <KConfigWatcher>
++#include <KDEDModule>
++
++#include "configvalueprovider.h"
++
++class Q_DECL_EXPORT GtkConfigXSettings : public KDEDModule
++{
++    Q_OBJECT
++
++public:
++    GtkConfigXSettings(QObject *parent, const QVariantList &args);
++
++    void setGtk2Theme(const QString &themeName, const bool preferDarkTheme) const;
++    void setFont() const;
++    void setIconTheme() const;
++    void setSoundTheme() const;
++    void setEventSoundsEnabled() const;
++    void setCursorTheme() const;
++    void setCursorSize() const;
++    void setIconsOnButtons() const;
++    void setIconsInMenus() const;
++    void setToolbarStyle() const;
++    void setScrollbarBehavior() const;
++    void setDoubleClickInterval() const;
++    void setCursorBlinkRate() const;
++    void setWindowDecorationsButtonsOrder() const;
++    void setEnableAnimations() const;
++    void setGlobalScale() const;
++    void setTextScale() const;
++
++    void applyAllSettings() const;
++
++public Q_SLOTS:
++    void onGtk2ThemeChanged(const QString &themeName) const;
++    void onKdeglobalsSettingsChange(const KConfigGroup &group, const QByteArrayList &names) const;
++    void onKWinSettingsChange(const KConfigGroup &group, const QByteArrayList &names) const;
++    void onKCMInputSettingsChange(const KConfigGroup &group, const QByteArrayList &names) const;
++
++private:
++    QScopedPointer<ConfigValueProvider> configValueProvider;
++    KConfigWatcher::Ptr kdeglobalsConfigWatcher;
++    KConfigWatcher::Ptr kwinConfigWatcher;
++    KConfigWatcher::Ptr kcminputConfigWatcher;
++};
+diff --git a/kded-xsettingsd/gtkconfig-xsettings.json b/kded-xsettingsd/gtkconfig-xsettings.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..88278400cbc4b739d9e71adb589518f94dece08c
+--- /dev/null
++++ b/kded-xsettingsd/gtkconfig-xsettings.json
+@@ -0,0 +1,11 @@
++{
++    "KPlugin": {
++        "Description": "Applies XSettings-related values to GNOME/GTK applications",
++        "Icon": "gtkconfig",
++        "Name": "GNOME/GTK XSettings Service",
++        "Version": "0.1"
++    },
++    "X-KDE-Kded-autoload": true,
++    "X-KDE-Kded-load-on-demand": false,
++    "X-KDE-Kded-phase": 1
++}
+diff --git a/kded/CMakeLists.txt b/kded/CMakeLists.txt
+index b90f817903f0089667bff00a01232b144b7bf525..ec34e1b60d3c238fd3a4261b90edcaa5fbda8760 100644
+--- a/kded/CMakeLists.txt
++++ b/kded/CMakeLists.txt
+@@ -5,17 +5,17 @@ add_library(gtkconfig MODULE)
+ 
+ set(gtkconfig_SRCS
+     gtkconfig.cpp
+-    gsd-xsettings-manager/gsd-xsettings-manager.cpp
++    gsd-manager/gsd-manager.cpp
+     configvalueprovider.cpp
+     themepreviewer.cpp
+ )
+ 
+ qt_add_dbus_adaptor(gtkconfig_SRCS
+-    gsd-xsettings-manager/org.gtk.Settings.xml
+-    gsd-xsettings-manager/gsd-xsettings-manager.h
+-    GSDXSettingsManager
+-    gsd_xsettings_manager_adaptor
+-    GSDXSettingsManagerAdaptor
++    gsd-manager/org.gtk.Settings.xml
++    gsd-manager/gsd-manager.h
++    GSDManager
++    gsd_manager_adaptor
++    GSDManagerAdaptor
+ )
+ 
+ target_sources(gtkconfig
+diff --git a/kded/config_editor/CMakeLists.txt b/kded/config_editor/CMakeLists.txt
+index 0fc78a55893a312c5b298c522ef261dea7a94608..8deb8cab9e4369f11a906d6301fe6345f3b1f435 100644
+--- a/kded/config_editor/CMakeLists.txt
++++ b/kded/config_editor/CMakeLists.txt
+@@ -8,5 +8,4 @@ target_sources(gtkconfig
+     gtk2.cpp
+     settings_ini.cpp 
+     utils.cpp
+-    xsettings.cpp
+ )
+diff --git a/kded/config_editor/utils.cpp b/kded/config_editor/utils.cpp
+index 7897bf5cd3d14d07d16569f489b2a8722a3d066b..13a1aee5525dfd3d09a1917e6aa11a055efeb970 100644
+--- a/kded/config_editor/utils.cpp
++++ b/kded/config_editor/utils.cpp
+@@ -3,8 +3,42 @@
+ 
+ #include "utils.h"
+ 
++#include <QDir>
+ #include <QStandardPaths>
+ 
++namespace
++{
++
++QStringList gtkThemeSearchPaths()
++{
++    QStringList paths;
++    paths << QDir::homePath() + QStringLiteral("/.themes/");
++    paths << QDir::homePath() + QStringLiteral("/.local/share/themes/");
++
++    for (const QString &dataLocation : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation)) {
++        paths << dataLocation + QStringLiteral("/themes/");
++    }
++
++    return paths;
++}
++
++bool gtkThemeExists(const QString &themeName)
++{
++    if (themeName.isEmpty()) {
++        return false;
++    }
++
++    for (const QString &themeBasePath : gtkThemeSearchPaths()) {
++        if (QDir(themeBasePath + themeName).exists()) {
++            return true;
++        }
++    }
++
++    return false;
++}
++
++}
++
+ namespace Utils
+ {
+ 
+@@ -23,4 +57,30 @@ QString readFileContents(QFile &file)
+     }
+ }
+ 
++QString gtk2ThemeName(const QString &themeName, bool preferDarkTheme)
++{
++    if (!preferDarkTheme) {
++        return themeName;
++    }
++
++    // clang-format off
++    static const QStringList suffixes = {
++        QStringLiteral("-dark"),
++        QStringLiteral("-Dark"),
++        QStringLiteral(" dark"),
++        QStringLiteral(" Dark"),
++        QStringLiteral("dark"),
++        QStringLiteral("Dark")
++    };
++    // clang-format on
++
++    for (const QString &suffix : suffixes) {
++        const QString candidate = themeName + suffix;
++        if (gtkThemeExists(candidate)) {
++            return candidate;
++        }
++    }
++
++    return themeName;
++}
+ }
+diff --git a/kded/config_editor/utils.h b/kded/config_editor/utils.h
+index c8b60c7a4f6558ecc12c7421c9340a9bc5eaa771..db9dd5dc671b960f25fbe3facaa65a71d04df577 100644
+--- a/kded/config_editor/utils.h
++++ b/kded/config_editor/utils.h
+@@ -10,6 +10,8 @@ namespace Utils
+ {
+ QString configDirPath(int gtkVersion);
+ QString readFileContents(QFile &file);
++// GTK2 can't use dark variants automatically, so returns the dark theme folder if available
++QString gtk2ThemeName(const QString &themeName, bool preferDarkTheme);
+ 
+ [[maybe_unused]] static inline const auto s_gtkVersions = {3, 4};
+ }
+diff --git a/kded/configvalueprovider.cpp b/kded/configvalueprovider.cpp
+index 9c73f9a80dd82b719bb3f4251417fe39255f60a2..f8be08146b38bd6abb1e448ae27abad64fcbb643 100644
+--- a/kded/configvalueprovider.cpp
++++ b/kded/configvalueprovider.cpp
+@@ -16,7 +16,6 @@
+ #include <KColorUtils>
+ #include <KConfig>
+ #include <KConfigGroup>
+-#include <KWindowSystem>
+ 
+ #include <gtk/gtk.h>
+ 
+@@ -509,15 +508,13 @@ qreal ConfigValueProvider::frameContrast() const
+ 
+ double ConfigValueProvider::x11GlobalScaleFactor() const
+ {
+-    double scaleFactor;
+-
+-    if (KWindowSystem::isPlatformX11()) {
+-        KConfigGroup configGroup = kdeglobalsConfig->group(QStringLiteral("KScreen"));
+-        scaleFactor = configGroup.readEntry(QStringLiteral("ScaleFactor"), 1.0);
+-    } else {
+-        KConfigGroup xwaylandGroup = kwinConfig->group(QStringLiteral("Xwayland"));
+-        scaleFactor = xwaylandGroup.readEntry(QStringLiteral("Scale"), 1.0);
+-    }
++    const double scaleFactor = [this] {
++        // Not KWindowSystem: the XSettings module can run on xcb inside a Wayland session
++        if (qgetenv("XDG_SESSION_TYPE") == "x11") {
++            return kdeglobalsConfig->group(QStringLiteral("KScreen")).readEntry(QStringLiteral("ScaleFactor"), 1.0);
++        }
++        return kwinConfig->group(QStringLiteral("Xwayland")).readEntry(QStringLiteral("Scale"), 1.0);
++    }();
+ 
+     return std::clamp(scaleFactor, 1.0, double(MAX_GDK_SCALE));
+ }
+diff --git a/kded/gsd-xsettings-manager/gsd-xsettings-manager.cpp b/kded/gsd-manager/gsd-manager.cpp
+similarity index 75%
+rename from kded/gsd-xsettings-manager/gsd-xsettings-manager.cpp
+rename to kded/gsd-manager/gsd-manager.cpp
+index 882b2bedc181aec72f05a0c2a4873b47b504f375..482567c41217573ce4a6dc81f91ab4aa117d13c9 100644
+--- a/kded/gsd-xsettings-manager/gsd-xsettings-manager.cpp
++++ b/kded/gsd-manager/gsd-manager.cpp
+@@ -4,13 +4,13 @@
+     SPDX-License-Identifier: GPL-2.0-or-later
+ */
+ 
+-#include "gsd-xsettings-manager.h"
++#include "gsd-manager.h"
+ 
+ #include <QDBusConnection>
+ #include <QDateTime>
+ 
+ #include "config_editor/settings_ini.h"
+-#include "gsd_xsettings_manager_adaptor.h"
++#include "gsd_manager_adaptor.h"
+ 
+ namespace
+ {
+@@ -18,21 +18,21 @@ inline constexpr QLatin1String GTK_SETTINGS_DBUS_PATH{"/org/gtk/Settings"};
+ inline constexpr QLatin1String GTK_SETTINGS_DBUS_NAME{"org.gtk.Settings"};
+ }
+ 
+-GSDXSettingsManager::GSDXSettingsManager(QObject *parent)
++GSDManager::GSDManager(QObject *parent)
+     : QObject(parent)
+ {
+-    new GSDXSettingsManagerAdaptor(this);
++    new GSDManagerAdaptor(this);
+ 
+     QDBusConnection dbus = QDBusConnection::sessionBus();
+     dbus.registerObject(GTK_SETTINGS_DBUS_PATH, this);
+     dbus.registerService(GTK_SETTINGS_DBUS_NAME);
+ }
+ 
+-GSDXSettingsManager::~GSDXSettingsManager()
++GSDManager::~GSDManager()
+ {
+ }
+ 
+-void GSDXSettingsManager::modulesChanged()
++void GSDManager::modulesChanged()
+ {
+     QDBusMessage msg =
+         QDBusMessage::createSignal(GTK_SETTINGS_DBUS_PATH, QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("PropertiesChanged"));
+@@ -45,7 +45,7 @@ void GSDXSettingsManager::modulesChanged()
+     QDBusConnection::sessionBus().send(msg);
+ }
+ 
+-void GSDXSettingsManager::enableAnimationsChanged()
++void GSDManager::enableAnimationsChanged()
+ {
+     QDBusMessage msg =
+         QDBusMessage::createSignal(GTK_SETTINGS_DBUS_PATH, QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("PropertiesChanged"));
+@@ -58,19 +58,19 @@ void GSDXSettingsManager::enableAnimationsChanged()
+     QDBusConnection::sessionBus().send(msg);
+ }
+ 
+-qlonglong GSDXSettingsManager::FontconfigTimestamp() const
++qlonglong GSDManager::FontconfigTimestamp() const
+ {
+     return QDateTime::currentSecsSinceEpoch();
+ }
+ 
+-QString GSDXSettingsManager::Modules() const
++QString GSDManager::Modules() const
+ {
+     return SettingsIniEditor::value(QStringLiteral("gtk-modules"), 3);
+ }
+ 
+-bool GSDXSettingsManager::EnableAnimations() const
++bool GSDManager::EnableAnimations() const
+ {
+     return SettingsIniEditor::value(QStringLiteral("gtk-enable-animations"), 3) == QLatin1String("true");
+ }
+ 
+-#include "moc_gsd-xsettings-manager.cpp"
++#include "moc_gsd-manager.cpp"
+diff --git a/kded/gsd-xsettings-manager/gsd-xsettings-manager.h b/kded/gsd-manager/gsd-manager.h
+similarity index 82%
+rename from kded/gsd-xsettings-manager/gsd-xsettings-manager.h
+rename to kded/gsd-manager/gsd-manager.h
+index 8b013224b25c2201f9ecfa539b3f07c3ee9ae653..fae2f7c64690715cc9216cd7339b7a9e50233d36 100644
+--- a/kded/gsd-xsettings-manager/gsd-xsettings-manager.h
++++ b/kded/gsd-manager/gsd-manager.h
+@@ -8,7 +8,7 @@
+ 
+ #include <QObject>
+ 
+-class GSDXSettingsManager : public QObject
++class GSDManager : public QObject
+ {
+     Q_OBJECT
+     Q_CLASSINFO("D-Bus Interface", "org.gtk.Settings")
+@@ -18,8 +18,8 @@ class GSDXSettingsManager : public QObject
+     Q_PROPERTY(bool EnableAnimations READ EnableAnimations)
+ 
+ public:
+-    explicit GSDXSettingsManager(QObject *parent);
+-    ~GSDXSettingsManager() override;
++    explicit GSDManager(QObject *parent);
++    ~GSDManager() override;
+ 
+ public:
+     void modulesChanged();
+diff --git a/kded/gsd-xsettings-manager/org.gtk.Settings.xml b/kded/gsd-manager/org.gtk.Settings.xml
+similarity index 100%
+rename from kded/gsd-xsettings-manager/org.gtk.Settings.xml
+rename to kded/gsd-manager/org.gtk.Settings.xml
+diff --git a/kded/gtkconfig.cpp b/kded/gtkconfig.cpp
+index 6eab0d2f963f9a21239c17c5f6037cb6f88fca6d..4febed4a237b169aba1944c0a6a57e7f8dc0bccd 100644
+--- a/kded/gtkconfig.cpp
++++ b/kded/gtkconfig.cpp
+@@ -13,10 +13,8 @@
+ 
+ #include <QDBusConnection>
+ #include <QDBusMessage>
+-#include <QDir>
+ #include <QFont>
+ #include <QGuiApplication>
+-#include <QStandardPaths>
+ #include <QTimer>
+ 
+ #include <algorithm>
+@@ -26,8 +24,8 @@
+ #include "config_editor/gsettings.h"
+ #include "config_editor/gtk2.h"
+ #include "config_editor/settings_ini.h"
+-#include "config_editor/xsettings.h"
+-#include "gsd-xsettings-manager/gsd-xsettings-manager.h"
++#include "config_editor/utils.h"
++#include "gsd-manager/gsd-manager.h"
+ 
+ K_PLUGIN_CLASS_WITH_JSON(GtkConfig, "gtkconfig.json")
+ 
+@@ -45,7 +43,7 @@ GtkConfig::GtkConfig(QObject *parent, const QVariantList &)
+     dbus.registerObject(QStringLiteral("/GtkConfig"), this, QDBusConnection::ExportScriptableSlots);
+ 
+     if (qgetenv("GTK_USE_PORTAL") != "1" && KWindowSystem::isPlatformWayland()) {
+-        m_gsdXsettingsManager = new GSDXSettingsManager(this);
++        m_gsdManager = new GSDManager(this);
+     }
+ 
+     connect(kdeglobalsConfigWatcher.data(), &KConfigWatcher::configChanged, this, &GtkConfig::onKdeglobalsSettingsChange);
+@@ -64,73 +62,17 @@ GtkConfig::~GtkConfig()
+     dbus.unregisterObject(QStringLiteral("/GtkConfig"));
+ }
+ 
+-namespace
+-{
+-
+-QStringList gtkThemeSearchPaths()
+-{
+-    QStringList paths;
+-    paths << QDir::homePath() + QStringLiteral("/.themes/");
+-    paths << QDir::homePath() + QStringLiteral("/.local/share/themes/");
+-
+-    for (const QString &dataLocation : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation)) {
+-        paths << dataLocation + QStringLiteral("/themes/");
+-    }
+-
+-    return paths;
+-}
+-
+-bool gtkThemeExists(const QString &themeName)
+-{
+-    if (themeName.isEmpty()) {
+-        return false;
+-    }
+-
+-    for (const QString &themeBasePath : gtkThemeSearchPaths()) {
+-        if (QDir(themeBasePath + themeName).exists()) {
+-            return true;
+-        }
+-    }
+-
+-    return false;
+-}
+-
+-QString findGtk2DarkThemeVariant(const QString &themeName)
+-{
+-    static const QStringList suffixes = {
+-        QStringLiteral("-dark"),
+-        QStringLiteral("-Dark"),
+-        QStringLiteral(" dark"),
+-        QStringLiteral(" Dark"),
+-        QStringLiteral("dark"),
+-        QStringLiteral("Dark")
+-    };
+-
+-    for (const QString &suffix : suffixes) {
+-        const QString candidate = themeName + suffix;
+-        if (gtkThemeExists(candidate)) {
+-            return candidate;
+-        }
+-    }
+-
+-    return {};
+-}
+-
+-}
+-
+ void GtkConfig::setGtk2Theme(const QString &themeName, const bool preferDarkTheme) const
+ {
+-    // GTK2 does not support using dark variant automatically, so we have to find a dark theme folder variant if available.
+-    QString possiblyDarkThemeName = themeName;
+-    if (preferDarkTheme) {
+-        const QString darkVariant = findGtk2DarkThemeVariant(themeName);
+-        if (!darkVariant.isEmpty()) {
+-            possiblyDarkThemeName = darkVariant;
+-        }
+-    }
++    const QString possiblyDarkThemeName = Utils::gtk2ThemeName(themeName, preferDarkTheme);
+ 
+     Gtk2ConfigEditor::setValue(QStringLiteral("gtk-theme-name"), possiblyDarkThemeName);
+-    XSettingsEditor::setValue(QStringLiteral("Net/ThemeName"), possiblyDarkThemeName);
++
++    // The XSettings module has no other way to learn about a theme set through this module
++    QDBusMessage themeChanged =
++        QDBusMessage::createSignal(QStringLiteral("/GtkConfig"), QStringLiteral("org.kde.GtkConfig"), QStringLiteral("gtk2ThemeChanged"));
++    themeChanged << possiblyDarkThemeName;
++    QDBusConnection::sessionBus().send(themeChanged);
+ }
+ 
+ void GtkConfig::setGtkTheme(const QString &themeName) const
+@@ -169,7 +111,6 @@ void GtkConfig::setFont() const
+     GSettingsEditor::setValue("document-font-name", configFontNameGsettings);
+     GSettingsEditor::setValue("font-name", configFontNameGsettings);
+     SettingsIniEditor::setValue(QStringLiteral("gtk-font-name"), configFontName);
+-    XSettingsEditor::setValue(QStringLiteral("Gtk/FontName"), configFontName);
+ }
+ 
+ void GtkConfig::setIconTheme() const
+@@ -178,7 +119,6 @@ void GtkConfig::setIconTheme() const
+     Gtk2ConfigEditor::setValue(QStringLiteral("gtk-icon-theme-name"), iconThemeName);
+     GSettingsEditor::setValue("icon-theme", iconThemeName);
+     SettingsIniEditor::setValue(QStringLiteral("gtk-icon-theme-name"), iconThemeName);
+-    XSettingsEditor::setValue(QStringLiteral("Net/IconThemeName"), iconThemeName);
+ }
+ 
+ void GtkConfig::setSoundTheme() const
+@@ -187,7 +127,6 @@ void GtkConfig::setSoundTheme() const
+     Gtk2ConfigEditor::setValue(QStringLiteral("gtk-sound-theme-name"), soundThemeName);
+     GSettingsEditor::setValue("theme-name", soundThemeName, "org.gnome.desktop.sound");
+     SettingsIniEditor::setValue(QStringLiteral("gtk-sound-theme-name"), soundThemeName);
+-    XSettingsEditor::setValue(QStringLiteral("Net/SoundThemeName"), soundThemeName);
+ }
+ 
+ void GtkConfig::setEventSoundsEnabled() const
+@@ -196,7 +135,6 @@ void GtkConfig::setEventSoundsEnabled() const
+     Gtk2ConfigEditor::setValue(QStringLiteral("gtk-enable-event-sounds"), soundsEnabled);
+     GSettingsEditor::setValue("event-sounds", soundsEnabled, "org.gnome.desktop.sound");
+     SettingsIniEditor::setValue(QStringLiteral("gtk-enable-event-sounds"), soundsEnabled);
+-    XSettingsEditor::setValue(QStringLiteral("Net/EnableEventSounds"), soundsEnabled);
+ }
+ 
+ void GtkConfig::setCursorTheme() const
+@@ -205,21 +143,14 @@ void GtkConfig::setCursorTheme() const
+     Gtk2ConfigEditor::setValue(QStringLiteral("gtk-cursor-theme-name"), cursorThemeName);
+     GSettingsEditor::setValue("cursor-theme", cursorThemeName);
+     SettingsIniEditor::setValue(QStringLiteral("gtk-cursor-theme-name"), cursorThemeName);
+-    XSettingsEditor::setValue(QStringLiteral("Gtk/CursorThemeName"), cursorThemeName);
+ }
+ 
+ void GtkConfig::setCursorSize() const
+ {
+-    qreal xwaylandScale = 1.0;
+-    if (KWindowSystem::isPlatformWayland()) {
+-        xwaylandScale = configValueProvider->x11GlobalScaleFactor();
+-    }
+-
+     const int cursorSize = configValueProvider->cursorSize();
+     Gtk2ConfigEditor::setValue(QStringLiteral("gtk-cursor-theme-size"), cursorSize);
+     GSettingsEditor::setValue("cursor-size", cursorSize);
+     SettingsIniEditor::setValue(QStringLiteral("gtk-cursor-theme-size"), cursorSize);
+-    XSettingsEditor::setValue(QStringLiteral("Gtk/CursorThemeSize"), int(cursorSize * xwaylandScale));
+ }
+ 
+ void GtkConfig::setIconsOnButtons() const
+@@ -228,7 +159,6 @@ void GtkConfig::setIconsOnButtons() const
+     Gtk2ConfigEditor::setValue(QStringLiteral("gtk-button-images"), iconsOnButtonsConfigValue);
+     // Deprecated in GTK 4
+     SettingsIniEditor::setValue(QStringLiteral("gtk-button-images"), iconsOnButtonsConfigValue, 3);
+-    XSettingsEditor::setValue(QStringLiteral("Gtk/ButtonImages"), iconsOnButtonsConfigValue);
+ }
+ 
+ void GtkConfig::setIconsInMenus() const
+@@ -237,7 +167,6 @@ void GtkConfig::setIconsInMenus() const
+     Gtk2ConfigEditor::setValue(QStringLiteral("gtk-menu-images"), iconsInMenusConfigValue);
+     // Deprecated in GTK 4
+     SettingsIniEditor::setValue(QStringLiteral("gtk-menu-images"), iconsInMenusConfigValue, 3);
+-    XSettingsEditor::setValue(QStringLiteral("Gtk/MenuImages"), iconsInMenusConfigValue);
+ }
+ 
+ void GtkConfig::setToolbarStyle() const
+@@ -247,7 +176,6 @@ void GtkConfig::setToolbarStyle() const
+     GSettingsEditor::setValueAsEnum("toolbar-style", toolbarStyle);
+     // Deprecated in GTK 4
+     SettingsIniEditor::setValue(QStringLiteral("gtk-toolbar-style"), toolbarStyle, 3);
+-    XSettingsEditor::setValue(QStringLiteral("Gtk/ToolbarStyle"), toolbarStyle);
+ }
+ 
+ void GtkConfig::setScrollbarBehavior() const
+@@ -255,7 +183,6 @@ void GtkConfig::setScrollbarBehavior() const
+     const bool scrollbarBehavior = configValueProvider->scrollbarBehavior();
+     Gtk2ConfigEditor::setValue(QStringLiteral("gtk-primary-button-warps-slider"), scrollbarBehavior);
+     SettingsIniEditor::setValue(QStringLiteral("gtk-primary-button-warps-slider"), scrollbarBehavior);
+-    XSettingsEditor::setValue(QStringLiteral("Gtk/PrimaryButtonWarpsSlider"), scrollbarBehavior);
+ }
+ 
+ void GtkConfig::setDoubleClickInterval() const
+@@ -264,7 +191,6 @@ void GtkConfig::setDoubleClickInterval() const
+     Gtk2ConfigEditor::setValue(QStringLiteral("gtk-double-click-time"), doubleClickInterval);
+     GSettingsEditor::setValue("double-click", doubleClickInterval, "org.gnome.desktop.peripherals.mouse");
+     SettingsIniEditor::setValue(QStringLiteral("gtk-double-click-time"), doubleClickInterval);
+-    XSettingsEditor::setValue(QStringLiteral("Net/DoubleClickTime"), doubleClickInterval);
+ }
+ 
+ void GtkConfig::setCursorBlinkRate() const
+@@ -284,8 +210,6 @@ void GtkConfig::setCursorBlinkRate() const
+     GSettingsEditor::setValue("cursor-blink-time", cursorBlinkRate, "org.gnome.desktop.interface");
+     SettingsIniEditor::setValue(QStringLiteral("gtk-cursor-blink"), cursorBlinkEnabled);
+     SettingsIniEditor::setValue(QStringLiteral("gtk-cursor-blink-time"), cursorBlinkRate);
+-    XSettingsEditor::setValue(QStringLiteral("Net/CursorBlink"), cursorBlinkEnabled);
+-    XSettingsEditor::setValue(QStringLiteral("Net/CursorBlinkTime"), cursorBlinkRate);
+ }
+ 
+ void GtkConfig::setDarkThemePreference() const
+@@ -314,7 +238,6 @@ void GtkConfig::setWindowDecorationsButtonsOrder() const
+     const QString windowDecorationsButtonOrder = configValueProvider->windowDecorationsButtonsOrder();
+     GSettingsEditor::setValue("button-layout", windowDecorationsButtonOrder, "org.gnome.desktop.wm.preferences");
+     SettingsIniEditor::setValue(QStringLiteral("gtk-decoration-layout"), windowDecorationsButtonOrder);
+-    XSettingsEditor::setValue(QStringLiteral("Gtk/DecorationLayout"), windowDecorationsButtonOrder);
+ }
+ 
+ void GtkConfig::setEnableAnimations() const
+@@ -323,38 +246,32 @@ void GtkConfig::setEnableAnimations() const
+     Gtk2ConfigEditor::setValue(QStringLiteral("gtk-enable-animations"), enableAnimations);
+     GSettingsEditor::setValue("enable-animations", enableAnimations);
+     SettingsIniEditor::setValue(QStringLiteral("gtk-enable-animations"), enableAnimations);
+-    XSettingsEditor::setValue(QStringLiteral("Gtk/EnableAnimations"), enableAnimations);
+-    if (m_gsdXsettingsManager) {
+-        m_gsdXsettingsManager->enableAnimationsChanged();
++    if (m_gsdManager) {
++        m_gsdManager->enableAnimationsChanged();
+     }
+ }
+ 
+ void GtkConfig::setGlobalScale() const
+ {
+     const unsigned scaleFactor = configValueProvider->x11GlobalScaleFactor();
+-    XSettingsEditor::setValue(QStringLiteral("Gdk/WindowScalingFactor"), scaleFactor);
+     GSettingsEditor::setValue("scaling-factor", scaleFactor); // For IntelliJ IDEA
+ }
+ 
+ void GtkConfig::setTextScale() const
+ {
+     const double x11Scale = configValueProvider->x11GlobalScaleFactor();
+-    const int x11ScaleIntegerPart = int(x11Scale);
+-
+     int x11TextDpiAbsolute = 96 * 1024 * x11Scale;
+     double waylandTextScaleFactor = 1.0;
+ 
+-    XSettingsEditor::unsetValue(QStringLiteral("Xft/DPI"));
+     SettingsIniEditor::setValue(QStringLiteral("gtk-xft-dpi"), x11TextDpiAbsolute);
+-    XSettingsEditor::setValue(QStringLiteral("Gdk/UnscaledDPI"), x11TextDpiAbsolute / x11ScaleIntegerPart);
+     GSettingsEditor::setValue("text-scaling-factor", waylandTextScaleFactor);
+ }
+ 
+ void GtkConfig::setColors() const
+ {
+     CustomCssEditor::addGtkModule(QStringLiteral("colorreload-gtk-module"));
+-    if (m_gsdXsettingsManager) {
+-        m_gsdXsettingsManager->modulesChanged();
++    if (m_gsdManager) {
++        m_gsdManager->modulesChanged();
+     }
+     // modulesChanged signal will take some time to reach a GTK app, so explicitly wait a moment
+     QTimer::singleShot(200, this, [this] {
+diff --git a/kded/gtkconfig.h b/kded/gtkconfig.h
+index fefe56a8710f3d0f5d5620a7d578c218d32318ac..f65e6ccfabe133a01fa5059ddf983427edd825d0 100644
+--- a/kded/gtkconfig.h
++++ b/kded/gtkconfig.h
+@@ -13,7 +13,7 @@
+ #include "configvalueprovider.h"
+ #include "themepreviewer.h"
+ 
+-class GSDXSettingsManager;
++class GSDManager;
+ 
+ class Q_DECL_EXPORT GtkConfig : public KDEDModule
+ {
+@@ -66,5 +66,5 @@ private:
+     KConfigWatcher::Ptr breezeConfigWatcher;
+     void setGtk2Theme(const QString &themeName, const bool preferDarkTheme) const;
+ 
+-    GSDXSettingsManager *m_gsdXsettingsManager = nullptr;
++    GSDManager *m_gsdManager = nullptr;
+ };

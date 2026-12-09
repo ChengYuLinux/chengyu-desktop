@@ -1,0 +1,38 @@
+--- a/src/modules/xcb/xcbmodule.cpp
++++ b/src/modules/xcb/xcbmodule.cpp
+@@ -32,6 +32,13 @@
+ 
+ FCITX_DEFINE_LOG_CATEGORY(xcb_log, "xcb");
+ 
++// Keep the stock addon behavior in Plasma, X11 sessions, and other desktops.
++static bool deferChengyuX11Connection() {
++    return getEnvironment("CHENGYU_SESSION") == "1" &&
++           getEnvironment("CHENGYU_FCITX_DEFER_X11") == "1" &&
++           getEnvironment("XDG_SESSION_TYPE") == "wayland";
++}
++
+ XCBModule::XCBModule(Instance *instance) : instance_(instance) {
+     reloadConfig();
+ 
+@@ -39,7 +46,8 @@
+         mainDisplay_ = *env;
+     }
+ 
+-    if (!containerContains(instance->addonManager().addonOptions("xcb"),
++    if (!deferChengyuX11Connection() &&
++        !containerContains(instance->addonManager().addonOptions("xcb"),
+                            "nodefault")) {
+         openConnection("");
+     }
+@@ -225,7 +233,10 @@
+ 
+ bool XCBModule::isClientDisconnectModeTerminate() const {
+ #ifdef XCB_XFIXES_SET_CLIENT_DISCONNECT_MODE
+-    return *config_.clientDisconnectModeTerminate ==
++    // A session-owned connection must not keep an otherwise idle XWayland
++    // alive. The user's XCB configuration is still read normally.
++    return deferChengyuX11Connection() ||
++           *config_.clientDisconnectModeTerminate ==
+                ClientDisconnectModeTerminate::Yes ||
+            (*config_.clientDisconnectModeTerminate ==
+                 ClientDisconnectModeTerminate::Auto &&
