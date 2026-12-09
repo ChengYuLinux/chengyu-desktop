@@ -19,6 +19,7 @@
 #include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlContext>
+#include <QQuickWindow>
 #include <QPointer>
 #include <QScreen>
 #include <QTimer>
@@ -285,7 +286,7 @@ void Osd::previewOsd(int position, const QString &outputName)
 {
     if (!m_previewObject) {
         auto object = createOsdObject();
-        auto *preview = qobject_cast<QWindow *>(object.get());
+        auto *preview = qobject_cast<QQuickWindow *>(object.get());
         if (!preview) {
             return;
         }
@@ -339,7 +340,7 @@ void Osd::schedulePreviewPlacement()
 
 void Osd::requestPreviewPlacement()
 {
-    auto *preview = static_cast<QWindow *>(m_previewObject.get());
+    auto *preview = static_cast<QQuickWindow *>(m_previewObject.get());
     const QSize requestedSize = preview->size();
     if (requestedSize.isEmpty()) {
         return;
@@ -385,7 +386,13 @@ void Osd::requestPreviewPlacement()
 
         const QPoint point(placement.value(u"x"_s).toInt(), placement.value(u"y"_s).toInt());
         PlasmaShellWaylandIntegration::get(preview)->setPosition(point);
-        preview->show();
+        if (preview->isVisible()) {
+            // The position is double-buffered with the Wayland surface state.
+            // Render a frame so an otherwise unchanged preview commits it.
+            preview->update();
+        } else {
+            preview->show();
+        }
     });
 }
 
