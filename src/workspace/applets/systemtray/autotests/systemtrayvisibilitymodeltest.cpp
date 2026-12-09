@@ -8,6 +8,8 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include <memory>
+
 #include "../sortedsystemtraymodel.h"
 #include "../systemtrayvisibilitymodel.h"
 #include "mocktraymodel.h"
@@ -59,11 +61,13 @@ void SystemTrayVisibilityModelTest::testQuickObjectsSurvivePreview()
                 cellHeight: 40
                 delegate: Loader {
                     required property string itemId
-                    property int serial: ++root.nextSerial
+                    property int serial
+                    Component.onCompleted: serial = ++root.nextSerial
                     width: 40
                     height: 40
                     sourceComponent: Item {
-                        property int serial: ++root.nextSerial
+                        property int serial
+                        Component.onCompleted: serial = ++root.nextSerial
                     }
                 }
             }
@@ -73,7 +77,8 @@ void SystemTrayVisibilityModelTest::testQuickObjectsSurvivePreview()
                     required property QtObject applet
                     required property int row
                     required property string itemId
-                    property int serial: ++root.nextSerial
+                    property int serial
+                    Component.onCompleted: serial = ++root.nextSerial
                     target: applet
                 }
             }
