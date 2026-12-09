@@ -30,7 +30,7 @@ class SystemTray : public Plasma::Containment
 {
     Q_OBJECT
     Q_PROPERTY(QAbstractItemModel *systemTrayModel READ sortedSystemTrayModel CONSTANT)
-    Q_PROPERTY(QAbstractItemModel *configSystemTrayModel READ configSystemTrayModel CONSTANT)
+    Q_PROPERTY(QAbstractItemModel *systemTraySourceModel READ systemTrayModel CONSTANT)
 
 public:
     SystemTray(QObject *parent, const KPluginMetaData &data, const QVariantList &args);
@@ -41,8 +41,6 @@ public:
     void restoreContents(KConfigGroup &group) override;
 
     QAbstractItemModel *sortedSystemTrayModel();
-
-    QAbstractItemModel *configSystemTrayModel();
 
     // Invocable utilities
     /**
@@ -88,7 +86,7 @@ private Q_SLOTS:
 
 private:
     void migrateFromSystrayContainer();
-    SystemTrayModel *systemTrayModel();
+    QAbstractItemModel *systemTrayModel();
     void initSettingsAndRegistry();
     void initRegistry();
 
@@ -103,7 +101,6 @@ private:
     StatusNotifierModel *m_statusNotifierModel = nullptr;
     SystemTrayModel *m_systemTrayModel = nullptr;
     SortedSystemTrayModel *m_sortedSystemTrayModel = nullptr;
-    SortedSystemTrayModel *m_configSystemTrayModel = nullptr;
 
     QHash<QString /*plugin id*/, int /*config group*/> m_configGroupIds;
 };
