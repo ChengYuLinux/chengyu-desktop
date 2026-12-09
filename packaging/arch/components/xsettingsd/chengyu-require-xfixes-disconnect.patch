@@ -1,0 +1,37 @@
+--- a/settings_manager.cc
++++ b/settings_manager.cc
+@@ -73,19 +73,21 @@
+     return false;
+   }
+ 
+-#ifdef HAVE_XFIXES
+-  // Tell the X server that this client is a service daemon and should not
+-  // prevent Xwayland from auto-terminating (XFixes 6.0+).
+-  int xfixes_event, xfixes_error;
+-  if (XFixesQueryExtension(display_, &xfixes_event, &xfixes_error)) {
+-    int major = 0, minor = 0;
+-    XFixesQueryVersion(display_, &major, &minor);
+-    if (major >= 6) {
+-      XFixesSetClientDisconnectMode(display_,
+-                                    XFixesClientDisconnectFlagTerminate);
+-      fprintf(stderr, "%s: Set XFixes client disconnect mode (v%d.%d)\n",
+-              kProgName, major, minor);
+-    }
++#ifndef HAVE_XFIXES
++#error The Chengyu XWayland helper requires libXfixes.
++#else
++  // The selection owner must use a connection that permits idle XWayland exit.
++  int event_base, error_base;
++  int major = 0, minor = 0;
++  if (!XFixesQueryExtension(display_, &event_base, &error_base) ||
++      !XFixesQueryVersion(display_, &major, &minor) || major < 6) {
++    fprintf(stderr, "%s: XFixes 6 is required for XWayland idle exit\n", kProgName);
++    return false;
++  }
++  XFixesSetClientDisconnectMode(display_, XFixesClientDisconnectFlagTerminate);
++  if (!(XFixesGetClientDisconnectMode(display_) & XFixesClientDisconnectFlagTerminate)) {
++    fprintf(stderr, "%s: X server did not enable the disconnect mode\n", kProgName);
++    return false;
+   }
+ #endif
+ 

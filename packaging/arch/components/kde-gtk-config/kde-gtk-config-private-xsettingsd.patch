@@ -1,0 +1,50 @@
+--- a/kded/config_editor/xsettings.cpp
++++ b/kded/config_editor/xsettings.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include <unistd.h>
+ 
++#include <QCoreApplication>
+ #include <QDir>
+ #include <QProcess>
+ #include <QRegularExpression>
+@@ -43,19 +44,10 @@
+     }
+ }
+ 
+-pid_t pidOfXSettingsd()
++QProcess *xSettingsDaemon()
+ {
+-    QProcess pgrep;
+-    pgrep.start(QStringLiteral("pgrep"),
+-                QStringList{
+-                    QStringLiteral("-u"),
+-                    QString::number(getuid()),
+-                    QStringLiteral("-n"), // select most recently started
+-                    QStringLiteral("xsettingsd"),
+-                });
+-    pgrep.waitForFinished();
+-    QString xsettingsdPid = QString(pgrep.readAllStandardOutput()).remove('\n');
+-    return xsettingsdPid.toInt();
++    static auto *process = new QProcess(QCoreApplication::instance());
++    return process;
+ }
+ 
+ #if GLIB_CHECK_VERSION(2, 74, 0)
+@@ -65,11 +57,11 @@
+ #endif
+ reloadXSettingsd(void *)
+ {
+-    pid_t xSettingsdPid = pidOfXSettingsd();
+-    if (xSettingsdPid == 0) {
+-        QProcess::startDetached(QStandardPaths::findExecutable(QStringLiteral("xsettingsd")), QStringList());
+-    } else {
+-        kill(xSettingsdPid, SIGHUP);
++    QProcess *process = xSettingsDaemon();
++    if (process->state() == QProcess::NotRunning) {
++        process->start(QStringLiteral("/usr/lib/chengyu/xsettingsd"), QStringList());
++    } else if (process->state() == QProcess::Running) {
++        kill(process->processId(), SIGHUP);
+     }
+ 
+     s_applyId = 0;

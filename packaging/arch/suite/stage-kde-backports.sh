@@ -10,7 +10,10 @@ weather_archive=$4
 keyboard_archive=$5
 emoji_archive=$6
 gtk_archive=$7
-gtk_patch=$8
+xsettingsd_archive=$8
+gtk_patch=$9
+gtk_private_helper_patch=${10}
+xsettingsd_patch=${11}
 
 startup_object=$(cc -print-file-name=Scrt1.o)
 linker_flags=${LDFLAGS:-}
@@ -49,6 +52,7 @@ unpack kdeplasma-addons "$weather_archive"
 unpack plasma-keyboard "$keyboard_archive"
 unpack kemoji "$emoji_archive"
 unpack kde-gtk-config "$gtk_archive"
+unpack xsettingsd "$xsettingsd_archive"
 
 # Only weather comes from the newer add-ons revision. Stock provides the other add-ons.
 weather="$work/kdeplasma-addons"
@@ -64,7 +68,17 @@ for po in "$weather"/po/*/plasma_applet_org.kde.plasma.weather.po; do
     msgfmt --output-file="$translation/plasma_applet_org.kde.plasma.weather.mo" "$po"
 done
 
+patch -d "$work/xsettingsd" -Np1 -i "$inputs/$xsettingsd_patch"
+cmake -S "$work/xsettingsd" -B "$work/xsettingsd-build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_SKIP_INSTALL_RPATH=ON \
+    -DCMAKE_EXE_LINKER_FLAGS="$linker_flags" \
+    -DCMAKE_CXX_COMPILER_LAUNCHER="${CHENGYU_COMPILER_LAUNCHER:-}" -DBUILD_TESTING=OFF
+cmake --build "$work/xsettingsd-build" --target xsettingsd --parallel "${CHENGYU_JOBS:-4}"
+install -Dm755 "$work/xsettingsd-build/xsettingsd" "$stages/xsettingsd/usr/lib/chengyu/xsettingsd"
+install -Dm644 "$work/xsettingsd/LICENSE" "$stages/xsettingsd/usr/share/licenses/chengyu-runtime/xsettingsd/LICENSE"
+
 patch -d "$work/kde-gtk-config" -Np1 -i "$inputs/$gtk_patch"
+patch -d "$work/kde-gtk-config" -Np1 -i "$inputs/$gtk_private_helper_patch"
 configure kde-gtk-config "$work/kde-gtk-config" \
     -DCMAKE_BUILD_TYPE=None -DKDE_INSTALL_LIBEXECDIR=lib
 

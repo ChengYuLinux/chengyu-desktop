@@ -158,7 +158,7 @@ def stage_runtime_backports(data, cache, work, claims, external):
     sources = {record["name"]: record for record in data["components"]}
     for record in sources.values():
         prepare_source(record, cache, source_inputs)
-        if patch := record.get("patch"):
+        for patch in record.get("patches", []):
             source = input_file(LOCK.parent.parent / "components" / record["name"], patch)
             target = source_inputs / source.name
             shutil.copyfile(source, target)
@@ -170,7 +170,9 @@ def stage_runtime_backports(data, cache, work, claims, external):
                 ["bash", str(LOCK.with_name("stage-kde-backports.sh")), str(work / "source-build"),
                  str(source_inputs), str(stages), sources["kdeplasma-addons"]["filename"],
                  sources["plasma-keyboard"]["filename"], sources["kemoji"]["filename"],
-                 sources["kde-gtk-config"]["filename"], sources["kde-gtk-config"]["patch"]["filename"]],
+                 sources["kde-gtk-config"]["filename"], sources["xsettingsd"]["filename"],
+                 *(patch["filename"] for patch in sources["kde-gtk-config"]["patches"]),
+                 *(patch["filename"] for patch in sources["xsettingsd"]["patches"])],
                 check=True, stdout=log, stderr=subprocess.STDOUT,
             )
         except subprocess.CalledProcessError:
@@ -351,6 +353,12 @@ def main():
                 del claims[path]
             claims.update(dict.fromkeys(installed, "chengyu-runtime"))
             runtime_requires.extend(backports["depends"])
+            dropped_dependencies = {record["name"]: set(record.get("drop_depends", [])) for record in backports["components"]}
+            for component in runtime:
+                dropped = dropped_dependencies.get(component.origin["name"], set())
+                component.metadata["depend"] = [
+                    requirement for requirement in component.metadata["depend"] if dependency_name(requirement) not in dropped
+                ]
         planned.append(("chengyu-runtime", runtime_release, runtime, runtime_stage, runtime_excluded, runtime_requires))
         for component in components[n_runtime:n_bundled]:
             app = component.origin["name"]

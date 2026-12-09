@@ -1086,15 +1086,41 @@
         "filename": "kde-gtk-config-6.8.3.tar.xz",
         "url": "https://download.kde.org/stable/plasma/6.8.3/kde-gtk-config-6.8.3.tar.xz",
         "sha256": "ce5d555049afbf2162125e1d6ae75a4b9a3ebfa8f87043f94a0a44472da96cb4",
-        "patch": {
-          "filename": "kde-gtk-config-6.8.3-xsettings-v1.patch",
-          "sha256": "9b6ad81f52d1df2427513f59b39f63726c9d5f0ddbd8b6f53a10578ca76c7162"
-        },
         "required": [
           "usr/lib/qt6/plugins/kf6/kded/gtkconfig.so",
           "usr/lib/qt6/plugins/kf6/kded-x11/gtkconfig_xsettings.so"
         ],
-        "preserve_stock": true
+        "preserve_stock": true,
+        "patches": [
+          {
+            "filename": "kde-gtk-config-6.8.3-xsettings-v1.patch",
+            "sha256": "9b6ad81f52d1df2427513f59b39f63726c9d5f0ddbd8b6f53a10578ca76c7162"
+          },
+          {
+            "filename": "kde-gtk-config-private-xsettingsd.patch",
+            "sha256": "ad7790d962e7b872c9fb9b912cd7ed6a6f523a5da1e97b303858616ef85328c1"
+          }
+        ],
+        "drop_depends": [
+          "xsettingsd"
+        ]
+      },
+      {
+        "name": "xsettingsd",
+        "revision": "fd8029153ad2c9bcc0342b6c337034912093d6cf",
+        "filename": "xsettingsd-fd8029153ad2c9bcc0342b6c337034912093d6cf.tar.gz",
+        "url": "https://codeberg.org/derat/xsettingsd/archive/fd8029153ad2c9bcc0342b6c337034912093d6cf.tar.gz",
+        "sha256": "3a36ce39bfadb3804c76b986c0654d211bb70ba85f900742dd3bb3403d17175f",
+        "patches": [
+          {
+            "filename": "chengyu-require-xfixes-disconnect.patch",
+            "sha256": "8115e9253d638d32c43667dfa1e5ca10c5f5cf050220138bf27431ed9435501a"
+          }
+        ],
+        "required": [
+          "usr/lib/chengyu/xsettingsd",
+          "usr/share/licenses/chengyu-runtime/xsettingsd/LICENSE"
+        ]
       }
     ],
     "depends": [
