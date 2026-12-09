@@ -11,6 +11,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <optional>
+#include <utility>
 
 class QAction;
 class QTimer;
@@ -281,8 +282,9 @@ private:
     void captureDesktopWidgetGeometry(DesktopWidgetState &state, AppletContainer *item) const;
     void updateDesktopWidgetGeometryDirty(ItemContainer *item);
     QRectF desktopWidgetPlacement(const QSizeF &size, const QPointF &position, bool placedByDrop) const;
+    std::pair<QSizeF, QSizeF> desktopWidgetSizeBounds(const ItemContainer *item) const;
     bool reserveDesktopWidgetFit(AppletContainer *item);
-    bool validateDesktopWidgetAdditions();
+    bool validateDesktopWidgetPlacement(const QList<QPointer<AppletContainer>> &affectedWidgets);
     void previewDesktopWidgetRemoval(Plasma::Applet *applet);
     bool restoreDesktopWidgetGeometry(const DesktopWidgetChange &before);
     void saveDesktopWidgetLayout();

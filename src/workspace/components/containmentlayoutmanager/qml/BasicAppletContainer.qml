@@ -37,38 +37,17 @@ ContainmentLayoutManager.AppletContainer {
             editMode = false;
         }
     }
-    Layout.minimumWidth: {
-        if (!applet) {
-            return leftPadding + rightPadding;
-        }
+    readonly property Item sizeHintItem: applet && applet.preferredRepresentation !== applet.fullRepresentation && applet.compactRepresentationItem
+        ? applet.compactRepresentationItem : applet
+    readonly property int horizontalPadding: leftPadding + rightPadding
+    readonly property int verticalPadding: topPadding + bottomPadding
 
-        if (applet.preferredRepresentation !== applet.fullRepresentation
-            && applet.compactRepresentationItem
-        ) {
-            return applet.compactRepresentationItem.Layout.minimumWidth + leftPadding + rightPadding;
-        } else {
-            return applet.Layout.minimumWidth + leftPadding + rightPadding;
-        }
-    }
-    Layout.minimumHeight: {
-        if (!applet) {
-            return topPadding + bottomPadding;
-        }
-
-        if (applet.preferredRepresentation !== applet.fullRepresentation
-            && applet.compactRepresentationItem
-        ) {
-            return applet.compactRepresentationItem.Layout.minimumHeight + topPadding + bottomPadding;
-        } else {
-            return applet.Layout.minimumHeight + topPadding + bottomPadding;
-        }
-    }
-
-    Layout.preferredWidth: Math.max(applet.Layout.minimumWidth, applet.Layout.preferredWidth)
-    Layout.preferredHeight: Math.max(applet.Layout.minimumHeight, applet.Layout.preferredHeight)
-
-    Layout.maximumWidth: applet.Layout.maximumWidth
-    Layout.maximumHeight: applet.Layout.maximumHeight
+    Layout.minimumWidth: (sizeHintItem?.Layout.minimumWidth ?? 0) + horizontalPadding
+    Layout.minimumHeight: (sizeHintItem?.Layout.minimumHeight ?? 0) + verticalPadding
+    Layout.preferredWidth: Math.max(sizeHintItem?.Layout.minimumWidth ?? 0, sizeHintItem?.Layout.preferredWidth ?? 0) + horizontalPadding
+    Layout.preferredHeight: Math.max(sizeHintItem?.Layout.minimumHeight ?? 0, sizeHintItem?.Layout.preferredHeight ?? 0) + verticalPadding
+    Layout.maximumWidth: (sizeHintItem?.Layout.maximumWidth ?? Infinity) + horizontalPadding
+    Layout.maximumHeight: (sizeHintItem?.Layout.maximumHeight ?? Infinity) + verticalPadding
 
     leftPadding: background.margins.left
     topPadding: background.margins.top

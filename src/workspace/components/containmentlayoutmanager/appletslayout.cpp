@@ -681,15 +681,42 @@ QRectF AppletsLayout::desktopWidgetDropRect(const QPointF &position) const
     return preferred.isEmpty() ? desktopWidgetPlacement(m_layoutManager->cellAlignedContainingSize(m_minimumItemSize), position, true) : preferred;
 }
 
+std::pair<QSizeF, QSizeF> AppletsLayout::desktopWidgetSizeBounds(const ItemContainer *item) const
+{
+    const auto minimumHint = layoutSizeHint(item, "minimumWidth", "minimumHeight").expandedTo(m_minimumItemSize);
+    const auto minimum = m_layoutManager->cellAlignedContainingSize(minimumHint);
+    const QSizeF maximumHint = layoutSizeHint(item, "maximumWidth", "maximumHeight");
+
+    // Desktop widget dimensions reserve whole cells. A finite maximum belongs
+    // to the cell containing it: a fixed 76 px widget still needs five 16 px
+    // cells. The last partial cell of the desktop itself is unavailable.
+    const auto maxAligned = [](qreal hint, qreal minimum, qreal extent, qreal cell) {
+        const qreal available = std::floor(extent / cell) * cell;
+        if (!std::isfinite(hint) || hint < 0) {
+            return available;
+        }
+        if (hint < minimum) {
+            return 0.0;
+        }
+        return std::min(available, std::ceil(hint / cell) * cell);
+    };
+    return {minimum, QSizeF(maxAligned(maximumHint.width(), minimumHint.width(), width(), cellWidth()),
+                           maxAligned(maximumHint.height(), minimumHint.height(), height(), cellHeight()))};
+}
+
 bool AppletsLayout::reserveDesktopWidgetFit(AppletContainer *item)
 {
     if (!item || cellWidth() <= 0 || cellHeight() <= 0) {
         return false;
     }
     const QRectF current(item->position(), item->size());
-    const auto minimum = layoutSizeHint(item, "minimumWidth", "minimumHeight").expandedTo(m_minimumItemSize);
+    const auto [minimum, maximum] = desktopWidgetSizeBounds(item);
+    if (minimum.width() > maximum.width() || minimum.height() > maximum.height()) {
+        return false;
+    }
+    const auto constrained = current.size().expandedTo(minimum).boundedTo(maximum);
     const bool managed = m_layoutManager->itemIsManaged(item);
-    if (managed && current.width() >= minimum.width() && current.height() >= minimum.height()) {
+    if (managed && constrained == current.size()) {
         return true;
     }
     if (managed) {
@@ -703,11 +730,10 @@ bool AppletsLayout::reserveDesktopWidgetFit(AppletContainer *item)
         const auto nearby = desktopWidgetPlacement(size, current.center(), true);
         return nearby.isEmpty() ? desktopWidgetPlacement(size, current.center(), false) : nearby;
     };
-    const auto size = m_layoutManager->cellAlignedContainingSize(current.size().expandedTo(minimum));
+    const auto size = m_layoutManager->cellAlignedContainingSize(constrained);
     auto candidate = findPlacement(size);
-    const auto alignedMinimum = m_layoutManager->cellAlignedContainingSize(minimum);
-    if (candidate.isEmpty() && !managed && size != alignedMinimum) {
-        candidate = findPlacement(alignedMinimum);
+    if (candidate.isEmpty() && !managed && size != minimum) {
+        candidate = findPlacement(minimum);
     }
     if (candidate.isEmpty() || !m_layoutManager->assignSpace(item, candidate)) {
         if (managed) {
@@ -720,14 +746,17 @@ bool AppletsLayout::reserveDesktopWidgetFit(AppletContainer *item)
     return true;
 }
 
-bool AppletsLayout::validateDesktopWidgetAdditions()
+bool AppletsLayout::validateDesktopWidgetPlacement(const QList<QPointer<AppletContainer>> &affectedWidgets)
 {
     const auto snapshot = m_desktopWidgetSnapshot;
     for (const auto &state : snapshot) {
-        if (!state.added || state.removed) {
+        if (state.removed || !state.applet || !state.mutableAtStart || (!state.added && !state.managed)) {
             continue;
         }
         const QPointer item(m_containerForApplet.value(state.applet));
+        if (!state.added && !affectedWidgets.contains(item)) {
+            continue;
+        }
         if (!reserveDesktopWidgetFit(item)) {
             focusDesktopWidgetInspector(item);
             Q_EMIT desktopWidgetPlacementRejected();
@@ -740,7 +769,9 @@ bool AppletsLayout::validateDesktopWidgetAdditions()
         if (!item || validated == m_desktopWidgetSnapshot.end()) {
             return false;
         }
-        validated->geometry = QRectF(item->position(), item->size());
+        if (state.added) {
+            validated->geometry = QRectF(item->position(), item->size());
+        }
     }
     return true;
 }
@@ -982,10 +1013,15 @@ void AppletsLayout::applyDesktopWidgetChanges()
     }
     QList<QPointer<AppletContainer>> addedWidgets;
     QList<QPointer<AppletContainer>> existingWidgets;
+    QList<QPointer<AppletContainer>> affectedWidgets;
     for (auto it = m_desktopWidgetSnapshot.cbegin(); it != m_desktopWidgetSnapshot.cend(); ++it) {
         if (!it->removed && it->applet && it->applet->immutability() == Plasma::Types::Mutable) {
             auto &widgets = it->added ? addedWidgets : existingWidgets;
-            widgets.append(m_containerForApplet.value(it.key()));
+            const QPointer item(m_containerForApplet.value(it.key()));
+            widgets.append(item);
+            if (!it->added && item && (it->geometryChanged || item->hasDesktopWidgetSettingsChanges())) {
+                affectedWidgets.append(item);
+            }
         }
     }
     QSet<QString> stagedShortcuts;
@@ -1032,9 +1068,10 @@ void AppletsLayout::applyDesktopWidgetChanges()
     // Only transient configuration may be written before placement is accepted.
     // Ordinary hooks can have external side effects or generate more cfg_* values.
     if (!prepareWidgetSettings(addedWidgets) || !runWidgetSettings(addedWidgets, &AppletContainer::commitDesktopWidgetConfiguration)
-        || !validateDesktopWidgetAdditions() || !prepareWidgetSettings(existingWidgets)
+        || !prepareWidgetSettings(existingWidgets) || !validateDesktopWidgetPlacement(affectedWidgets)
         || !runWidgetSettings(editedWidgets, &AppletContainer::applyDesktopWidgetConfigurationHooks)
-        || !runWidgetSettings(editedWidgets, &AppletContainer::commitDesktopWidgetConfiguration)) {
+        || !runWidgetSettings(editedWidgets, &AppletContainer::commitDesktopWidgetConfiguration)
+        || !validateDesktopWidgetPlacement(affectedWidgets)) {
         return;
     }
     if (!lockStateUnchanged()) {
@@ -1084,18 +1121,7 @@ void AppletsLayout::saveDesktopWidgetLayout()
             continue;
         }
         if (state.added) {
-            bool placed = reserveDesktopWidgetFit(item);
-            if (item && !placed && !m_layoutManager->itemIsManaged(item)) {
-                // A late size hint must not displace another reserved widget.
-                placed = m_layoutManager->assignSpace(item, state.geometry);
-                if (placed && item) {
-                    item->setPosition(state.geometry.topLeft());
-                    if (item) {
-                        item->setSize(state.geometry.size());
-                    }
-                }
-            }
-            placed |= item && m_layoutManager->itemIsManaged(item);
+            const bool placed = reserveDesktopWidgetFit(item);
             if (item) {
                 item->cancelPendingSizeHintAdjustment();
             }
@@ -1641,16 +1667,7 @@ void AppletsLayout::appletAdded(Plasma::Applet *applet)
             return;
         }
         // Size hints are known only after the applet has been initialized.
-        // Round maximum dimensions down and minimum dimensions up to cells.
-        const auto minimum = m_layoutManager->cellAlignedContainingSize(
-            layoutSizeHint(container, "minimumWidth", "minimumHeight").expandedTo(m_minimumItemSize));
-        const auto maximumHint = layoutSizeHint(container, "maximumWidth", "maximumHeight");
-        const auto maxAligned = [](qreal hint, qreal extent, qreal cell) {
-            const qreal limit = std::isfinite(hint) && hint >= 0 ? std::min(hint, extent) : extent;
-            return std::floor(limit / cell) * cell;
-        };
-        const QSizeF maximum(maxAligned(maximumHint.width(), width(), cellWidth()),
-                             maxAligned(maximumHint.height(), height(), cellHeight()));
+        const auto [minimum, maximum] = desktopWidgetSizeBounds(container);
         if (minimum.width() > maximum.width() || minimum.height() > maximum.height()) {
             return;
         }
