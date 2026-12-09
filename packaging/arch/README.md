@@ -4,7 +4,7 @@
 
 软件包提供 Plasma 6.8.3 的 `kwin`、`plasma-workspace` 和 `plasma-desktop` 兼容接口。pacman 会在安装时处理这三个同名发行版包的冲突。澄屿的默认配置和原生系统设置位于 `/opt/chengyu-desktop`，会话通过 `chengyu.desktop` 注册。构建桌面包之前，在构建环境安装锁定的 `libplasma 6.8.4-1`，它提供 Plasma 和 PlasmaQuick 的 CMake 配置、头文件及库。套件同时固定 `powerdevil` 和 `xdg-desktop-portal-kde` 至 6.8.4-1。归档名和校验值见[套件锁文件](suite/packages.lock.json)。
 
-单独部署桌面时，用 `sudo pacman -U ./chengyu-desktop-1.1.5-2-x86_64.pkg.tar.zst` 安装已验证签名的软件包。若系统仍装有上述三个发行版包，在同一次安装事务中确认替换即可。已安装澄屿运行库套件的用户需要在同一次事务中安装桌面包和 `chengyu-runtime 6.8.3-25`。保存正在进行的工作后，重新登录澄屿会话即可加载新版桌面组件。
+单独部署桌面时，用 `sudo pacman -U ./chengyu-desktop-1.2.0-1-x86_64.pkg.tar.zst` 安装已验证签名的软件包。若系统仍装有上述三个发行版包，在同一次安装事务中确认替换即可。已安装澄屿运行库套件的用户需要在同一次事务中安装桌面包和 `chengyu-runtime 6.8.3-26`。保存正在进行的工作后，重新登录澄屿会话即可加载新版桌面组件。
 
 请在虚拟机验证软件包的安装事务、SDDM 登录、窗口管理、锁屏和电源设置。一台用于验证独立安装的系统应当没有安装原版的三个桌面包。开发和测试默认使用虚拟机。
 
