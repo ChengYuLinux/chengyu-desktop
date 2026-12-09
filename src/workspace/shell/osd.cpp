@@ -283,85 +283,109 @@ std::unique_ptr<QObject> Osd::createOsdObject()
 
 void Osd::previewOsd(int position, const QString &outputName)
 {
-    // A separate surface keeps this position and timeout out of the regular OSD.
-    m_previewObject = createOsdObject();
-    auto *preview = qobject_cast<QWindow *>(m_previewObject.get());
-    if (!preview) {
-        m_previewObject.reset();
+    if (!m_previewObject) {
+        auto object = createOsdObject();
+        auto *preview = qobject_cast<QWindow *>(object.get());
+        if (!preview) {
+            return;
+        }
+        m_previewObject = std::move(object);
+        preview->setTitle(i18nc("@title:window", "OSD Position Preview"));
+        preview->setProperty("icon", u"preferences-desktop-display"_s);
+        preview->setProperty("osdValue", preview->title());
+        preview->setProperty("showingProgress", false);
+
+        m_previewReposition.setSingleShot(true);
+        connect(&m_previewReposition, &QTimer::timeout, this, &Osd::requestPreviewPlacement);
+        m_previewHide.setSingleShot(true);
+        connect(&m_previewHide, &QTimer::timeout, preview, [this, preview]() {
+            ++m_previewGeneration;
+            m_previewReposition.stop();
+            preview->hide();
+        });
+
+        connect(preview, &QWindow::widthChanged, this, &Osd::schedulePreviewPlacement);
+        connect(preview, &QWindow::heightChanged, this, &Osd::schedulePreviewPlacement);
+        connect(preview, &QWindow::screenChanged, this, &Osd::schedulePreviewPlacement);
+        const auto watchScreen = [this](QScreen *screen) {
+            connect(screen, &QScreen::geometryChanged, this, &Osd::schedulePreviewPlacement);
+            connect(screen, &QScreen::availableGeometryChanged, this, &Osd::schedulePreviewPlacement);
+        };
+        for (auto *screen : QGuiApplication::screens()) {
+            watchScreen(screen);
+        }
+        connect(qGuiApp, &QGuiApplication::screenAdded, this, [this, watchScreen](QScreen *screen) {
+            watchScreen(screen);
+            schedulePreviewPlacement();
+        });
+        connect(qGuiApp, &QGuiApplication::screenRemoved, this, &Osd::schedulePreviewPlacement);
+    }
+
+    // Keep the current surface visible at its last position while KWin resolves
+    // the latest request. Extend the timeout on every explicit preview update.
+    m_previewPosition = position;
+    m_previewOutputName = outputName;
+    m_previewHide.start(m_previewObject->property("timeout").toInt());
+    schedulePreviewPlacement();
+}
+
+void Osd::schedulePreviewPlacement()
+{
+    if (m_previewHide.isActive()) {
+        ++m_previewGeneration;
+        m_previewReposition.start();
+    }
+}
+
+void Osd::requestPreviewPlacement()
+{
+    auto *preview = static_cast<QWindow *>(m_previewObject.get());
+    const QSize requestedSize = preview->size();
+    if (requestedSize.isEmpty()) {
         return;
     }
 
-    preview->setTitle(i18nc("@title:window", "OSD Position Preview"));
-    preview->setProperty("icon", u"preferences-desktop-display"_s);
-    preview->setProperty("osdValue", preview->title());
-    preview->setProperty("showingProgress", false);
-
-    // Coalesce geometry changes for this window and discard superseded replies.
-    auto *reposition = new QTimer(preview);
-    reposition->setSingleShot(true);
-    const auto schedule = [reposition]() {
-        reposition->start();
-    };
-    connect(preview, &QWindow::widthChanged, reposition, schedule);
-    connect(preview, &QWindow::heightChanged, reposition, schedule);
-    connect(preview, &QWindow::screenChanged, reposition, schedule);
-    const auto watchScreen = [reposition, schedule](QScreen *screen) {
-        connect(screen, &QScreen::geometryChanged, reposition, schedule);
-        connect(screen, &QScreen::availableGeometryChanged, reposition, schedule);
-    };
-    for (auto *screen : QGuiApplication::screens()) {
-        watchScreen(screen);
-    }
-    connect(qGuiApp, &QGuiApplication::screenAdded, reposition, [watchScreen, schedule](QScreen *screen) {
-        watchScreen(screen);
-        schedule();
-    });
-    connect(qGuiApp, &QGuiApplication::screenRemoved, reposition, schedule);
-
-    connect(reposition, &QTimer::timeout, preview, [preview, position, outputName, schedule, pending = QPointer<QDBusPendingCallWatcher>()]() mutable {
-        delete pending.data();
-        const QSize requestedSize = preview->size();
-        if (requestedSize.isEmpty()) {
+    const auto generation = m_previewGeneration;
+    auto request = QDBusMessage::createMethodCall(u"org.kde.KWin"_s, u"/KWin"_s, u"org.kde.KWin"_s, u"osdPreviewPosition"_s);
+    request.setArguments({m_previewPosition, m_previewOutputName, requestedSize.width(), requestedSize.height()});
+    auto *pending = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(request, 1000), preview);
+    connect(pending, &QDBusPendingCallWatcher::finished, pending, &QObject::deleteLater);
+    connect(pending, &QDBusPendingCallWatcher::finished, preview, [this, preview, requestedSize, generation](QDBusPendingCallWatcher *call) {
+        if (generation != m_previewGeneration || !m_previewHide.isActive()) {
             return;
         }
-        auto request = QDBusMessage::createMethodCall(u"org.kde.KWin"_s, u"/KWin"_s, u"org.kde.KWin"_s, u"osdPreviewPosition"_s);
-        request.setArguments({position, outputName, requestedSize.width(), requestedSize.height()});
-        pending = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(request, 1000), preview);
-        connect(pending, &QDBusPendingCallWatcher::finished, pending, &QObject::deleteLater);
-        connect(pending, &QDBusPendingCallWatcher::finished, preview, [preview, requestedSize, schedule](QDBusPendingCallWatcher *call) {
-            const QDBusPendingReply<QVariantMap> reply = *call;
-            if (reply.isError()) {
-                preview->hide();
-                return;
-            }
+        const QDBusPendingReply<QVariantMap> reply = *call;
+        if (reply.isError()) {
+            return;
+        }
 
-            const auto placement = reply.value();
-            const QString targetName = placement.value(u"outputName"_s).toString();
-            const auto screens = QGuiApplication::screens();
-            const auto target = std::ranges::find(screens, targetName, &QScreen::name);
-            if (target == screens.end()) {
-                // The output may have disappeared after KWin computed the coordinates.
-                preview->hide();
-                return;
-            }
-            if (preview->screen() != *target) {
-                preview->setScreen(*target);
-            }
-            const QSize areaSize(placement.value(u"maxWidth"_s).toInt(), placement.value(u"maxHeight"_s).toInt());
-            preview->setMaximumSize(areaSize);
-            if (preview->size() != requestedSize.boundedTo(areaSize)) {
-                schedule();
-                return;
-            }
+        const auto placement = reply.value();
+        const QString targetName = placement.value(u"outputName"_s).toString();
+        const auto screens = QGuiApplication::screens();
+        const auto target = std::ranges::find(screens, targetName, &QScreen::name);
+        if (target == screens.end()) {
+            return;
+        }
+        if (preview->screen() != *target) {
+            preview->setScreen(*target);
+        }
+        const QSize areaSize(placement.value(u"maxWidth"_s).toInt(), placement.value(u"maxHeight"_s).toInt());
+        if (areaSize.isEmpty()) {
+            return;
+        }
+        preview->setMaximumSize(areaSize);
+        if (generation != m_previewGeneration) {
+            // Changing screen or size has already scheduled a new request.
+            return;
+        }
+        if (preview->size() != requestedSize.boundedTo(areaSize)) {
+            schedulePreviewPlacement();
+            return;
+        }
 
-            const QPoint point(placement.value(u"x"_s).toInt(), placement.value(u"y"_s).toInt());
-            PlasmaShellWaylandIntegration::get(preview)->setPosition(point);
-            preview->show();
-        });
-    });
-    schedule();
-    QTimer::singleShot(preview->property("timeout").toInt(), preview, [this]() {
-        m_previewObject.reset();
+        const QPoint point(placement.value(u"x"_s).toInt(), placement.value(u"y"_s).toInt());
+        PlasmaShellWaylandIntegration::get(preview)->setPosition(point);
+        preview->show();
     });
 }
 
