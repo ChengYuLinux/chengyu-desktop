@@ -765,12 +765,8 @@ bool AppletsLayout::validateDesktopWidgetPlacement(const QList<QPointer<AppletCo
         if (!m_desktopWidgetEditing) {
             return false;
         }
-        const auto validated = m_desktopWidgetSnapshot.find(state.applet);
-        if (!item || validated == m_desktopWidgetSnapshot.end()) {
+        if (!item || !m_desktopWidgetSnapshot.contains(state.applet)) {
             return false;
-        }
-        if (state.added) {
-            validated->geometry = QRectF(item->position(), item->size());
         }
     }
     return true;
@@ -1065,12 +1061,52 @@ void AppletsLayout::applyDesktopWidgetChanges()
         return runWidgetSettings(widgets, &AppletContainer::stageDesktopWidgetConfiguration)
             && runWidgetSettings(widgets, &AppletContainer::validateDesktopWidgetConfiguration);
     };
-    // Only transient configuration may be written before placement is accepted.
-    // Ordinary hooks can have external side effects or generate more cfg_* values.
+    struct Placement {
+        QPointer<AppletContainer> item;
+        QRectF geometry;
+        bool managed;
+    };
+    QList<Placement> beforePlacement;
+    for (const auto &item : addedWidgets + affectedWidgets) {
+        if (item) {
+            beforePlacement.append({item, QRectF(item->position(), item->size()), m_layoutManager->itemIsManaged(item)});
+        }
+    }
+    auto restorePlacement = qScopeGuard([this, &beforePlacement]() {
+        if (!m_desktopWidgetEditing || m_desktopWidgetSnapshot.isEmpty()) {
+            return;
+        }
+        beforePlacement.removeIf([this](const Placement &placement) {
+            return !placement.item || (placement.geometry == QRectF(placement.item->position(), placement.item->size())
+                                       && placement.managed == m_layoutManager->itemIsManaged(placement.item));
+        });
+        // Release all changed reservations first, so none occupies another
+        // widget's original cells while we restore the editing draft.
+        for (const auto &placement : beforePlacement) {
+            if (placement.item) {
+                m_layoutManager->releaseSpace(placement.item);
+            }
+        }
+        for (const auto &placement : beforePlacement) {
+            const auto &item = placement.item;
+            if (item) {
+                item->setPosition(placement.geometry.topLeft());
+            }
+            if (item) {
+                item->setSize(placement.geometry.size());
+            }
+            if (item && placement.managed) {
+                m_layoutManager->assignSpace(item, placement.geometry);
+            }
+        }
+    });
+
+    // New widgets have a transient configuration group. Existing widgets'
+    // placement must be accepted before their configuration is persisted.
     if (!prepareWidgetSettings(addedWidgets) || !runWidgetSettings(addedWidgets, &AppletContainer::commitDesktopWidgetConfiguration)
         || !prepareWidgetSettings(existingWidgets) || !validateDesktopWidgetPlacement(affectedWidgets)
         || !runWidgetSettings(editedWidgets, &AppletContainer::applyDesktopWidgetConfigurationHooks)
-        || !runWidgetSettings(editedWidgets, &AppletContainer::commitDesktopWidgetConfiguration)
+        || !runWidgetSettings(editedWidgets, &AppletContainer::validateDesktopWidgetConfiguration)
         || !validateDesktopWidgetPlacement(affectedWidgets)) {
         return;
     }
@@ -1078,6 +1114,10 @@ void AppletsLayout::applyDesktopWidgetChanges()
         discardDesktopWidgetChanges();
         return;
     }
+    if (!runWidgetSettings(editedWidgets, &AppletContainer::commitDesktopWidgetConfiguration)) {
+        return;
+    }
+    restorePlacement.dismiss();
     saveDesktopWidgetLayout();
     const QPointer containment(m_containment);
     for (const auto &[applet, shortcut] : shortcutChanges) {
@@ -1121,22 +1161,11 @@ void AppletsLayout::saveDesktopWidgetLayout()
             continue;
         }
         if (state.added) {
-            const bool placed = reserveDesktopWidgetFit(item);
-            if (item) {
-                item->cancelPendingSizeHintAdjustment();
-            }
-            if (placed && item && applet && m_containment) {
+            // Apply already reserved the final placement, before committing
+            // any settings. Only publish the transient applet here.
+            item->cancelPendingSizeHintAdjustment();
+            if (item && applet && m_containment) {
                 desktopWidgetConfigGroup(m_containment, applet).deleteEntry("transient");
-            } else {
-                if (item && m_selectedDesktopWidget == item) {
-                    m_selectedDesktopWidget.clear();
-                    Q_EMIT selectedDesktopWidgetChanged();
-                }
-                m_desktopWidgetSnapshot.remove(applet);
-                restoreDesktopWidgetRemoveAction(state);
-                if (applet) {
-                    applet->destroy();
-                }
             }
         } else {
             if (state.managed && !m_layoutManager->itemIsManaged(item)) {
