@@ -86,16 +86,16 @@ If you have enabled the `[chengyu]` repository, run a full system upgrade. Pacma
 sudo pacman -Syu
 ```
 
-For a manual upgrade, download desktop `1.2.2-1`, runtime `6.8.3-28`, their `.sig` files, `SHA256SUMS`, and `SHA256SUMS.sig` from the `v1.2.2` release. If `chengyu-suite` is installed, also download `chengyu-suite-1.2.2-1-any.pkg.tar.zst` and its `.sig` file. The metapackage pins exact desktop and runtime versions, so upgrade all three in one transaction. The base `SHA256SUMS` covers the release packages and source records. Verify the metapackage with its detached signature. If your system needs to trust the release key, follow the key import steps under [First install](#first-install).
+For a manual upgrade, download desktop `1.2.3-1`, runtime `6.8.3-29`, their `.sig` files, `SHA256SUMS`, and `SHA256SUMS.sig` from the `v1.2.3` release. If `chengyu-suite` is installed, also download `chengyu-suite-1.2.3-1-any.pkg.tar.zst` and its `.sig` file. The metapackage pins exact desktop and runtime versions, so upgrade all three in one transaction. The base `SHA256SUMS` covers the release packages and source records. Verify the metapackage with its detached signature. If your system needs to trust the release key, follow the key import steps under [First install](#first-install).
 
 ```bash
 (
   packages=(
-    ./chengyu-desktop-1.2.2-1-x86_64.pkg.tar.zst
-    ./chengyu-runtime-6.8.3-28-x86_64.pkg.tar.zst
+    ./chengyu-desktop-1.2.3-1-x86_64.pkg.tar.zst
+    ./chengyu-runtime-6.8.3-29-x86_64.pkg.tar.zst
   )
   if pacman -Q chengyu-suite >/dev/null 2>&1; then
-    packages+=(./chengyu-suite-1.2.2-1-any.pkg.tar.zst)
+    packages+=(./chengyu-suite-1.2.3-1-any.pkg.tar.zst)
   fi
   sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
   sha256sum -c --ignore-missing SHA256SUMS || exit 1
