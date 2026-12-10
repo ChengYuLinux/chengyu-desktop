@@ -142,7 +142,8 @@ QQC2.StackView {
         pendingImage.QQC2.StackView.onRemoved.connect(pendingImage.destroy);
         // view.replace can send pendingImage.status from Ready to Loading, as TransientImage will reload every time it gets resized
         const imageStatus = pendingImage.status;
-        view.replace(pendingImage, {}, QQC2.StackView.Transition);
+        const operation = doesSkipAnimation ? QQC2.StackView.Immediate : QQC2.StackView.Transition;
+        view.replace(pendingImage, {}, operation);
 
         wallpaperInterface.loading = false;
 
@@ -162,7 +163,6 @@ QQC2.StackView {
             // The value is to keep compatible with the old feeling defined by "TransitionAnimationDuration" (default: 1000)
             duration: Math.round(Kirigami.Units.veryLongDuration * 2.5)
         }
-        enabled: !view.doesSkipAnimation
     }
     // Keep the old image around till the new one is fully faded in
     // If we fade both at the same time you can see the background behind glimpse through

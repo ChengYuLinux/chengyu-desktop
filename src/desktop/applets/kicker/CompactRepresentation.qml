@@ -39,8 +39,17 @@ Item {
 
     property string toolTipSubText: ""
     property Component dashWindowComponent
-    readonly property Kicker.DashboardWindow dashWindow: isDash && dashWindowComponent && dashWindowComponent.status === Component.Ready
-        ? dashWindowComponent.createObject(root, { visualParent: root }) as Kicker.DashboardWindow : null
+    property Kicker.DashboardWindow dashWindow: null
+
+    signal dashboardRequested()
+
+    function toggleDashboard(): void {
+        if (!dashWindow) {
+            dashboardRequested();
+            dashWindow = dashWindowComponent.createObject(root, { visualParent: root }) as Kicker.DashboardWindow;
+        }
+        dashWindow?.toggle();
+    }
 
     onWidthChanged: updateSizeHints()
     onHeightChanged: updateSizeHints()
@@ -136,7 +145,7 @@ Item {
 
         onClicked: mouse => {
             if (root.isDash) {
-                root.dashWindow.toggle();
+                root.toggleDashboard();
             } else {
                 kicker.expanded = !wasExpanded;
             }
@@ -145,10 +154,10 @@ Item {
 
     Connections {
         target: Plasmoid
-        enabled: root.isDash && root.dashWindow !== null
+        enabled: root.isDash
 
         function onActivated(): void {
-            root.dashWindow.toggle();
+            root.toggleDashboard();
         }
     }
 }

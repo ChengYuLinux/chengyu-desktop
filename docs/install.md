@@ -88,16 +88,16 @@ sudo pacman -S --needed sddm &&
 sudo pacman -Syu
 ```
 
-手动升级时，在 `v1.2.2` 发布页下载桌面 `1.2.2-1`、运行库 `6.8.3-28`、对应的 `.sig`、`SHA256SUMS` 和 `SHA256SUMS.sig`。若已安装 `chengyu-suite`，还需下载 `chengyu-suite-1.2.2-1-any.pkg.tar.zst` 及其 `.sig`。元包精确依赖对应版本的桌面和运行库，三个包需在同一笔事务中升级。基础 `SHA256SUMS` 的校验范围是发布包及源码记录，仓库元包使用独立签名校验。若系统尚未信任发行密钥，请先按[首次安装](#首次安装)中的步骤导入密钥。
+手动升级时，在 `v1.2.3` 发布页下载桌面 `1.2.3-1`、运行库 `6.8.3-29`、对应的 `.sig`、`SHA256SUMS` 和 `SHA256SUMS.sig`。若已安装 `chengyu-suite`，还需下载 `chengyu-suite-1.2.3-1-any.pkg.tar.zst` 及其 `.sig`。元包精确依赖对应版本的桌面和运行库，三个包需在同一笔事务中升级。基础 `SHA256SUMS` 的校验范围是发布包及源码记录，仓库元包使用独立签名校验。若系统尚未信任发行密钥，请先按[首次安装](#首次安装)中的步骤导入密钥。
 
 ```bash
 (
   packages=(
-    ./chengyu-desktop-1.2.2-1-x86_64.pkg.tar.zst
-    ./chengyu-runtime-6.8.3-28-x86_64.pkg.tar.zst
+    ./chengyu-desktop-1.2.3-1-x86_64.pkg.tar.zst
+    ./chengyu-runtime-6.8.3-29-x86_64.pkg.tar.zst
   )
   if pacman -Q chengyu-suite >/dev/null 2>&1; then
-    packages+=(./chengyu-suite-1.2.2-1-any.pkg.tar.zst)
+    packages+=(./chengyu-suite-1.2.3-1-any.pkg.tar.zst)
   fi
   sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
   sha256sum -c --ignore-missing SHA256SUMS || exit 1

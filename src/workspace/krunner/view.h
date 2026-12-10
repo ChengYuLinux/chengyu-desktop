@@ -101,6 +101,9 @@ protected Q_SLOTS:
     void slotFocusWindowChanged();
 
 private:
+    bool showRunner();
+    bool createView();
+    void updateSize();
     void writeHistory();
     QPoint m_customPos;
     QMargins margins();
