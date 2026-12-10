@@ -281,8 +281,8 @@ void ImageFrontendTest::testReloadWallpaperOnScreenSizeChanged()
     evaluate<void>(rootObject, "sourceSize = Qt.size(1920, 1080);");
     // Qt.callLater
     QVERIFY(repaintSpy.wait());
-    // The first item should be destroyed, otherwise there will be a memory leak
-    QVERIFY(firstItemDestroySpy.wait());
+    QCOMPARE(rootObject->property("busy").toBool(), false);
+    QTRY_COMPARE(firstItemDestroySpy.size(), 1);
     auto secondItem = evaluate<QQuickItem *>(rootObject, "currentItem");
     QVERIFY(secondItem);
     QSignalSpy secondItemDestroySpy(secondItem, &QObject::destroyed);
@@ -298,8 +298,8 @@ void ImageFrontendTest::testReloadWallpaperOnScreenSizeChanged()
     rootObject->setProperty("sourceSize", QSizeF(320, 240));
     // Qt.callLater
     QVERIFY(repaintSpy.wait());
-    // The second item should also be destroyed, otherwise there will be a memory leak
-    QVERIFY(secondItemDestroySpy.wait());
+    QCOMPARE(rootObject->property("busy").toBool(), false);
+    QTRY_COMPARE(secondItemDestroySpy.size(), 1);
     auto thirdItem = evaluate<QQuickItem *>(rootObject, "currentItem");
     QVERIFY(thirdItem);
     QSignalSpy thirdItemDestroySpy(thirdItem, &QObject::destroyed);
@@ -311,8 +311,8 @@ void ImageFrontendTest::testReloadWallpaperOnScreenSizeChanged()
     evaluate<void>(rootObject, "sourceSize = Qt.size(1920, 1080);");
     // Qt.callLater
     QVERIFY(repaintSpy.wait());
-    // The third item should also be destroyed, otherwise there will be a memory leak
-    QVERIFY(thirdItemDestroySpy.wait());
+    QCOMPARE(rootObject->property("busy").toBool(), false);
+    QTRY_COMPARE(thirdItemDestroySpy.size(), 1);
     auto fourthItem = evaluate<QQuickItem *>(rootObject, "currentItem");
     QVERIFY(fourthItem);
     source = evaluate<QUrl>(fourthItem, "source");

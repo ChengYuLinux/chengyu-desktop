@@ -48,13 +48,22 @@ Item {
     readonly property color primaryColor: Kirigami.Theme.highlightColor
     readonly property string widgetLibraryMimeType: "application/x-chengyu-desktop-widget"
 
-    // Standard edit mode still uses the overview effect. The widget editor
-    // draws the live containment over a solid scrim and needs no capture.
+    // Share the live containment capture between the overview blur and the rounded preview.
     Loader {
+        id: overviewTexture
         anchors.fill: parent
         active: !editModeItem.widgetEditor && !root.widgetEditorVisible
+        sourceComponent: ShaderEffectSource {
+            sourceItem: containment
+            visible: false
+        }
+    }
+
+    Loader {
+        anchors.fill: parent
+        active: overviewTexture.active
         sourceComponent: MultiEffect {
-            source: containment
+            source: overviewTexture.item
             blurEnabled: true
             blurMax: 64
             blur: 1.0
@@ -356,22 +365,16 @@ Item {
 
         Loader {
             anchors.fill: parent
-            active: !editModeItem.widgetEditor && !root.widgetEditorVisible
-            sourceComponent: MultiEffect {
-                source: containment
-                layer.enabled: true
-                layer.smooth: true
-                layer.effect: Kirigami.ShadowedTexture {
-                    width: editModeItem.roundedRootWidth
-                    height: editModeItem.roundedRootHeight
-                    color: "transparent"
+            active: overviewTexture.active
+            sourceComponent: Kirigami.ShadowedTexture {
+                source: overviewTexture.item
+                color: "transparent"
 
-                    radius: editModeItem.open ? editModeItem.frameRadius : 0
-                    Behavior on radius {
-                        NumberAnimation {
-                            duration: Kirigami.Units.longDuration
-                            easing.type: Easing.InOutQuad
-                        }
+                radius: editModeItem.open ? editModeItem.frameRadius : 0
+                Behavior on radius {
+                    NumberAnimation {
+                        duration: Kirigami.Units.longDuration
+                        easing.type: Easing.InOutQuad
                     }
                 }
             }
