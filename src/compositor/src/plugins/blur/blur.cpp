@@ -66,6 +66,7 @@ namespace KWin
 
 static const QByteArray s_blurAtomName = QByteArrayLiteral("_KDE_NET_WM_BLUR_BEHIND_REGION");
 static constexpr int glassRepaintPadding = 10;
+static constexpr std::chrono::seconds minimizedRenderCacheTimeout{5};
 
 static bool isPlasmaShell(const Window *window)
 {
@@ -585,8 +586,44 @@ void BlurEffect::slotWindowAdded(EffectWindow *w)
         setupDecorationConnections(w);
         updateBlurRegion(w);
     });
+    connect(w, &EffectWindow::minimizedChanged, this, [this, w]() {
+        const auto it = m_windows.find(w);
+        if (it == m_windows.end()) {
+            return;
+        }
+        auto &data = it->second;
+        if (w->isMinimized()) {
+            if (!data.render.empty()) {
+                scheduleMinimizedRenderCacheRelease(w, data);
+            }
+        } else if (data.minimizedRenderCacheTimer) {
+            data.minimizedRenderCacheTimer->stop();
+            if (data.render.empty()) {
+                // Rebuild the backdrop from a complete repaint after releasing its textures.
+                w->addRepaintFull();
+            }
+        }
+    });
 
     updateBlurRegion(w);
+}
+
+void BlurEffect::scheduleMinimizedRenderCacheRelease(EffectWindow *w, BlurEffectData &data)
+{
+    if (!data.minimizedRenderCacheTimer) {
+        data.minimizedRenderCacheTimer = std::make_unique<QTimer>();
+        auto *timer = data.minimizedRenderCacheTimer.get();
+        timer->setSingleShot(true);
+        timer->setInterval(minimizedRenderCacheTimeout);
+        connect(timer, &QTimer::timeout, this, [this, w]() {
+            const auto it = m_windows.find(w);
+            if (it != m_windows.end() && w->isMinimized() && !it->second.render.empty() && effects->makeOpenGLContextCurrent()) {
+                qCDebug(KWIN_BLUR) << "Releasing blur render targets for minimized window";
+                it->second.render.clear();
+            }
+        });
+    }
+    data.minimizedRenderCacheTimer->start();
 }
 
 void BlurEffect::slotWindowDeleted(EffectWindow *w)
@@ -853,6 +890,10 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
         return;
     }
 
+    if (w->isMinimized()) {
+        // Effects may still paint a minimized window during animations or previews.
+        scheduleMinimizedRenderCacheRelease(w, blurInfo);
+    }
     BlurRenderData &renderInfo = blurInfo.render[m_currentView];
 
     // Maybe reallocate offscreen render targets. Keep in mind that the first one contains

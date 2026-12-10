@@ -14,6 +14,7 @@
 #include "scene/item.h"
 
 #include <QList>
+#include <QTimer>
 
 #include <unordered_map>
 
@@ -77,6 +78,7 @@ struct BlurEffectData
      *  color spaces and even different windows on them
      */
     std::unordered_map<RenderView *, BlurRenderData> render;
+    std::unique_ptr<QTimer> minimizedRenderCacheTimer;
 
     std::unique_ptr<BackgroundEffectItem> blurItem;
     RegionF liquidMask;
@@ -130,6 +132,7 @@ private:
     bool decorationSupportsBlurBehind(const EffectWindow *w) const;
     bool shouldBlur(const EffectWindow *w, int mask, const WindowPaintData &data) const;
     void updateBlurRegion(EffectWindow *w);
+    void scheduleMinimizedRenderCacheRelease(EffectWindow *w, BlurEffectData &data);
     void updateGlassMode();
     void watchLiquidThemePreview();
     void fetchLiquidThemePreview(const QString &owner);
