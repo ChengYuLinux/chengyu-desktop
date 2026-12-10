@@ -22,9 +22,9 @@ pacman -Q qt6-base qt6-declarative qt6-wayland
 
 ## 下载并核对发布包
 
-以下步骤用于下载完整套件。已有澄屿套件的用户可按[升级步骤](#升级已有套件)下载桌面和运行库。
+以下步骤用于下载完整套件。已有澄屿套件的用户可按[升级步骤](#升级已有套件)选择仓库升级或手动升级。
 
-1. 打开稳定版 Release 的 **Assets**。把同一版本的桌面、运行库、九款配套应用、每个包对应的 `.sig` 以及 `SHA256SUMS` 下载到一个空目录。首次安装还需要 `chengyu-release.asc`。页面的 **Source code** 压缩包用于查看源码。
+1. 打开稳定版 Release 的 **Assets**。将桌面、运行库、九款应用、可选的 `fcitx5-chengyu-xcb` 及各自的 `.sig` 下载到空目录。再下载 `SHA256SUMS`、`SHA256SUMS.sig`、`SOURCE-COMMIT`、`SOURCE-COMMIT.sig` 和 `chengyu-release.asc`。校验完整清单时也需要可选包及其签名。页面的 **Source code** 压缩包用于查看源码。
 2. 命令行用户也可以使用 GitHub CLI，把这些文件下载到新目录。若下载较旧版本，在 `release download` 后加上相应标签，例如 `v1.0.1`。
 
 ```bash
@@ -32,7 +32,8 @@ mkdir -p chengyu-download
 cd chengyu-download
 gh release download --repo ChengYuLinux/chengyu-desktop \
   --pattern '*.pkg.tar.zst' --pattern '*.pkg.tar.zst.sig' \
-  --pattern SHA256SUMS --pattern chengyu-release.asc
+  --pattern SHA256SUMS --pattern SHA256SUMS.sig \
+  --pattern SOURCE-COMMIT --pattern SOURCE-COMMIT.sig --pattern chengyu-release.asc
 ```
 
 在下载目录中运行哈希校验。所有包和签名应显示 `OK`。
@@ -58,10 +59,11 @@ sudo pacman-key --add ./chengyu-release.asc &&
   sudo pacman-key --lsign-key 6AB7BB655F508437C068AF7E992F7F2CBA940AD8
 ```
 
-信任发行密钥后，在下载目录中验证签名并安装完整套件的 11 个包。[独立桌面包说明](../packaging/arch/README.md)列出了使用系统提供的依赖时的安装方法。
+信任发行密钥后，在下载目录中验证签名并安装套件。目录中若有 `chengyu-suite` 元包，下列命令也会验证其独立签名并一并安装。[独立桌面包说明](../packaging/arch/README.md)列出了使用系统提供的依赖时的安装方法。
 
 ```bash
 (
+  sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
   sha256sum -c SHA256SUMS || exit 1
   for package in ./chengyu-*.pkg.tar.zst; do
     sudo pacman-key --verify "$package.sig" "$package" || exit 1
@@ -80,17 +82,29 @@ sudo pacman -S --needed sddm &&
 
 ## 升级已有套件
 
-在 `v1.2.2` 的发布页下载桌面 `1.2.2-1`、运行库 `6.8.3-28`、两个对应的 `.sig` 文件和 `SHA256SUMS`。用同一笔事务升级桌面和运行库，保留已安装的应用版本。若系统尚未信任发行密钥，请先按[首次安装](#首次安装)中的步骤导入密钥。
+已启用 `[chengyu]` 仓库的用户执行完整系统升级。pacman 会在同一笔事务中升级桌面、运行库、已安装的套件元包以及其他可升级的包。
+
+```bash
+sudo pacman -Syu
+```
+
+手动升级时，在 `v1.2.2` 发布页下载桌面 `1.2.2-1`、运行库 `6.8.3-28`、对应的 `.sig`、`SHA256SUMS` 和 `SHA256SUMS.sig`。若已安装 `chengyu-suite`，还需下载 `chengyu-suite-1.2.2-1-any.pkg.tar.zst` 及其 `.sig`。元包精确依赖对应版本的桌面和运行库，三个包需在同一笔事务中升级。基础 `SHA256SUMS` 的校验范围是发布包及源码记录，仓库元包使用独立签名校验。若系统尚未信任发行密钥，请先按[首次安装](#首次安装)中的步骤导入密钥。
 
 ```bash
 (
-  desktop_package=./chengyu-desktop-1.2.2-1-x86_64.pkg.tar.zst
-  runtime_package=./chengyu-runtime-6.8.3-28-x86_64.pkg.tar.zst
+  packages=(
+    ./chengyu-desktop-1.2.2-1-x86_64.pkg.tar.zst
+    ./chengyu-runtime-6.8.3-28-x86_64.pkg.tar.zst
+  )
+  if pacman -Q chengyu-suite >/dev/null 2>&1; then
+    packages+=(./chengyu-suite-1.2.2-1-any.pkg.tar.zst)
+  fi
+  sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
   sha256sum -c --ignore-missing SHA256SUMS || exit 1
-  for package in "$desktop_package" "$runtime_package"; do
+  for package in "${packages[@]}"; do
     sudo pacman-key --verify "$package.sig" "$package" || exit 1
   done
-  sudo pacman -U "$desktop_package" "$runtime_package"
+  sudo pacman -U "${packages[@]}"
 )
 ```
 
