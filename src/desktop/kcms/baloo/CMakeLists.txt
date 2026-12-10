@@ -21,3 +21,11 @@ target_link_libraries(kcm_baloofile PRIVATE
     Qt::Widgets
     Qt::Qml
 )
+
+add_executable(chengyu-baloo-project-scan projectbuildoutputhelper.cpp projectbuildoutputs.cpp)
+target_link_libraries(chengyu-baloo-project-scan PRIVATE KF6::Baloo Qt::Core)
+# Keep uninstalled KCM builds usable without a system installation of the helper.
+set_target_properties(chengyu-baloo-project-scan PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:kcm_baloofile>")
+add_dependencies(kcm_baloofile chengyu-baloo-project-scan)
+target_compile_definitions(kcm_baloofile PRIVATE PROJECT_SCAN_HELPER_PATH="${KDE_INSTALL_FULL_LIBEXECDIR}/chengyu-baloo-project-scan")
+install(TARGETS chengyu-baloo-project-scan DESTINATION "${KDE_INSTALL_LIBEXECDIR}")

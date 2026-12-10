@@ -1,7 +1,7 @@
 {
-  "desktop": "chengyu-desktop=1.2.1-1",
+  "desktop": "chengyu-desktop=1.2.2-1",
   "runtime_version": "6.8.3",
-  "runtime_pkgrel": 27,
+  "runtime_pkgrel": 28,
   "runtime": [
     {
       "name": "attica",

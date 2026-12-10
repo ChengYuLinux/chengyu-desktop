@@ -15,6 +15,7 @@
 #include <KIO/Global>
 #include <KLocalizedString>
 #include <QDir>
+#include <QSet>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
@@ -44,6 +45,34 @@ QString makeHomePretty(const QString &url)
         return QString(url).replace(0, QDir::homePath().length(), QStringLiteral("~"));
     return url;
 }
+
+QString folderPrefix(const QString &path)
+{
+    return normalizeTrailingSlashes(QDir::cleanPath(path));
+}
+
+QSet<QString> folderPrefixes(const QStringList &paths)
+{
+    QSet<QString> prefixes;
+    for (const auto &path : paths) {
+        if (QDir::isAbsolutePath(path)) {
+            prefixes.insert(folderPrefix(path));
+        }
+    }
+    return prefixes;
+}
+
+qsizetype longestAncestor(const QSet<QString> &prefixes, const QString &path)
+{
+    qsizetype length = 0;
+    for (const auto &prefix : prefixes) {
+        if (path.startsWith(prefix)) {
+            length = std::max(length, prefix.size());
+        }
+    }
+    return length;
+}
+
 }
 
 FilteredFolderModel::FilteredFolderModel(BalooSettings *settings, QObject *parent)
@@ -75,13 +104,7 @@ void FilteredFolderModel::updateDirectoryList()
         QString icon;
 
         if (fromConfig) { // Normal folder
-            QString iconUrl = "file://" + url;
-
-            if (iconUrl.endsWith('/')) {
-                iconUrl.removeLast();
-            }
-
-            icon = KIO::iconNameForUrl(QUrl(iconUrl));
+            icon = KIO::iconNameForUrl(QUrl::fromLocalFile(QDir::cleanPath(url)));
         } else { // External disk
             icon = QStringLiteral("device-harddisk");
         }
@@ -189,6 +212,46 @@ void FilteredFolderModel::addFolder(const QString &url, const bool included = fa
         m_settings->setExcludedFolders(excluded);
     }
     m_deletedSettings.removeAll(nUrl);
+}
+
+QStringList FilteredFolderModel::projectBuildOutputsToExclude(const QList<ProjectBuildOutputs::Candidate> &candidates) const
+{
+    if (candidates.isEmpty() || !m_settings->indexingEnabled() || m_settings->isExcludedFoldersImmutable()) {
+        return {};
+    }
+
+    const auto includes = folderPrefixes(m_settings->folders());
+    const auto excludes = folderPrefixes(m_settings->excludedFolders());
+
+    QStringList result;
+    for (const auto &[path, savedIncludeLength] : candidates) {
+        const auto prefix = folderPrefix(path);
+        const bool containsInclude = std::any_of(includes.cbegin(), includes.cend(), [&prefix](const QString &include) {
+            return include.startsWith(prefix);
+        });
+        const auto pendingIncludeLength = longestAncestor(includes, prefix);
+        // Removing a saved include at a mount root can restore an automatic
+        // exclusion even if a less specific include remains pending.
+        if (!containsInclude && pendingIncludeLength >= savedIncludeLength && pendingIncludeLength >= longestAncestor(excludes, prefix)) {
+            result.append(path);
+        }
+    }
+    return result;
+}
+
+bool FilteredFolderModel::stageProjectBuildOutputExclusions(const QList<ProjectBuildOutputs::Candidate> &candidates)
+{
+    const auto paths = projectBuildOutputsToExclude(candidates);
+    if (paths.isEmpty() || paths.size() != candidates.size()) {
+        return false;
+    }
+
+    auto excluded = m_settings->excludedFolders();
+    for (const auto &path : paths) {
+        excluded.append(folderPrefix(path));
+    }
+    m_settings->setExcludedFolders(excluded);
+    return true;
 }
 
 void FilteredFolderModel::removeFolder(int row)

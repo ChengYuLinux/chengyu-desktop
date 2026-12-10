@@ -192,7 +192,7 @@ KCM.ScrollViewKCM {
                     text: i18nc("@action:button", "Start Indexing a Folder…")
                     icon.name: "list-add-symbolic"
                     onTriggered: {
-                        fileDialogLoader.included = true
+                        fileDialogLoader.purpose = "include"
                         fileDialogLoader.active = true
                     }
                 },
@@ -200,7 +200,16 @@ KCM.ScrollViewKCM {
                     text: i18nc("@action:button", "Stop Indexing a Folder…")
                     icon.name: "list-remove-symbolic"
                     onTriggered: {
-                        fileDialogLoader.included = false
+                        fileDialogLoader.purpose = "exclude"
+                        fileDialogLoader.active = true
+                    }
+                },
+                Kirigami.Action {
+                    text: i18nc("@action:button", "Exclude Project Build Outputs…")
+                    icon.name: "folder-development-symbolic"
+                    enabled: kcm.projectBuildOutputScanAvailable && !kcm.balooSettings.isExcludedFoldersImmutable
+                    onTriggered: {
+                        fileDialogLoader.purpose = "project"
                         fileDialogLoader.active = true
                     }
                 }
@@ -316,16 +325,29 @@ KCM.ScrollViewKCM {
     Loader {
         id: fileDialogLoader
 
-        property bool included: false
+        property string purpose: "exclude"
 
         active: false
 
         sourceComponent: QtDialogs.FolderDialog {
-            title: fileDialogLoader.included ? i18nc("@title:window", "Select a folder to include") : i18nc("@title:window", "Select a folder to exclude")
+            title: switch (fileDialogLoader.purpose) {
+                case "include": return i18nc("@title:window", "Select a folder to include")
+                case "project": return i18nc("@title:window", "Select a project folder")
+                default: return i18nc("@title:window", "Select a folder to exclude")
+            }
             currentFolder: StandardPaths.standardLocations(StandardPaths.HomeLocation)[0]
 
             onAccepted: {
-                kcm.filteredModel.addFolder(selectedFolder, fileDialogLoader.included)
+                if (fileDialogLoader.purpose === "project") {
+                    projectOutputsDialog.paths = []
+                    projectOutputsDialog.resultsChanged = false
+                    projectOutputsDialog.staging = false
+                    projectOutputsDialog.scanning = true
+                    projectOutputsDialog.open()
+                    kcm.scanProjectBuildOutputs(selectedFolder)
+                } else {
+                    kcm.filteredModel.addFolder(selectedFolder, fileDialogLoader.purpose === "include")
+                }
                 fileDialogLoader.active = false
             }
 
@@ -334,6 +356,124 @@ KCM.ScrollViewKCM {
             }
 
             Component.onCompleted: open()
+        }
+    }
+
+    Connections {
+        target: kcm
+        function onProjectBuildOutputsFound(paths) {
+            projectOutputsDialog.paths = paths
+            projectOutputsDialog.scanning = false
+        }
+        function onProjectBuildOutputExclusionsStaged(staged) {
+            if (!projectOutputsDialog.staging) {
+                return
+            }
+            projectOutputsDialog.staging = false
+            if (staged) {
+                projectOutputsDialog.close()
+            } else {
+                projectOutputsDialog.paths = []
+                projectOutputsDialog.resultsChanged = true
+            }
+        }
+        function onProjectBuildOutputPreviewInvalidated() {
+            if (projectOutputsDialog.visible) {
+                projectOutputsDialog.paths = []
+                projectOutputsDialog.scanning = false
+                projectOutputsDialog.staging = false
+                projectOutputsDialog.resultsChanged = true
+            }
+        }
+    }
+
+    Kirigami.Dialog {
+        id: projectOutputsDialog
+
+        property list<string> paths
+        property bool scanning: false
+        property bool staging: false
+        property bool resultsChanged: false
+
+        parent: QQC2.Overlay.overlay
+        anchors.centerIn: parent
+        title: i18nc("@title:window", "Exclude Project Build Outputs")
+        preferredWidth: Kirigami.Units.gridUnit * 30
+        maximumWidth: preferredWidth
+        maximumHeight: Math.min(absoluteMaximumHeight, Kirigami.Units.gridUnit * 24)
+        standardButtons: scanning || paths.length > 0 ? Kirigami.Dialog.Cancel : Kirigami.Dialog.Close
+        onAboutToHide: {
+            staging = false
+            kcm.discardProjectBuildOutputPreview()
+        }
+        customFooterActions: [
+            Kirigami.Action {
+                text: i18nc("@action:button", "Add Exclusions")
+                visible: projectOutputsDialog.paths.length > 0
+                enabled: !projectOutputsDialog.staging
+                onTriggered: {
+                    if (kcm.stageProjectBuildOutputExclusions()) {
+                        projectOutputsDialog.staging = true
+                    } else {
+                        projectOutputsDialog.paths = []
+                        projectOutputsDialog.resultsChanged = true
+                    }
+                }
+            }
+        ]
+
+        Kirigami.Padding {
+            padding: Kirigami.Units.largeSpacing
+
+            contentItem: ColumnLayout {
+                spacing: Kirigami.Units.smallSpacing
+
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: {
+                        if (projectOutputsDialog.scanning) {
+                            return i18nc("@info", "Looking for CMake build outputs…")
+                        }
+                        if (projectOutputsDialog.staging) {
+                            return i18nc("@info", "Checking the selected build folders…")
+                        }
+                        if (kcm.projectBuildOutputScanFailed) {
+                            return i18nc("@info", "The build folder scanner could not complete the request.")
+                        }
+                        if (kcm.projectBuildOutputRootOpenFailed) {
+                            return i18nc("@info", "Could not open the project folder. Select an accessible folder that is not a symbolic link.")
+                        }
+                        if (projectOutputsDialog.resultsChanged) {
+                            return i18nc("@info", "The folders or indexing settings changed. Scan the project folder again.")
+                        }
+                        if (projectOutputsDialog.paths.length === 0) {
+                            return i18nc("@info", "No eligible CMake build outputs were found near the top of the selected folder.")
+                        }
+                        return i18nc("@info", "Add these build folders to the indexing exclusions? Click Apply to save the changes.")
+                    }
+                }
+
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    visible: !projectOutputsDialog.scanning && !projectOutputsDialog.resultsChanged && kcm.projectBuildOutputScanLimited
+                    text: i18nc("@info", "A scan limit was reached. The preview may show only some of the build folders.")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
+
+                Repeater {
+                    model: projectOutputsDialog.paths
+                    delegate: QQC2.Label {
+                        required property string modelData
+                        Layout.fillWidth: true
+                        text: modelData
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WrapAnywhere
+                    }
+                }
+            }
         }
     }
 }
