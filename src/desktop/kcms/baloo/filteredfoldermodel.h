@@ -12,6 +12,8 @@
 #include <Baloo/IndexerConfig>
 #include <QAbstractListModel>
 
+#include "projectbuildoutputs.h"
+
 class BalooSettings;
 
 class FilteredFolderModel : public QAbstractListModel
@@ -33,6 +35,8 @@ public:
 
     Q_INVOKABLE void addFolder(const QString &folder, const bool included);
     Q_INVOKABLE void removeFolder(int row);
+    QStringList projectBuildOutputsToExclude(const QList<ProjectBuildOutputs::Candidate> &candidates) const;
+    bool stageProjectBuildOutputExclusions(const QList<ProjectBuildOutputs::Candidate> &candidates);
     QHash<int, QByteArray> roleNames() const override;
 
 public Q_SLOTS:

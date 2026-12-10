@@ -156,3 +156,75 @@ msgstr "选择要索引的文件夹"
 msgctxt "@title:window"
 msgid "Select a folder to exclude"
 msgstr "选择不索引的文件夹"
+
+#: ui/main.qml:208
+#, kde-format
+msgctxt "@action:button"
+msgid "Exclude Project Build Outputs…"
+msgstr "排除项目构建产物…"
+
+#: ui/main.qml:335
+#, kde-format
+msgctxt "@title:window"
+msgid "Select a project folder"
+msgstr "选择项目文件夹"
+
+#: ui/main.qml:400
+#, kde-format
+msgctxt "@title:window"
+msgid "Exclude Project Build Outputs"
+msgstr "排除项目构建产物"
+
+#: ui/main.qml:411
+#, kde-format
+msgctxt "@action:button"
+msgid "Add Exclusions"
+msgstr "添加排除项"
+
+#: ui/main.qml:437
+#, kde-format
+msgctxt "@info"
+msgid "Looking for CMake build outputs…"
+msgstr "正在查找 CMake 构建产物…"
+
+#: ui/main.qml:440
+#, kde-format
+msgctxt "@info"
+msgid "Checking the selected build folders…"
+msgstr "正在复核选定的构建文件夹…"
+
+#: ui/main.qml:443
+#, kde-format
+msgctxt "@info"
+msgid "The build folder scanner could not complete the request."
+msgstr "构建文件夹扫描程序未能完成请求。"
+
+#: ui/main.qml:446
+#, kde-format
+msgctxt "@info"
+msgid "Could not open the project folder. Select an accessible folder that is not a symbolic link."
+msgstr "无法打开项目文件夹。请选择有权访问且并非符号链接的文件夹。"
+
+#: ui/main.qml:449
+#, kde-format
+msgctxt "@info"
+msgid "The folders or indexing settings changed. Scan the project folder again."
+msgstr "文件夹或索引设置已更改。请重新扫描项目文件夹。"
+
+#: ui/main.qml:452
+#, kde-format
+msgctxt "@info"
+msgid "No eligible CMake build outputs were found near the top of the selected folder."
+msgstr "在所选文件夹的前几层中未找到可排除的 CMake 构建产物。"
+
+#: ui/main.qml:454
+#, kde-format
+msgctxt "@info"
+msgid "Add these build folders to the indexing exclusions? Click Apply to save the changes."
+msgstr "要从索引中排除这些构建文件夹吗？点击“应用”保存更改。"
+
+#: ui/main.qml:461
+#, kde-format
+msgctxt "@info"
+msgid "A scan limit was reached. The preview may show only some of the build folders."
+msgstr "已达到扫描上限，预览可能只显示部分构建文件夹。"

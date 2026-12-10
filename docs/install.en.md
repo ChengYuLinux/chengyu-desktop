@@ -22,9 +22,9 @@ Select the Chengyu Desktop Wayland session from a display manager that supports 
 
 ## Download and verify the release
 
-These steps download the complete suite. For an existing Chengyu suite, follow the [paired upgrade instructions](#upgrade-an-existing-suite) to download the desktop and runtime packages.
+These steps download the complete suite. For an existing Chengyu suite, follow the [upgrade instructions](#upgrade-an-existing-suite) to choose a repository or manual upgrade.
 
-In the release's **Assets** section, download the desktop, runtime, and nine app packages, the corresponding `.sig` files, and `SHA256SUMS` into an empty directory. New users also need `chengyu-release.asc`. The **Source code** archives are for browsing or building the source.
+In the release's **Assets** section, download the desktop, runtime, nine app packages, and the optional `fcitx5-chengyu-xcb` package with their corresponding `.sig` files. Also download `SHA256SUMS`, `SHA256SUMS.sig`, `SOURCE-COMMIT`, `SOURCE-COMMIT.sig`, and `chengyu-release.asc` into the same empty directory. Checking the complete manifest requires the optional package and its signature. The **Source code** archives are for browsing or building the source.
 
 If you have GitHub CLI, you can download the same assets this way. To select an older release, pass its tag after `release download`.
 
@@ -33,7 +33,8 @@ mkdir -p chengyu-download
 cd chengyu-download
 gh release download --repo ChengYuLinux/chengyu-desktop \
   --pattern '*.pkg.tar.zst' --pattern '*.pkg.tar.zst.sig' \
-  --pattern SHA256SUMS --pattern chengyu-release.asc
+  --pattern SHA256SUMS --pattern SHA256SUMS.sig \
+  --pattern SOURCE-COMMIT --pattern SOURCE-COMMIT.sig --pattern chengyu-release.asc
 sha256sum -c SHA256SUMS
 ```
 
@@ -56,10 +57,11 @@ sudo pacman-key --add ./chengyu-release.asc &&
   sudo pacman-key --lsign-key 6AB7BB655F508437C068AF7E992F7F2CBA940AD8
 ```
 
-After trusting the release key, verify the signatures and install all 11 packages from your download directory. See the [standalone packaging notes](../packaging/arch/README.md) if you are using system-provided dependencies.
+After trusting the release key, verify the signatures and install the suite from your download directory. If it includes the `chengyu-suite` metapackage, these commands also verify its detached signature and install it. See the [standalone packaging notes](../packaging/arch/README.md) if you are using system-provided dependencies.
 
 ```bash
 (
+  sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
   sha256sum -c SHA256SUMS || exit 1
   for package in ./chengyu-*.pkg.tar.zst; do
     sudo pacman-key --verify "$package.sig" "$package" || exit 1
@@ -78,17 +80,29 @@ sudo pacman -S --needed sddm &&
 
 ## Upgrade an existing suite
 
-From the `v1.2.1` release, download desktop `1.2.1-1`, runtime `6.8.3-27`, their two `.sig` files, and `SHA256SUMS`. Upgrade the desktop and runtime in one transaction to preserve the installed app versions. If your system needs to trust the release key, follow the key import steps under [First install](#first-install).
+If you have enabled the `[chengyu]` repository, run a full system upgrade. Pacman upgrades the desktop, runtime, installed suite metapackage, and other available package updates in one transaction.
+
+```bash
+sudo pacman -Syu
+```
+
+For a manual upgrade, download desktop `1.2.2-1`, runtime `6.8.3-28`, their `.sig` files, `SHA256SUMS`, and `SHA256SUMS.sig` from the `v1.2.2` release. If `chengyu-suite` is installed, also download `chengyu-suite-1.2.2-1-any.pkg.tar.zst` and its `.sig` file. The metapackage pins exact desktop and runtime versions, so upgrade all three in one transaction. The base `SHA256SUMS` covers the release packages and source records. Verify the metapackage with its detached signature. If your system needs to trust the release key, follow the key import steps under [First install](#first-install).
 
 ```bash
 (
-  desktop_package=./chengyu-desktop-1.2.1-1-x86_64.pkg.tar.zst
-  runtime_package=./chengyu-runtime-6.8.3-27-x86_64.pkg.tar.zst
+  packages=(
+    ./chengyu-desktop-1.2.2-1-x86_64.pkg.tar.zst
+    ./chengyu-runtime-6.8.3-28-x86_64.pkg.tar.zst
+  )
+  if pacman -Q chengyu-suite >/dev/null 2>&1; then
+    packages+=(./chengyu-suite-1.2.2-1-any.pkg.tar.zst)
+  fi
+  sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
   sha256sum -c --ignore-missing SHA256SUMS || exit 1
-  for package in "$desktop_package" "$runtime_package"; do
+  for package in "${packages[@]}"; do
     sudo pacman-key --verify "$package.sig" "$package" || exit 1
   done
-  sudo pacman -U "$desktop_package" "$runtime_package"
+  sudo pacman -U "${packages[@]}"
 )
 ```
 

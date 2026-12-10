@@ -1,10 +1,10 @@
 # 澄屿运行库与应用套件
 
-套件包含桌面、运行库和九个澄屿应用包。本版的 `chengyu-runtime 6.8.3-27` 依赖 `chengyu-desktop 1.2.1-1`。运行库使用锁定版本的 Arch 签名包以及[从源码构建的 KDE 回移组件](runtime-overlays.md)。九个应用包沿用 1.1.0 稳定版的产物，保留对应上游包的许可证、资源和系统集成数据。各包沿用二进制、插件和桌面文件的系统路径，供现有应用调用。
+套件包含桌面、运行库和九个澄屿应用包。本版的 `chengyu-runtime 6.8.3-28` 依赖 `chengyu-desktop 1.2.2-1`。运行库使用锁定版本的 Arch 签名包以及[从源码构建的 KDE 回移组件](runtime-overlays.md)。九个应用包沿用 1.1.0 稳定版的产物，保留对应上游包的许可证、资源和系统集成数据。各包沿用二进制、插件和桌面文件的系统路径，供现有应用调用。
 
 pacman 在同一次事务中用等价的包版本替换被套件接管的发行版包。套件仍使用系统提供的 Qt、图形驱动、音频服务和其他通用依赖。后续更新运行库时，需要更新锁定清单、重新生成包并复验桌面会话。完整构建来源记录在 `/usr/share/chengyu/suite/`。
 
-已安装澄屿套件的用户，在同一笔事务中升级桌面和运行库即可。单独升级过应用的用户也可以保留已安装的应用版本。
+已安装澄屿套件的用户可通过 `[chengyu]` 仓库执行完整系统升级。手动升级时，应在同一笔事务中升级桌面、运行库和已安装的 `chengyu-suite` 元包。
 
 ## 首次安装和验证
 
@@ -14,6 +14,7 @@ pacman 在同一次事务中用等价的包版本替换被套件接管的发行�
 
 ```bash
 (
+    sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
     sha256sum -c SHA256SUMS || exit 1
     for package in chengyu-*.pkg.tar.zst; do
         sudo pacman-key --verify "$package.sig" "$package" || exit 1
@@ -25,16 +26,7 @@ pacman 在同一次事务中用等价的包版本替换被套件接管的发行�
 
 ## 升级已有套件
 
-在解开的发布套件目录中检查校验值并验证两个升级包的签名，然后一并安装。
-
-```bash
-(
-    sha256sum -c SHA256SUMS || exit 1
-    for package in chengyu-desktop-1.2.1-1-x86_64.pkg.tar.zst chengyu-runtime-6.8.3-27-x86_64.pkg.tar.zst; do
-        sudo pacman-key --verify "$package.sig" "$package" || exit 1
-    done
-) && sudo pacman -U ./chengyu-desktop-1.2.1-1-x86_64.pkg.tar.zst ./chengyu-runtime-6.8.3-27-x86_64.pkg.tar.zst
-```
+已启用 `[chengyu]` 仓库的用户执行 `sudo pacman -Syu`。手动升级时，请按[安装指南](../../../docs/install.md#升级已有套件)验证签名并成对升级桌面与运行库。若已安装 `chengyu-suite`，将经过独立签名验证的 `chengyu-suite-1.2.2-1-any.pkg.tar.zst` 加入同一笔事务。
 
 ## 重新打包
 
