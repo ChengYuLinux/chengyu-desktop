@@ -34,8 +34,11 @@ PlasmoidItem {
         ItemListDialog {}
     }
 
-    property Kicker.KAStatsFavoritesModel globalFavorites: rootModelInstance.favoritesModel as Kicker.KAStatsFavoritesModel
-    property Kicker.SimpleFavoritesModel systemFavorites: rootModelInstance.systemFavoritesModel as Kicker.SimpleFavoritesModel
+    property bool dashboardRequested: false
+    readonly property Kicker.RootModel rootModel: modelLoader.item?.rootModel ?? null
+    readonly property Kicker.RunnerModel runnerModel: modelLoader.item?.runnerModel ?? null
+    readonly property Kicker.KAStatsFavoritesModel globalFavorites: rootModel ? rootModel.favoritesModel as Kicker.KAStatsFavoritesModel : null
+    readonly property Kicker.SimpleFavoritesModel systemFavorites: rootModel ? rootModel.systemFavoritesModel as Kicker.SimpleFavoritesModel : null
 
     Plasmoid.icon: Plasmoid.configuration.useCustomButtonImage ? Plasmoid.configuration.customButtonImage : Plasmoid.configuration.icon
 
@@ -54,6 +57,7 @@ PlasmoidItem {
         CompactRepresentation {
             dashWindowComponent: dashboardRepresentationComponent
             toolTipSubText: kicker.toolTipSubText
+            onDashboardRequested: kicker.dashboardRequested = true
         }
     }
 
@@ -62,8 +66,8 @@ PlasmoidItem {
         MenuRepresentation {
             globalFavorites: kicker.globalFavorites
             systemFavorites: kicker.systemFavorites
-            rootModel: rootModelInstance
-            runnerModel: runnerModelInstance
+            rootModel: kicker.rootModel
+            runnerModel: kicker.runnerModel
             onInteractionConcluded: kicker.expanded = false
         }
     }
@@ -73,54 +77,90 @@ PlasmoidItem {
         DashboardRepresentation {
             globalFavorites: kicker.globalFavorites
             systemFavorites: kicker.systemFavorites
-            rootModel: rootModelInstance
-            runnerModel: runnerModelInstance
+            rootModel: kicker.rootModel
+            runnerModel: kicker.runnerModel
             onInteractionConcluded: toggle()
         }
     }
 
-    Kicker.RootModel {
-        id: rootModelInstance
+    // A dashboard button can stay on a panel without loading its application and search models.
+    Loader {
+        id: modelLoader
+        active: !kicker.isDash || kicker.dashboardRequested
 
-        autoPopulate: false
+        sourceComponent: Item {
+            readonly property alias rootModel: rootModelInstance
+            readonly property alias runnerModel: runnerModelInstance
 
-        appNameFormat: kicker.isDash ? 0 : Plasmoid.configuration.appNameFormat // appNameFormat = 0 -> AppName Only
-        flat: kicker.isDash || Plasmoid.configuration.limitDepth
-        sorted: Plasmoid.configuration.alphaSort
-        showSeparators: !kicker.isDash && !sorted
-        showRootSeparator: !kicker.isDash
-        highlightNewlyInstalledApps: Plasmoid.configuration.highlightNewlyInstalledApps
-        // TODO: appletInterface property now can be ported to "applet" and have the real Applet* assigned directly
-        appletInterface: kicker
+            Kicker.RootModel {
+                id: rootModelInstance
 
-        showAllApps: kicker.isDash
-        showAllAppsCategorized: true
-        showTopLevelItems: !kicker.isDash
-        showRecentApps: Plasmoid.configuration.showRecentApps
-        showRecentDocs: Plasmoid.configuration.showRecentDocs
-        showRecentFolders: Plasmoid.configuration.showRecentFolders
-        recentOrdering: Plasmoid.configuration.recentOrdering
+                autoPopulate: false
 
-        onShowRecentAppsChanged: {
-            Plasmoid.configuration.showRecentApps = showRecentApps;
-        }
+                appNameFormat: kicker.isDash ? 0 : Plasmoid.configuration.appNameFormat // appNameFormat = 0 -> AppName Only
+                flat: kicker.isDash || Plasmoid.configuration.limitDepth
+                sorted: Plasmoid.configuration.alphaSort
+                showSeparators: !kicker.isDash && !sorted
+                showRootSeparator: !kicker.isDash
+                highlightNewlyInstalledApps: Plasmoid.configuration.highlightNewlyInstalledApps
+                // TODO: appletInterface property now can be ported to "applet" and have the real Applet* assigned directly
+                appletInterface: kicker
 
-        onShowRecentDocsChanged: {
-            Plasmoid.configuration.showRecentDocs = showRecentDocs;
-        }
+                showAllApps: kicker.isDash
+                showAllAppsCategorized: true
+                showTopLevelItems: !kicker.isDash
+                showRecentApps: Plasmoid.configuration.showRecentApps
+                showRecentDocs: Plasmoid.configuration.showRecentDocs
+                showRecentFolders: Plasmoid.configuration.showRecentFolders
+                recentOrdering: Plasmoid.configuration.recentOrdering
 
-        onRecentOrderingChanged: {
-            Plasmoid.configuration.recentOrdering = recentOrdering;
-        }
-
-        Component.onCompleted: {
-            (favoritesModel as Kicker.KAStatsFavoritesModel).initForClient("org.kde.plasma.kicker.favorites.instance-" + Plasmoid.id)
-
-            if (!Plasmoid.configuration.favoritesPortedToKAstats) {
-                if (favoritesModel.count < 1) {
-                    (favoritesModel as Kicker.KAStatsFavoritesModel).portOldFavorites(Plasmoid.configuration.favoriteApps);
+                onShowRecentAppsChanged: {
+                    Plasmoid.configuration.showRecentApps = showRecentApps;
                 }
-                Plasmoid.configuration.favoritesPortedToKAstats = true;
+
+                onShowRecentDocsChanged: {
+                    Plasmoid.configuration.showRecentDocs = showRecentDocs;
+                }
+
+                onRecentOrderingChanged: {
+                    Plasmoid.configuration.recentOrdering = recentOrdering;
+                }
+
+                onRefreshed: kicker.modelRefreshed()
+
+                Component.onCompleted: {
+                    (favoritesModel as Kicker.KAStatsFavoritesModel).initForClient("org.kde.plasma.kicker.favorites.instance-" + Plasmoid.id)
+
+                    if (!Plasmoid.configuration.favoritesPortedToKAstats) {
+                        if (favoritesModel.count < 1) {
+                            (favoritesModel as Kicker.KAStatsFavoritesModel).portOldFavorites(Plasmoid.configuration.favoriteApps);
+                        }
+                        Plasmoid.configuration.favoritesPortedToKAstats = true;
+                    }
+                }
+            }
+
+            Kicker.RunnerModel {
+                id: runnerModelInstance
+
+                appletInterface: kicker
+
+                favoritesModel: kicker.globalFavorites as Kicker.KAStatsFavoritesModel
+
+                runners: {
+                    const results = ["krunner_services",
+                                     "krunner_systemsettings",
+                                     "krunner_sessions",
+                                     "krunner_powerdevil",
+                                     "calculator",
+                                     "unitconverter"];
+
+                    if (Plasmoid.configuration.useExtraRunners) {
+                        results.push(...Plasmoid.configuration.extraRunners);
+                    }
+
+                    return results;
+                }
             }
         }
     }
@@ -137,30 +177,9 @@ PlasmoidItem {
         target: Plasmoid.configuration
 
         function onFavoriteSystemActionsChanged() {
-            kicker.systemFavorites.favorites = Plasmoid.configuration.favoriteSystemActions;
-        }
-    }
-
-    Kicker.RunnerModel {
-        id: runnerModelInstance
-
-        appletInterface: kicker
-
-        favoritesModel: kicker.globalFavorites as Kicker.KAStatsFavoritesModel
-
-        runners: {
-            const results = ["krunner_services",
-                             "krunner_systemsettings",
-                             "krunner_sessions",
-                             "krunner_powerdevil",
-                             "calculator",
-                             "unitconverter"];
-
-            if (Plasmoid.configuration.useExtraRunners) {
-                results.push(...Plasmoid.configuration.extraRunners);
+            if (kicker.systemFavorites) {
+                kicker.systemFavorites.favorites = Plasmoid.configuration.favoriteSystemActions;
             }
-
-            return results;
         }
     }
 
@@ -197,7 +216,5 @@ PlasmoidItem {
         if (Plasmoid.hasOwnProperty("activationTogglesExpanded")) {
             Plasmoid.activationTogglesExpanded = !kicker.isDash
         }
-
-        rootModelInstance.refreshed.connect(modelRefreshed);
     }
 }
