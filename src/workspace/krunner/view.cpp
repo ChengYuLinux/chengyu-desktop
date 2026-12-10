@@ -36,8 +36,6 @@ KCONFIGGROUP_DECLARE_ENUM_QOBJECT(View, HistoryBehavior)
 
 View::View(QWindow *)
     : PlasmaQuick::PlasmaWindow()
-    , m_engine(PlasmaQuick::globalEngine())
-    , m_floating(false)
 {
     KCrash::initialize();
 
@@ -59,27 +57,13 @@ View::View(QWindow *)
         }
     });
     connect(&m_consumer, &KActivities::Consumer::currentActivityChanged, this, &View::activityChanged);
-    Q_EMIT activityChanged(m_consumer.currentActivity());
 
     loadConfig();
 
     new AppAdaptor(this);
     QDBusConnection::sessionBus().registerObject(u"/App"_s, this);
 
-    QQmlComponent component(m_engine.get(), u"org.kde.krunner.private.view"_s, u"RunCommand"_s);
-    QVariantMap properties{{u"runnerWindow"_s, QVariant::fromValue(this)}};
-    auto obj = component.createWithInitialProperties(properties);
-
-    auto item = qobject_cast<QQuickItem *>(obj);
-    setMainItem(item);
-
-    auto updateSize = [this]() {
-        resize(QSize(mainItem()->implicitWidth(), mainItem()->implicitHeight()).grownBy(padding()).boundedTo(screen()->availableSize().shrunkBy(margins())));
-    };
-
-    connect(item, &QQuickItem::implicitHeightChanged, this, updateSize);
-    connect(this, &View::paddingChanged, this, updateSize);
-    updateSize();
+    connect(this, &View::paddingChanged, this, &View::updateSize);
 
     auto screenRemoved = [this](QScreen *screen) {
         if (screen == this->screen()) {
@@ -95,6 +79,35 @@ View::View(QWindow *)
 View::~View()
 {
     delete mainItem();
+}
+
+bool View::createView()
+{
+    auto engine = PlasmaQuick::globalEngine();
+    QQmlComponent component(engine.get(), u"org.kde.krunner.private.view"_s, u"RunCommand"_s);
+    const QVariantMap properties{{u"runnerWindow"_s, QVariant::fromValue(this)}};
+    auto object = std::unique_ptr<QObject>(component.createWithInitialProperties(properties));
+    auto item = qobject_cast<QQuickItem *>(object.get());
+    if (!item) {
+        qWarning() << "Could not load the KRunner view:" << component.errors();
+        return false;
+    }
+
+    m_engine = std::move(engine);
+    object.release();
+    setMainItem(item);
+    connect(item, &QQuickItem::implicitHeightChanged, this, &View::updateSize);
+    Q_EMIT activityChanged(m_consumer.currentActivity());
+    updateSize();
+    return true;
+}
+
+void View::updateSize()
+{
+    if (auto item = mainItem(); item && screen()) {
+        const auto wantedSize = QSize(item->implicitWidth(), item->implicitHeight()).grownBy(padding());
+        resize(wantedSize.boundedTo(screen()->availableSize().shrunkBy(margins())));
+    }
 }
 
 QMargins View::margins()
@@ -194,15 +207,26 @@ void View::toggleDisplay()
     }
 }
 
-void View::display()
+bool View::showRunner()
 {
+    if (!mainItem() && !createView()) {
+        return false;
+    }
     positionOnScreen();
     setVisible(true);
+    return true;
+}
+
+void View::display()
+{
+    showRunner();
 }
 
 void View::displaySingleRunner(const QString &runnerName)
 {
-    display();
+    if (!showRunner()) {
+        return;
+    }
 
     mainItem()->setProperty("singleRunner", runnerName);
     mainItem()->setProperty("query", QString());
@@ -210,7 +234,9 @@ void View::displaySingleRunner(const QString &runnerName)
 
 void View::displayWithClipboardContents()
 {
-    display();
+    if (!showRunner()) {
+        return;
+    }
 
     // On Wayland we cannot retrieve the clipboard selection until we get the focus
     if (QGuiApplication::focusWindow()) {
@@ -224,7 +250,9 @@ void View::displayWithClipboardContents()
 
 void View::query(const QString &term)
 {
-    display();
+    if (!showRunner()) {
+        return;
+    }
 
     mainItem()->setProperty("singleRunner", QString());
     mainItem()->setProperty("query", term);
@@ -232,7 +260,9 @@ void View::query(const QString &term)
 
 void View::querySingleRunner(const QString &runnerName, const QString &term)
 {
-    display();
+    if (!showRunner()) {
+        return;
+    }
 
     mainItem()->setProperty("singleRunner", runnerName);
     mainItem()->setProperty("query", term);
