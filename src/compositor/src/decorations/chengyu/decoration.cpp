@@ -6,22 +6,31 @@
 #include <KDecoration3/DecoratedWindow>
 #include <KDecoration3/Decoration>
 #include <KDecoration3/DecorationButton>
-#include <KDecoration3/DecorationButtonGroup>
 #include <KDecoration3/DecorationSettings>
 #include <KPluginFactory>
 #include <QFontMetricsF>
 #include <QPainter>
+#include <QPainterPath>
+
+#include <algorithm>
+#include <array>
 
 namespace
 {
 using namespace KDecoration3;
 constexpr qreal windowRadius = 10;
+constexpr qreal titleBarHeight = 30;
+constexpr int buttonWidth = 30;
+constexpr int buttonInset = 7;
+constexpr int dragStripWidth = 10;
+constexpr qreal captionMargin = 12;
 
-class TrafficLight : public DecorationButton
+class ChengyuButton : public DecorationButton
 {
 public:
-    TrafficLight(DecorationButtonType type, Decoration *decoration)
+    ChengyuButton(DecorationButtonType type, Decoration *decoration, const QColor &foreground)
         : DecorationButton(type, decoration, decoration)
+        , m_foreground(foreground)
     {
         connect(this, &DecorationButton::hoveredChanged, this, [this] { update(); });
         connect(this, &DecorationButton::pressedChanged, this, [this] { update(); });
@@ -31,45 +40,73 @@ public:
 
     void paint(QPainter *painter, const QRectF &) override
     {
-        QColor color;
-        switch (type()) {
-        case DecorationButtonType::Close:
-            color = QColor(235, 81, 76);
-            break;
-        case DecorationButtonType::Minimize:
-            color = QColor(246, 176, 34);
-            break;
-        case DecorationButtonType::Maximize:
-            color = QColor(86, 194, 65);
-            break;
-        default:
+        const QRectF bounds = geometry();
+        if (bounds.isEmpty()) {
             return;
         }
-        if (!isEnabled()) {
-            color = QColor(128, 135, 143);
-        } else if (isPressed()) {
-            color = color.darker(125);
-        }
-        const QPointF center = geometry().center();
         painter->save();
+        painter->setClipRect(bounds, Qt::IntersectClip);
         painter->setRenderHint(QPainter::Antialiasing);
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(color);
-        painter->drawEllipse(center, 6, 6);
-        if (isHovered() && isEnabled()) {
-            painter->setPen(QPen(color.darker(300), 1.1, Qt::SolidLine, Qt::RoundCap));
+        painter->translate(bounds.center());
+
+        if (isEnabled() && (isHovered() || isPressed())) {
+            QColor background = m_foreground;
+            qreal opacity = isPressed() ? 0.21 : 0.12;
             if (type() == DecorationButtonType::Close) {
-                painter->drawLine(center + QPointF(-2, -2), center + QPointF(2, 2));
-                painter->drawLine(center + QPointF(-2, 2), center + QPointF(2, -2));
-            } else {
-                painter->drawLine(center + QPointF(-2.5, 0), center + QPointF(2.5, 0));
-                if (type() == DecorationButtonType::Maximize && !isChecked()) {
-                    painter->drawLine(center + QPointF(0, -2.5), center + QPointF(0, 2.5));
+                const QColor warning = decoration()->window()->color(ColorGroup::Warning, ColorRole::Foreground);
+                if (warning.isValid()) {
+                    background = warning;
+                    opacity = isPressed() ? 0.37 : 0.24;
                 }
             }
+            background.setAlphaF(opacity);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(background);
+            const qreal highlightWidth = std::min<qreal>(bounds.width(), 24);
+            painter->drawRoundedRect(QRectF(-highlightWidth / 2, -11, highlightWidth, 22), 5, 5);
+        }
+
+        const qreal iconScale = std::min<qreal>(bounds.width() / 14, 1);
+        painter->scale(iconScale, iconScale);
+        QColor foreground = m_foreground;
+        if (!isEnabled()) {
+            foreground.setAlphaF(0.42);
+        }
+        painter->setBrush(Qt::NoBrush);
+        painter->setPen(QPen(foreground, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        switch (type()) {
+        case DecorationButtonType::Minimize:
+            painter->drawLine(QPointF(-4.5, 0), QPointF(4.5, 0));
+            break;
+        case DecorationButtonType::Maximize:
+            if (isChecked()) {
+                painter->drawRoundedRect(QRectF(-5.25, -2.75, 8, 8), 1.25, 1.25);
+                QPainterPath rearWindow;
+                rearWindow.moveTo(-2.75, -2.75);
+                rearWindow.lineTo(-2.75, -4);
+                rearWindow.quadTo(-2.75, -5.25, -1.5, -5.25);
+                rearWindow.lineTo(4, -5.25);
+                rearWindow.quadTo(5.25, -5.25, 5.25, -4);
+                rearWindow.lineTo(5.25, 1.5);
+                rearWindow.quadTo(5.25, 2.75, 4, 2.75);
+                rearWindow.lineTo(2.75, 2.75);
+                painter->drawPath(rearWindow);
+            } else {
+                painter->drawRoundedRect(QRectF(-4.5, -4.5, 9, 9), 1.5, 1.5);
+            }
+            break;
+        case DecorationButtonType::Close:
+            painter->drawLine(QPointF(-4, -4), QPointF(4, 4));
+            painter->drawLine(QPointF(-4, 4), QPointF(4, -4));
+            break;
+        default:
+            break;
         }
         painter->restore();
     }
+
+private:
+    const QColor &m_foreground;
 };
 
 class ChengyuDecoration : public Decoration
@@ -86,19 +123,19 @@ public:
 
     bool init() override
     {
-        m_buttons = new DecorationButtonGroup(this);
-        for (const auto type : {DecorationButtonType::Close, DecorationButtonType::Minimize, DecorationButtonType::Maximize}) {
-            auto *button = new TrafficLight(type, this);
-            button->setGeometry(QRectF(0, 0, 22, 30));
-            m_buttons->addButton(button);
-        }
-        m_buttons->setPos(QPointF(7, 0));
+        // Assign physical positions while DecorationButton handles input and actions.
+        m_buttons = {
+            new ChengyuButton(DecorationButtonType::Minimize, this, m_foreground),
+            new ChengyuButton(DecorationButtonType::Maximize, this, m_foreground),
+            new ChengyuButton(DecorationButtonType::Close, this, m_foreground),
+        };
         setResizeOnlyBorders(QMarginsF(5, 5, 5, 5));
         connect(window(), &DecoratedWindow::sizeChanged, this, &ChengyuDecoration::updateGeometry);
         connect(window(), &DecoratedWindow::adjacentScreenEdgesChanged, this, &ChengyuDecoration::updateGeometry);
         connect(window(), &DecoratedWindow::scaleChanged, this, &ChengyuDecoration::updateGeometry);
         connect(window(), &DecoratedWindow::maximizedChanged, this, &ChengyuDecoration::updateGeometry);
         connect(window(), &DecoratedWindow::captionChanged, this, [this] { update(); });
+        connect(window(), &DecoratedWindow::paletteChanged, this, [this] { update(); });
         connect(settings().get(), &DecorationSettings::fontChanged, this, [this] { update(); });
         m_themeWatcher = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("plasmarc")));
         connect(m_themeWatcher.get(), &KConfigWatcher::configChanged, this, &ChengyuDecoration::updateMaterial);
@@ -110,14 +147,27 @@ public:
     {
         const QRectF bar = titleBar();
         painter->fillRect(repaintArea, m_tint);
-        const QRectF bounds = titleBar().adjusted(m_buttons->geometry().right() + 8, 0, -12, 0);
+        QRectF bounds = bar.adjusted(captionMargin, 0, 0, 0);
+        bounds.setRight(m_buttons.front()->geometry().left() - captionMargin);
         if (bounds.width() > 0) {
+            painter->save();
+            painter->setClipRect(bounds, Qt::IntersectClip);
             painter->setPen(m_foreground);
             painter->setFont(settings()->font());
             const QFontMetricsF metrics(painter->font());
-            painter->drawText(bounds, Qt::AlignCenter, metrics.elidedText(window()->caption(), Qt::ElideRight, bounds.width()));
+            const QString caption = metrics.elidedText(window()->caption(), Qt::ElideRight, bounds.width());
+            const qreal width = metrics.horizontalAdvance(caption);
+            const qreal centeredLeft = bar.center().x() - width / 2;
+            const qreal rightmostLeft = std::max(bounds.left(), bounds.right() - width);
+            bounds.setLeft(std::clamp(centeredLeft, bounds.left(), rightmostLeft));
+            painter->drawText(bounds, Qt::AlignLeft | Qt::AlignAbsolute | Qt::AlignVCenter | Qt::TextSingleLine, caption);
+            painter->restore();
         }
-        m_buttons->paint(painter, repaintArea);
+        for (auto *button : m_buttons) {
+            if (button->isVisible()) {
+                button->paint(painter, repaintArea);
+            }
+        }
     }
 
 private:
@@ -139,17 +189,29 @@ private:
         const BorderOutline outline = window()->isMaximized() ? BorderOutline()
             : BorderOutline(1.0 / window()->scale(), Chengyu::surfaceEdge(m_tint), radius);
         setState([&](DecorationState *state) {
-            state->setBorders(QMarginsF(0, 30, 0, 0));
+            state->setBorders(QMarginsF(0, titleBarHeight, 0, 0));
             state->setBorderRadius(radius);
             state->setBorderOutline(outline);
         });
-        const QRectF bar(0, 0, window()->size().width(), 30);
+        const QRectF bar(0, 0, std::max<qreal>(window()->size().width(), 0), titleBarHeight);
         setTitleBar(bar);
+        const int availableWidth = static_cast<int>(bar.width());
+        const int dragWidth = std::min(dragStripWidth, availableWidth / 4);
+        const int buttonCount = m_buttons.size();
+        const int controlsWidth = std::min(availableWidth - dragWidth, buttonWidth * buttonCount);
+        const int inset = std::min(buttonInset, availableWidth - dragWidth - controlsWidth);
+        const int controlsLeft = availableWidth - inset - controlsWidth;
+        int left = controlsLeft;
+        for (int i = 0; i < buttonCount; ++i) {
+            const int right = controlsLeft + controlsWidth * (i + 1) / buttonCount;
+            m_buttons[i]->setGeometry(QRectF(left, bar.top(), right - left, bar.height()));
+            left = right;
+        }
         setBlurRegion(m_glass ? QRegion(bar.toRect()) : QRegion());
         update();
     }
 
-    DecorationButtonGroup *m_buttons = nullptr;
+    std::array<ChengyuButton *, 3> m_buttons{};
     KConfigWatcher::Ptr m_themeWatcher;
     QColor m_tint;
     QColor m_foreground;

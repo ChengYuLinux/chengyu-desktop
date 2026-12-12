@@ -138,16 +138,16 @@ static KDecoration3::BorderSize stringToSize(const QString &name)
 void SettingsImpl::readSettings()
 {
     KConfigGroup config = kwinApp()->config()->group(QStringLiteral("org.kde.kdecoration2"));
-    const auto left = readDecorationButtons(config, "ButtonsOnLeft", {
-        KDecoration3::DecorationButtonType::Close,
-        KDecoration3::DecorationButtonType::Minimize,
-        KDecoration3::DecorationButtonType::Maximize,
-    });
+    const auto left = readDecorationButtons(config, "ButtonsOnLeft", {});
     if (left != m_leftButtons) {
         m_leftButtons = left;
         Q_EMIT decorationSettings()->decorationButtonsLeftChanged(m_leftButtons);
     }
-    const auto right = readDecorationButtons(config, "ButtonsOnRight", {});
+    const auto right = readDecorationButtons(config, "ButtonsOnRight", {
+        KDecoration3::DecorationButtonType::Minimize,
+        KDecoration3::DecorationButtonType::Maximize,
+        KDecoration3::DecorationButtonType::Close,
+    });
     if (right != m_rightButtons) {
         m_rightButtons = right;
         Q_EMIT decorationSettings()->decorationButtonsRightChanged(m_rightButtons);

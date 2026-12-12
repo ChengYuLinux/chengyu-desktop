@@ -284,7 +284,7 @@ def main(prefix):
     config = prefix / "etc/xdg"
     install_text(config / "plasmarc", "[Theme]\nname=chengyu-dark-glass\n")
     install_text(config / "kwinrc", "[org.kde.kdecoration2]\nlibrary=org.chengyu.decoration\n"
-                 "theme=Chengyu\nButtonsOnLeft=XIA\nButtonsOnRight=\n\n"
+                 "theme=Chengyu\nButtonsOnLeft=\nButtonsOnRight=IAX\n\n"
                  "[Desktops]\nRows=1\n\n[Plugins]\nchengyu-dynamic-workspacesEnabled=true\n"
                  "kwin4_effect_shapecornersEnabled=false\n")
     install_text(config / "kcminputrc", (DEFAULTS / "xdg/kcminputrc").read_text())

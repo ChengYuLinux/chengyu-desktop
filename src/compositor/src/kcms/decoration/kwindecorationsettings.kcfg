@@ -31,11 +31,11 @@
     </entry>
     <entry name="buttonsOnLeft" key="ButtonsOnLeft" type="String">
       <label>Titlebar left buttons</label>
-      <default>XIA</default>
+      <default></default>
     </entry>
     <entry name="buttonsOnRight" key="ButtonsOnRight" type="String">
       <label>Titlebar right buttons</label>
-      <default></default>
+      <default>IAX</default>
     </entry>
     <entry name="alwaysShowExcludeFromCapture" key="AlwaysShowExcludeFromCapture" type="Bool">
       <label>Always show "Hide from Screenshots and Screen Recordings" button, even if the window is not already excluded from screenshots and screen recordings.</label>

@@ -51,6 +51,7 @@
 #include "klookandfeelmanager.h"
 #include "lookandfeelsettings.h"
 #include "../../common/glass/theme.h"
+#include "titlebarlayoutmigration.h"
 
 using namespace std::chrono_literals;
 using namespace Qt::StringLiterals;
@@ -816,6 +817,8 @@ void waitForKonqi()
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    const QString titleBarMigrationProfile = qEnvironmentVariable("CHENGYU_MIGRATE_TITLEBAR_LAYOUT");
+    qunsetenv("CHENGYU_MIGRATE_TITLEBAR_LAYOUT");
 
     createConfigDirectory();
     setupCursor(true);
@@ -863,6 +866,10 @@ int main(int argc, char **argv)
         return 1;
     }
     setupPlasmaEnvironment();
+    if (!titleBarMigrationProfile.isEmpty() && Chengyu::isSession()
+        && !Chengyu::migrateTitleBarLayout(qEnvironmentVariable("CHENGYU_PREFIX"), titleBarMigrationProfile)) {
+        qCWarning(PLASMA_STARTUP) << "Chengyu could not migrate the saved title bar layout.";
+    }
     runStartupConfig();
     qputenv("XDG_SESSION_TYPE", "wayland");
 
