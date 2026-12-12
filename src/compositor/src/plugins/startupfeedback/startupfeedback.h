@@ -90,7 +90,6 @@ private:
     FeedbackType m_type;
     int m_cursorSize;
     KConfigWatcher::Ptr m_configWatcher;
-    bool m_splashVisible;
     std::chrono::seconds m_timeout;
 };
 

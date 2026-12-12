@@ -15,8 +15,8 @@ TestCase {
 
     when: refreshedSpy.count > 0
 
-    readonly property string service: "org.kde.KSplash"
-    readonly property string path: "/KSplash"
+    readonly property string service: "org.kde.plasma.tests.MockDBusService"
+    readonly property string path: "/MockDBusService"
     readonly property string iface: service
 
     DBus.Properties {

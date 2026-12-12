@@ -19,6 +19,3 @@ cursorTheme=breeze_cursors
 [kwinrc][org.kde.kdecoration2]
 library=org.kde.breeze
 theme=Breeze
-
-[ksplashrc][KSplash]
-Theme=org.kde.breeze.desktop

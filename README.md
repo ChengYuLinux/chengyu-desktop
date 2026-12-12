@@ -44,7 +44,7 @@ docs/             源码基线与开发文档
 
 ## 开机与登录
 
-澄屿的 SDDM 登录页、登录后的 KSplash 动画和 Plymouth 开机画面使用同一枚澄屿图标和深蓝底色。登录页和 KSplash 随系统语言显示「澄屿桌面」或 `Chengyu Desktop`，Plymouth 同时显示中英文。澄屿 SDDM 主题直接选择澄屿会话。澄屿 KSplash 主题加载失败时，桌面会跳过启动动画。
+澄屿的 SDDM 登录页和 Plymouth 开机画面使用同一枚澄屿图标和深蓝底色。登录页随系统语言显示「澄屿桌面」或 `Chengyu Desktop`，Plymouth 同时显示中英文。澄屿 SDDM 主题直接选择澄屿会话。
 
 `scripts/build.sh` 会把主题和 Wayland 会话文件放进构建的安装目录。要在使用 SDDM 的测试系统登记澄屿会话并启用登录主题，在下次启动显示管理器前安装：
 
@@ -52,9 +52,9 @@ docs/             源码基线与开发文档
 sudo scripts/install-startup-branding.sh sddm "$PWD/build/install"
 ```
 
-自定义了 `CHENGYU_PREFIX` 时，用实际的构建安装目录替换上面的路径。安装脚本默认检查执行 `sudo` 的账号能否启动会话。使用独立测试账号时，请将该账号作为最后一个参数，并将 `CHENGYU_PREFIX` 设为该账号可访问的目录后构建。安装脚本会提示覆盖主题选择或主题目录的 SDDM 配置。KSplash 使用澄屿会话自带的默认配置。验收虚拟机启用了自动登录时，注销后可以查看登录页。
+自定义了 `CHENGYU_PREFIX` 时，用实际的构建安装目录替换上面的路径。安装脚本默认检查执行 `sudo` 的账号能否启动会话。使用独立测试账号时，请将该账号作为最后一个参数，并将 `CHENGYU_PREFIX` 设为该账号可访问的目录后构建。安装脚本会提示覆盖主题选择或主题目录的 SDDM 配置。验收虚拟机启用了自动登录时，注销后可以查看登录页。
 
-在 systemd 图形启动中，Plymouth 会先释放显示设备并保留最后一帧，澄屿会话的 KWin 在启动动画出现前使用同色底面。
+在 systemd 图形启动中，Plymouth 会先释放显示设备并保留最后一帧，澄屿会话的 KWin 在桌面出现前使用同色底面。
 
 在已安装 Plymouth 且使用 mkinitcpio 的测试系统中，将 `plymouth` 加到 `/etc/mkinitcpio.conf` 的 `HOOKS`，放在 `udev` 或 `systemd` 之后。有磁盘解锁钩子时，将 Plymouth 放在解锁钩子前。给内核命令行加上 `quiet splash`，再安装主题并重建启动镜像：
 

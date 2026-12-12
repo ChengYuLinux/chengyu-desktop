@@ -28,7 +28,6 @@ void setupPlasmaEnvironment();
 void cleanupPlasmaEnvironment(const std::optional<QProcessEnvironment> &oldSystemdEnvironment);
 bool syncDBusEnvironment();
 void setupFontDpi();
-QProcess *setupKSplash();
 
 bool startPlasmaSession();
 

@@ -40,7 +40,7 @@ public:
         Cursors = 1 << 5,
         Fonts = 1 << 6,
         WindowSwitcher = 1 << 7,
-        SplashScreen = 1 << 8,
+        // Bit 8 is reserved for the removed splash screen setting.
         Wallpaper = 1 << 10,
         BorderSize = 1 << 11,
         AppearanceSettings = (1 << 12) - 1, // All the contents within Appearance
@@ -79,7 +79,6 @@ public:
     void setIcons(const QString &theme);
     void setPlasmaTheme(const QString &theme);
     void setCursorTheme(const QString theme);
-    void setSplashScreen(const QString &theme);
     void setWindowSwitcher(const QString &theme);
     void setWindowDecoration(const QString &library, const QString &theme, bool noPlugin);
     void setTitlebarLayout(const QString &leftbtns, const QString &rightbtns);

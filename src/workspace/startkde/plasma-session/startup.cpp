@@ -21,8 +21,6 @@
 #include "ksmserver_interface.h"
 
 #include <KCompositeJob>
-#include <KConfig>
-#include <KConfigGroup>
 #include <KIO/ApplicationLauncherJob>
 #include <KProcess>
 #include <KService>
@@ -140,17 +138,9 @@ Startup::Startup(QObject *parent)
     const AutoStart autostart;
 
     {
-        // This must block until started as it sets the WAYLAND_DISPLAY/DISPLAY env variables needed for the rest of the boot
-        // fortunately it's very fast as it's just starting a wrapper
+        // Wait for the wrapper to set WAYLAND_DISPLAY/DISPLAY for the rest of the session.
         StartServiceJob kwinWaylandJob(QStringLiteral("kwin_wayland_wrapper"), {QStringLiteral("--xwayland")}, QStringLiteral("org.kde.KWinWrapper"));
         kwinWaylandJob.exec();
-
-        const KConfig cfg(QStringLiteral("ksplashrc"));
-        // the splashscreen and progress indicator
-        KConfigGroup ksplashCfg = cfg.group(QStringLiteral("KSplash"));
-        if (ksplashCfg.readEntry("Engine", QStringLiteral("KSplashQML")) == QLatin1String("KSplashQML")) {
-            QProcess::startDetached(QStringLiteral("ksplashqml"), {});
-        }
     }
 
     KJob *phase1 = nullptr;

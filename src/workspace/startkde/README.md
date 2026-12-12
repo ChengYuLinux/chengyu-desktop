@@ -29,7 +29,6 @@ Session restore contains two binaries: `plasma-fallback-session-restore` and `pl
 ## waitforname
 
 `waitforname` is a DBus trick to ensure that any messages to system-invoked services are not lost. It marks itself as DBus-activatable for the relevant service names, but doesn't register those names itself. This makes the DBus daemon keep the messages queued until the real `plasmashell` starts and a notification server is running, at which point the messages are shown to the user via standard Plasma notifications.
-It is currently used by `plasmashell`, the notifications API, and `ksplash` for the ready signals.
 
 ## plasma-sourceenv.sh
 

@@ -4,7 +4,6 @@ add_subdirectory(libkwindevices)
 add_subdirectory( keyboard )
 add_subdirectory( access )
 add_subdirectory( dateandtime )
-add_subdirectory( ksplash )
 
 add_subdirectory( landingpage )
 add_subdirectory( keys )

@@ -14,6 +14,7 @@
 #include <ranges>
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QProcess>
@@ -25,6 +26,7 @@
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusConnectionInterface>
+#include <QDBusMetaType>
 #include <QDBusServiceWatcher>
 
 #include <KConfig>
@@ -40,7 +42,6 @@
 
 #include <KUpdateLaunchEnvironmentJob>
 
-#include <ksplashinterface.h>
 
 #include <signal.h>
 #include "startplasma.h"
@@ -595,20 +596,6 @@ bool syncDBusEnvironment()
     return true;
 }
 
-QProcess *setupKSplash()
-{
-    QProcess *p = nullptr;
-    const KConfig cfg(QStringLiteral("ksplashrc"));
-    // the splashscreen and progress indicator
-    KConfigGroup ksplashCfg = cfg.group(QStringLiteral("KSplash"));
-    if (ksplashCfg.readEntry("Engine", QStringLiteral("KSplashQML")) == QLatin1String("KSplashQML")) {
-        p = new QProcess;
-        p->setProcessChannelMode(QProcess::ForwardedChannels);
-        p->start(QStringLiteral("ksplashqml"), {ksplashCfg.readEntry("Theme", QStringLiteral("Breeze"))});
-    }
-    return p;
-}
-
 // If something went on an endless restart crash loop it will get blacklisted, as this is a clean login we will want to reset those counters
 // This is independent of whether we use the Plasma systemd boot
 void resetSystemdFailedUnits()
@@ -673,21 +660,6 @@ bool useSystemdBoot()
     return hasSystemdService(QStringLiteral("xdg-desktop-autostart.target"));
 }
 
-void startKSplashViaSystemd()
-{
-    const KConfig cfg(QStringLiteral("ksplashrc"));
-    // the splashscreen and progress indicator
-    KConfigGroup ksplashCfg = cfg.group(QStringLiteral("KSplash"));
-    if (ksplashCfg.readEntry("Engine", QStringLiteral("KSplashQML")) == QLatin1String("KSplashQML")) {
-        auto msg = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.systemd1"),
-                                                  QStringLiteral("/org/freedesktop/systemd1"),
-                                                  QStringLiteral("org.freedesktop.systemd1.Manager"),
-                                                  QStringLiteral("StartUnit"));
-        msg << QStringLiteral("plasma-ksplash.service") << QStringLiteral("fail");
-        QDBusReply<QDBusObjectPath> reply = QDBusConnection::sessionBus().call(msg);
-    }
-}
-
 static void migrateUserScriptsAutostart()
 {
     QDir configLocation(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
@@ -738,8 +710,6 @@ bool startPlasmaSession()
 {
     resetSystemdFailedUnits();
     reloadSystemd();
-    OrgKdeKSplashInterface iface(QStringLiteral("org.kde.KSplash"), QStringLiteral("/KSplash"), QDBusConnection::sessionBus());
-    iface.setStage(QStringLiteral("startPlasma"));
 
     bool rc = true;
     QEventLoop e;
@@ -794,7 +764,6 @@ bool startPlasmaSession()
             messageBox(QStringLiteral("startkde: Could not start Plasma session.\n"));
             rc = false;
         }
-        startKSplashViaSystemd();
     }
     if (rc) {
         QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, &e, &QEventLoop::quit);

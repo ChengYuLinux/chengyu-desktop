@@ -34,14 +34,10 @@ public:
         package->addFileDefinition("preview", QStringLiteral("previews/preview.png"));
         package->addFileDefinition("fullscreenpreview", QStringLiteral("previews/fullscreenpreview.jpg"));
         package->addFileDefinition("lockscreenpreview", QStringLiteral("previews/lockscreen.png"));
-        package->addFileDefinition("splashpreview", QStringLiteral("previews/splash.png"));
         package->addFileDefinition("windowswitcherpreview", QStringLiteral("previews/windowswitcher.png"));
 
         package->addDirectoryDefinition("logout", QStringLiteral("logout"));
         package->addFileDefinition("logoutmainscript", QStringLiteral("logout/Logout.qml"));
-
-        package->addDirectoryDefinition("splash", QStringLiteral("splash"));
-        package->addFileDefinition("splashmainscript", QStringLiteral("splash/Splash.qml"));
 
         package->addDirectoryDefinition("windowswitcher", QStringLiteral("windowswitcher"));
         package->addFileDefinition("windowswitchermainscript", QStringLiteral("windowswitcher/WindowSwitcher.qml"));

@@ -72,8 +72,6 @@ KLookAndFeelManager::Contents KLookAndFeelManager::packageContents(const KPackag
 {
     Contents contents = Empty;
 
-    contents.setFlag(SplashScreen, !pkg.filePath("splashmainscript").isEmpty());
-
     contents.setFlag(DesktopLayout, !pkg.filePath("layouts").isEmpty());
 
     if (!pkg.filePath("layoutdefaults").isEmpty()) {
@@ -106,22 +104,6 @@ KLookAndFeelManager::Contents KLookAndFeelManager::packageContents(const KPackag
     }
 
     return contents;
-}
-
-void KLookAndFeelManager::setSplashScreen(const QString &theme)
-{
-    if (theme.isEmpty()) {
-        return;
-    }
-
-    KSharedConfigPtr config = KSharedConfig::openConfig(QStringLiteral("ksplashrc"));
-    KConfigGroup group(config, QStringLiteral("KSplash"));
-
-    KConfig configDefault(configDefaults(QStringLiteral("ksplashrc")));
-    KConfigGroup defaultGroup(&configDefault, QStringLiteral("KSplash"));
-    writeNewDefaults(group, defaultGroup, QStringLiteral("Theme"), theme);
-    // TODO: a way to set none as splash in the l&f
-    writeNewDefaults(group, defaultGroup, QStringLiteral("Engine"), QStringLiteral("KSplashQML"));
 }
 
 void KLookAndFeelManager::setWindowSwitcher(const QString &theme)
@@ -403,7 +385,7 @@ QString KLookAndFeelManager::colorSchemeFile(const QString &schemeName) const
 
 bool KLookAndFeelManager::saveChengyuPreset(const KPackage::Package &package)
 {
-    const auto files = {u"kdeglobals"_s, u"plasmarc"_s, u"kwinrc"_s, u"kcminputrc"_s, u"ksplashrc"_s};
+    const auto files = {u"kdeglobals"_s, u"plasmarc"_s, u"kwinrc"_s, u"kcminputrc"_s};
     const auto defaults = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/kdedefaults"_s;
     if (!QDir().mkpath(defaults)) {
         return false;
@@ -417,7 +399,7 @@ bool KLookAndFeelManager::saveChengyuPreset(const KPackage::Package &package)
     if (marker.exists() && (!marker.isFile() || !marker.isWritable())) {
         return false;
     }
-    return save(package, Colors | Icons | PlasmaTheme | WindowDecoration | TitlebarLayout | Cursors | SplashScreen | BlendChanges);
+    return save(package, Colors | Icons | PlasmaTheme | WindowDecoration | TitlebarLayout | Cursors | BlendChanges);
 }
 
 bool KLookAndFeelManager::save(const KPackage::Package &package, Contents applyMask)
@@ -563,17 +545,6 @@ bool KLookAndFeelManager::save(const KPackage::Package &package, Contents applyM
             group = KConfigGroup(conf, u"kwinrc"_s);
             group = KConfigGroup(&group, u"org.kde.kdecoration2"_s);
             setBorderSize(group.readEntry("BorderSize", QString()));
-        }
-
-        if (itemsToApply.testFlag(SplashScreen)) {
-            group = KConfigGroup(conf, u"ksplashrc"_s);
-            group = KConfigGroup(&group, u"KSplash"_s);
-            QString splashScreen = (group.readEntry("Theme", QString()));
-            if (!splashScreen.isEmpty()) {
-                setSplashScreen(splashScreen);
-            } else {
-                setSplashScreen(packageId);
-            }
         }
 
         if (!m_saveSucceeded) {

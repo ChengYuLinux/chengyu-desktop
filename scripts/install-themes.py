@@ -66,7 +66,38 @@ def remove_obsolete_resources(prefix):
         "share/chengyu/notifications/background.svg",
         "share/kwin/builtin-effects/tileseditor.json",
     ]
+    splash_files = [
+        "bin/ksplashqml",
+        "etc/xdg/ksplashrc",
+        "lib/systemd/user/plasma-ksplash.service",
+        "share/applications/kcm_splashscreen.desktop",
+        "share/config.kcfg/splashscreensettings.kcfg",
+        "share/dbus-1/interfaces/org.kde.KSplash.xml",
+        "share/dbus-1/services/org.kde.KSplash.service",
+        "share/doc/HTML/en/kcontrol/splashscreen/index.cache.bz2",
+        "share/doc/HTML/en/kcontrol/splashscreen/index.docbook",
+        "share/doc/HTML/en/kcontrol/splashscreen/get-new-theme.png",
+        "share/doc/HTML/en/kcontrol/splashscreen/splash-main.png",
+        "share/knsrcfiles/ksplash.knsrc",
+        "share/kwin/effects/login/metadata.json",
+        "share/kwin/effects/login/contents/code/main.js",
+        "share/kwin/effects/login/contents/config/main.xml",
+        "share/kwin/effects/login/contents/ui/config.ui",
+        "share/plasma/look-and-feel/org.kde.breeze.desktop/contents/previews/splash.png",
+        "share/plasma/look-and-feel/org.kde.breeze.desktop/contents/splash/Splash.qml",
+        "share/plasma/look-and-feel/org.kde.breeze.desktop/contents/splash/images/busywidget.svgz",
+        "share/plasma/look-and-feel/org.kde.breeze.desktop/contents/splash/images/kde.svgz",
+        "share/plasma/look-and-feel/org.kde.breeze.desktop/contents/splash/images/plasma.svgz",
+    ]
+    for preset in ("desktop", "light", "dark", "light-glass"):
+        splash = f"share/plasma/look-and-feel/org.chengyu.{preset}/contents/splash"
+        splash_files.extend(f"{splash}/{name}" for name in ("Splash.qml", "chengyu-launcher.png"))
+    splash_files.extend(
+        path.relative_to(prefix).as_posix()
+        for path in prefix.glob("share/locale/*/LC_MESSAGES/kcm_splashscreen.mo")
+    )
     for library_root in ("lib", "lib64", "lib/qt6", "lib64/qt6"):
+        splash_files.append(f"{library_root}/plugins/plasma/kcms/systemsettings/kcm_splashscreen.so")
         obsolete.extend(f"{library_root}/{suffix}" for suffix in (
             "qml/org/kde/plasma/activityswitcher",
             "qml/org/kde/kwin/tileseditor",
@@ -79,13 +110,13 @@ def remove_obsolete_resources(prefix):
             "plugins/styles/libchengyuterminalstyle.so",
         ))
 
-    for relative_path in obsolete:
+    for relative_path in obsolete + splash_files:
         path = prefix / relative_path
         if not path.parent.resolve().is_relative_to(prefix):
             continue
         if path.is_symlink() or path.is_file():
             path.unlink()
-        elif path.is_dir():
+        elif relative_path in obsolete and path.is_dir():
             shutil.rmtree(path)
 
 
@@ -179,8 +210,6 @@ def main(prefix):
         colors = colors_source.read_text()
         package = share / "plasma/look-and-feel" / package_id
         shutil.copytree(BASE, package, dirs_exist_ok=True)
-        shutil.copyfile(DEFAULTS / "icons/chengyu-launcher.png",
-                        package / "contents/splash/chengyu-launcher.png")
         metadata = json.loads((BASE / "metadata.json").read_text())
         metadata["KPlugin"].update({"Id": package_id, "Name": f"Chengyu {name}", "Name[zh_CN]": f"澄屿{chinese}"})
         install_text(package / "metadata.json", json.dumps(metadata, ensure_ascii=False, indent=4) + "\n")

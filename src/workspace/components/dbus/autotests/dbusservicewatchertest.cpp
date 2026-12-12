@@ -78,13 +78,13 @@ void DBusServiceWatcherTest::testBusType()
 void DBusServiceWatcherTest::testWatchedService()
 {
     QSignalSpy spy(watcher, SIGNAL(registeredChanged()));
-    QCOMPARE(get<QString>(watcher->property("watchedService")), u"org.kde.KSplash"_s);
+    QCOMPARE(get<QString>(watcher->property("watchedService")), u"org.kde.plasma.tests.MockDBusService"_s);
     watcher->setProperty("watchedService", u"org.kde.invalid"_s);
     QVERIFY(!spy.empty() || spy.wait());
     QVERIFY(!get<bool>(watcher->property("registered")));
 
     spy.clear();
-    watcher->setProperty("watchedService", u"org.kde.KSplash"_s);
+    watcher->setProperty("watchedService", u"org.kde.plasma.tests.MockDBusService"_s);
     QVERIFY(!spy.empty() || spy.wait());
     QVERIFY(get<bool>(watcher->property("registered")));
 
@@ -94,11 +94,11 @@ void DBusServiceWatcherTest::testWatchedService()
     QVERIFY(!get<bool>(watcher->property("registered")));
 
     spy.clear();
-    watcher->setProperty("watchedService", u"org.kde.KSplash"_s);
+    watcher->setProperty("watchedService", u"org.kde.plasma.tests.MockDBusService"_s);
     QVERIFY(!spy.empty() || spy.wait());
     QVERIFY(get<bool>(watcher->property("registered")));
 
-    watcher->setProperty("watchedService", u"org.kde.KSplash"_s);
+    watcher->setProperty("watchedService", u"org.kde.plasma.tests.MockDBusService"_s);
     QVERIFY(get<bool>(watcher->property("registered")));
 }
 

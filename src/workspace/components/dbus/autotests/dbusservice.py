@@ -29,13 +29,13 @@ class GLibMainLoopThread(threading.Thread):
         self.loop.quit()
 
 
-class OrgKdeKSplash:
+class MockDBusService:
     """
-    D-Bus interfaces for org.kde.KSplash
+    D-Bus interfaces for org.kde.plasma.tests.MockDBusService
     """
 
-    BUS_NAME: Final = "org.kde.KSplash"
-    OBJECT_PATH: Final = "/KSplash"
+    BUS_NAME: Final = "org.kde.plasma.tests.MockDBusService"
+    OBJECT_PATH: Final = "/MockDBusService"
 
     connection: Gio.DBusConnection
 
@@ -45,8 +45,8 @@ class OrgKdeKSplash:
         self.owner_id: int = Gio.bus_own_name(Gio.BusType.SESSION, self.BUS_NAME, Gio.BusNameOwnerFlags.NONE, self.on_bus_acquired, None, None)
         assert self.owner_id > 0
 
-        self.stage: str = ""
-        self.stage_set_event = threading.Event()
+        self.test_value: str = ""
+        self.test_value_set_event = threading.Event()
         self.default_variant = GLib.Variant("(bnixqutdysgoa{sv}v)", [
             True,
             32767,
@@ -84,11 +84,11 @@ class OrgKdeKSplash:
 <!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
     "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
 <node>
-  <interface name="org.kde.KSplash">
+  <interface name="org.kde.plasma.tests.MockDBusService">
     <property name="readOnlyProp" type="(bnixqutdysgoa{sv}v)" access="read"/>
     <property name="readWriteProp" type="i" access="readwrite"/>
-    <method name="setStage">
-      <arg name="stage" type="s" direction="in"/>
+    <method name="setTestValue">
+      <arg name="value" type="s" direction="in"/>
     </method>
     <method name="updatePropertySilently"/>
     <method name="ping" />
@@ -152,17 +152,17 @@ class OrgKdeKSplash:
 
     def handle_method_call(self, connection: Gio.DBusConnection, sender: str, object_path: str, interface_name: str, method_name: str, parameters: GLib.Variant, invocation: Gio.DBusMethodInvocation) -> None:
         """
-        Handles method calls for org.kde.KSplash
+        Handles method calls for org.kde.plasma.tests.MockDBusService
         """
         assert interface_name == self.BUS_NAME, f"Unknown interface {interface_name}"
-        print(f"ksplash call {method_name}", file=sys.stderr, flush=True)
+        print(f"mock service call {method_name}", file=sys.stderr, flush=True)
 
-        if method_name == "setStage":
+        if method_name == "setTestValue":
             if not parameters.is_of_type(GLib.VariantType("(s)")):
                 invocation.return_error_literal(Gio.dbus_error_quark(), Gio.DBusError.INVALID_ARGS, f"Incorrect signature {parameters.get_type_string()}")
                 return
-            self.stage = parameters.unpack()[0]
-            self.stage_set_event.set()
+            self.test_value = parameters.unpack()[0]
+            self.test_value_set_event.set()
             invocation.return_value(None)
         elif method_name == "updatePropertySilently":
             self.read_write_prop += 1
@@ -212,7 +212,7 @@ class OrgKdeKSplash:
             invocation.return_error_literal(Gio.dbus_error_quark(), Gio.DBusError.UNKNOWN_METHOD, f"Unknown method {method_name}")
 
     def handle_get_property(self, connection: Gio.DBusConnection, sender: str, object_path: str, interface_name: str, value: Any):
-        print(f"ksplash get {value}", file=sys.stderr, flush=True)
+        print(f"mock service get {value}", file=sys.stderr, flush=True)
         if value == "readOnlyProp":
             return self.default_variant
         if value == "readWriteProp":
@@ -220,7 +220,7 @@ class OrgKdeKSplash:
         return None
 
     def handle_set_property(self, connection: Gio.DBusConnection, sender: str, object_path: str, interface_name: str, key: str, value: Any) -> bool:
-        print(f"ksplash set {key} to {value}", file=sys.stderr, flush=True)
+        print(f"mock service set {key} to {value}", file=sys.stderr, flush=True)
         if key == "readWriteProp":
             self.read_write_prop = value.get_int32()
             changed_properties = GLib.Variant('a{sv}', {
@@ -235,4 +235,4 @@ class OrgKdeKSplash:
 if __name__ == '__main__':
     loop = GLibMainLoopThread()
     loop.start()
-    dbus_interface = OrgKdeKSplash()
+    dbus_interface = MockDBusService()
