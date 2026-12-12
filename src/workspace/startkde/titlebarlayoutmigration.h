@@ -8,8 +8,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLockFile>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QString>
+#include <QStringList>
 #include <QTemporaryDir>
 
 #include <cstdio>
@@ -35,11 +37,14 @@ namespace Chengyu
     }
 
     const QString groupName = QStringLiteral("org.kde.kdecoration2");
-    const QString rightButtons = QStringLiteral("IAX");
+    constexpr auto leftKey = "ButtonsOnLeft";
+    constexpr auto rightKey = "ButtonsOnRight";
+    const QString oldLeft = QStringLiteral("XIA");
+    const QString newRight = QStringLiteral("IAX");
     const KConfig shippedConfig(shippedFile.filePath(), KConfig::SimpleConfig);
     const KConfigGroup shipped = shippedConfig.group(groupName);
-    if (!shipped.hasKey("ButtonsOnLeft") || !shipped.readEntry("ButtonsOnLeft", QString()).isEmpty()
-        || shipped.readEntry("ButtonsOnRight", QString()) != rightButtons) {
+    if (!shipped.hasKey(leftKey) || !shipped.readEntry(leftKey, QString()).isEmpty()
+        || shipped.readEntry(rightKey, QString()) != newRight) {
         return true;
     }
 
@@ -55,9 +60,40 @@ namespace Chengyu
 
     const KConfig config(fileName, KConfig::NoGlobals);
     const KConfigGroup layout = config.group(groupName);
-    if (layout.readEntry("library", QString()) != QStringLiteral("org.chengyu.decoration")
-        || layout.readEntry("ButtonsOnLeft", QString()) != QStringLiteral("XIA") || !layout.readEntry("ButtonsOnRight", rightButtons).isEmpty()
-        || layout.isEntryImmutable("ButtonsOnLeft") || layout.isEntryImmutable("ButtonsOnRight")) {
+    if (layout.readEntry("library", QString()) != QStringLiteral("org.chengyu.decoration")) {
+        return true;
+    }
+
+    // Keep inherited settings and immutability while omitting the new shipped defaults.
+    const KConfig priorConfig = [&] {
+        const QByteArray configDirs = qgetenv("XDG_CONFIG_DIRS");
+        auto priorDirs = QFile::decodeName(configDirs).split(u':', Qt::SkipEmptyParts);
+        const QString shippedDir = shippedFile.absolutePath();
+        if (!priorDirs.removeIf([&shippedDir](const QString &dir) { return QDir::cleanPath(dir) == shippedDir; })) {
+            return KConfig(fileName, KConfig::NoGlobals);
+        }
+        if (priorDirs.isEmpty()) {
+            return KConfig(fileName, KConfig::SimpleConfig);
+        }
+        const auto restoreConfigDirs = qScopeGuard([&configDirs] { qputenv("XDG_CONFIG_DIRS", configDirs); });
+        qputenv("XDG_CONFIG_DIRS", QFile::encodeName(priorDirs.join(u':')));
+        return KConfig(fileName, KConfig::NoGlobals);
+    }();
+    const KConfigGroup prior = priorConfig.group(groupName);
+    const bool hasLeft = prior.hasKey(leftKey);
+    const bool hasRight = prior.hasKey(rightKey);
+    if (!hasLeft && !hasRight) {
+        return true;
+    }
+
+    const QString previousLeft = prior.readEntry(leftKey, oldLeft);
+    const QString previousRight = prior.readEntry(rightKey, QString());
+    const bool leftLocked = prior.isEntryImmutable(leftKey) || layout.isEntryImmutable(leftKey);
+    const bool rightLocked = prior.isEntryImmutable(rightKey) || layout.isEntryImmutable(rightKey);
+    const bool migrateFactory = previousLeft == oldLeft && previousRight.isEmpty() && !leftLocked && !rightLocked;
+    const bool writeLeft = !leftLocked && (migrateFactory || !hasLeft);
+    const bool writeRight = !rightLocked && (migrateFactory || !hasRight);
+    if (!writeLeft && !writeRight) {
         return true;
     }
 
@@ -73,10 +109,23 @@ namespace Chengyu
     // Sync acquires a lock for the staged file only. The active lock covers the rename.
     KConfig stagedConfig(stagedFile, KConfig::SimpleConfig);
     KConfigGroup stagedLayout = stagedConfig.group(groupName);
-    stagedLayout.writeEntry("ButtonsOnLeft", QString());
-    stagedLayout.writeEntry("ButtonsOnRight", rightButtons);
-    if (!stagedLayout.hasKey("ButtonsOnLeft") || !stagedLayout.readEntry("ButtonsOnLeft", QString()).isEmpty()
-        || stagedLayout.readEntry("ButtonsOnRight", QString()) != rightButtons || !stagedConfig.sync()) {
+    KConfigGroup migrations = stagedConfig.group(QStringLiteral("ChengyuMigrations"));
+    constexpr auto migrationKey = "TitleBarLayout";
+    if (migrations.readEntry(migrationKey, false)) {
+        return true;
+    }
+    const QString targetLeft = migrateFactory ? QString() : previousLeft;
+    const QString targetRight = migrateFactory ? newRight : previousRight;
+    if (writeLeft) {
+        stagedLayout.writeEntry(leftKey, targetLeft);
+    }
+    if (writeRight) {
+        stagedLayout.writeEntry(rightKey, targetRight);
+    }
+    migrations.writeEntry(migrationKey, true);
+    if ((writeLeft && (!stagedLayout.hasKey(leftKey) || stagedLayout.readEntry(leftKey, QString()) != targetLeft))
+        || (writeRight && (!stagedLayout.hasKey(rightKey) || stagedLayout.readEntry(rightKey, QString()) != targetRight))
+        || !migrations.readEntry(migrationKey, false) || !stagedConfig.sync()) {
         stagedConfig.markAsClean();
         return false;
     }
