@@ -139,6 +139,32 @@ class DefaultResourcesTest(unittest.TestCase):
             self.assertEqual(saved.splitlines(), ["custom-preset", "custom-plasma-theme", "force", "2", "true"])
             self.assertEqual({path.name: path.read_text(encoding="utf-8") for path in user_config.iterdir()}, preferences)
 
+    @unittest.skipUnless(shutil.which("dbus-run-session"), "requires D-Bus session tooling")
+    def test_session_enables_titlebar_migration_only_for_a_separate_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prefix = root / "install"
+            user_config = root / "config"
+            chengyu_config = user_config / "chengyu-desktop"
+            chengyu_config.mkdir(parents=True)
+            subprocess.run(["bash", ROOT / "scripts/install-defaults.sh", prefix], check=True)
+            launcher = prefix / "bin/start-chengyu"
+            shutil.copy2(ROOT / "sessions/start-chengyu", launcher)
+            session = prefix / "bin/startplasma-wayland"
+            session.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "${CHENGYU_MIGRATE_TITLEBAR_LAYOUT:-}"\n', encoding="utf-8")
+            session.chmod(0o755)
+            env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(user_config),
+                       XDG_CONFIG_DIRS="/etc/xdg", CHENGYU_MIGRATE_TITLEBAR_LAYOUT="inherited-placeholder")
+            command = ["bash", launcher]
+            profile = subprocess.check_output(command, env=env, text=True)
+            self.assertEqual(profile.strip(), str(chengyu_config))
+
+            other_config = root / "custom-config"
+            other_config.mkdir()
+            profile = subprocess.check_output(command, env=dict(env, XDG_CONFIG_HOME=str(other_config)), text=True)
+            self.assertEqual(profile.strip(), "")
+
     def test_session_migrates_factory_shortcuts_before_start(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -304,6 +330,14 @@ class DefaultResourcesTest(unittest.TestCase):
             self.assertFalse(services["Module-kded_plasma_welcome"].getboolean("autoload"))
             compositor = ConfigParser()
             compositor.read(prefix / "etc/xdg/kwinrc")
+            buttons = compositor["org.kde.kdecoration2"]
+            self.assertEqual((buttons["ButtonsOnLeft"], buttons["ButtonsOnRight"]), ("", "IAX"))
+            for preset in ("desktop", "light", "dark", "light-glass"):
+                layout_defaults = ConfigParser()
+                layout_defaults.read(prefix / f"share/plasma/look-and-feel/org.chengyu.{preset}/contents/layoutdefaults")
+                layout_buttons = layout_defaults["kwinrc][org.kde.kdecoration2"]
+                with self.subTest(preset=preset):
+                    self.assertEqual((layout_buttons["ButtonsOnLeft"], layout_buttons["ButtonsOnRight"]), ("", "IAX"))
             self.assertFalse(compositor["Plugins"].getboolean("kwin4_effect_shapecornersEnabled"))
             layout = prefix / "share/plasma/look-and-feel/org.chengyu.desktop/contents/layouts/org.kde.plasma.desktop-layout.js"
             self.assertNotIn("org.kde.plasma.kickerdash", layout.read_text(encoding="utf-8"))

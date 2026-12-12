@@ -5,11 +5,13 @@ prefix=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 user_config="${XDG_CONFIG_HOME:-$HOME/.config}"
 legacy_config="$user_config/chengyu-desktop"
 config_dirs="$prefix/share/chengyu/xdg-config:$prefix/etc/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}"
+unset CHENGYU_MIGRATE_TITLEBAR_LAYOUT
 
 # Keep existing Chengyu profiles writable and let them read shared preferences.
 if [[ -d $legacy_config ]]; then
     export XDG_CONFIG_HOME="$legacy_config"
     config_dirs="$user_config:$config_dirs"
+    CHENGYU_MIGRATE_TITLEBAR_LAYOUT="$legacy_config"
     if [[ ! -v FCITX_CONFIG_HOME && ! -e $legacy_config/fcitx5 && ! -L $legacy_config/fcitx5 && -d $user_config/fcitx5 ]]; then
         export FCITX_CONFIG_HOME="$user_config/fcitx5"
     fi
@@ -63,7 +65,12 @@ if [[ -x $shortcut_migrator ]]; then
         printf '%s\n' 'Chengyu could not migrate the saved default shortcuts.' >&2
 fi
 
-if [[ -z ${DBUS_SESSION_BUS_ADDRESS:-} ]]; then
-    exec dbus-run-session -- "$prefix/bin/startplasma-wayland"
+start_plasma=("$prefix/bin/startplasma-wayland")
+if [[ -v CHENGYU_MIGRATE_TITLEBAR_LAYOUT ]]; then
+    # Give only startplasma the migration marker, even when it runs under dbus-run-session.
+    start_plasma=(env "CHENGYU_MIGRATE_TITLEBAR_LAYOUT=$CHENGYU_MIGRATE_TITLEBAR_LAYOUT" "${start_plasma[@]}")
 fi
-exec "$prefix/bin/startplasma-wayland"
+if [[ -z ${DBUS_SESSION_BUS_ADDRESS:-} ]]; then
+    exec dbus-run-session -- "${start_plasma[@]}"
+fi
+exec "${start_plasma[@]}"
