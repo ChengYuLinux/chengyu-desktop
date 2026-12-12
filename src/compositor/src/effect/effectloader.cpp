@@ -49,6 +49,12 @@ static bool isAvailableEffect(const KPluginMetaData &effect)
         && (id != u"blur" || effect.isStaticPlugin());
 }
 
+static bool isAvailableScriptedEffect(const KPluginMetaData &effect)
+{
+    // Host data directories can still provide the retired login animation.
+    return !(Chengyu::isSession() && effect.pluginId() == u"login") && isAvailableEffect(effect);
+}
+
 AbstractEffectLoader::AbstractEffectLoader(QObject *parent)
     : QObject(parent)
 {
@@ -133,6 +139,9 @@ bool ScriptedEffectLoader::loadEffect(const QString &name)
 
 bool ScriptedEffectLoader::loadEffect(const KPluginMetaData &effect, LoadEffectFlags flags)
 {
+    if (!isAvailableScriptedEffect(effect)) {
+        return false;
+    }
     const QString name = effect.pluginId();
     if (!flags.testFlag(LoadEffectFlag::Load)) {
         qCDebug(KWIN_CORE) << "Loading flags disable effect: " << name;
@@ -241,13 +250,13 @@ void ScriptedEffectLoader::queryAndLoadAll()
 
 QList<KPluginMetaData> ScriptedEffectLoader::findAllEffects() const
 {
-    return KPackage::PackageLoader::self()->findPackages(s_serviceType, QStringLiteral("kwin/effects"), isAvailableEffect);
+    return KPackage::PackageLoader::self()->findPackages(s_serviceType, QStringLiteral("kwin/effects"), isAvailableScriptedEffect);
 }
 
 KPluginMetaData ScriptedEffectLoader::findEffect(const QString &name) const
 {
     const auto plugins = KPackage::PackageLoader::self()->findPackages(s_serviceType, QStringLiteral("kwin/effects"), [name](const KPluginMetaData &metadata) {
-        return isAvailableEffect(metadata) && metadata.pluginId().compare(name, Qt::CaseInsensitive) == 0;
+        return isAvailableScriptedEffect(metadata) && metadata.pluginId().compare(name, Qt::CaseInsensitive) == 0;
     });
     if (!plugins.isEmpty()) {
         return plugins.first();

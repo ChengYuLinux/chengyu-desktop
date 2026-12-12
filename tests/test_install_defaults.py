@@ -362,21 +362,55 @@ class DefaultResourcesTest(unittest.TestCase):
                 "lib/qt6/plugins/plasma/kcms/systemsettings/kcm_activities.so",
                 "lib/plugins/plasma/containmentactions/org.kde.paste.so",
                 "lib/plugins/styles/libchengyuterminalstyle.so",
+                "bin/ksplashqml",
+                "etc/xdg/ksplashrc",
+                "lib/systemd/user/plasma-ksplash.service",
+                "lib/qt6/plugins/plasma/kcms/systemsettings/kcm_splashscreen.so",
+                "lib64/plugins/plasma/kcms/systemsettings/kcm_splashscreen.so",
+                "share/applications/kcm_splashscreen.desktop",
+                "share/config.kcfg/splashscreensettings.kcfg",
+                "share/dbus-1/interfaces/org.kde.KSplash.xml",
+                "share/dbus-1/services/org.kde.KSplash.service",
+                "share/doc/HTML/en/kcontrol/splashscreen/index.cache.bz2",
+                "share/doc/HTML/en/kcontrol/splashscreen/index.docbook",
+                "share/doc/HTML/en/kcontrol/splashscreen/get-new-theme.png",
+                "share/doc/HTML/en/kcontrol/splashscreen/splash-main.png",
+                "share/knsrcfiles/ksplash.knsrc",
+                "share/locale/zh_CN/LC_MESSAGES/kcm_splashscreen.mo",
+                "share/kwin/effects/login/metadata.json",
+                "share/kwin/effects/login/contents/code/main.js",
+                "share/kwin/effects/login/contents/config/main.xml",
+                "share/kwin/effects/login/contents/ui/config.ui",
+                "share/plasma/look-and-feel/org.kde.breeze.desktop/contents/previews/splash.png",
+                "share/plasma/look-and-feel/org.kde.breeze.desktop/contents/splash/Splash.qml",
+                "share/plasma/look-and-feel/org.kde.breeze.desktop/contents/splash/images/busywidget.svgz",
+                "share/plasma/look-and-feel/org.kde.breeze.desktop/contents/splash/images/kde.svgz",
+                "share/plasma/look-and-feel/org.kde.breeze.desktop/contents/splash/images/plasma.svgz",
             ]
+            for preset in ("desktop", "light", "dark", "light-glass"):
+                splash = f"share/plasma/look-and-feel/org.chengyu.{preset}/contents/splash"
+                legacy.extend(f"{splash}/{name}" for name in ("Splash.qml", "chengyu-launcher.png"))
             for relative_path in legacy:
                 path = prefix / relative_path
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
-            custom = prefix / "share/plasma/desktoptheme/MacTahoe-Glass/metadata.json"
-            custom.parent.mkdir(parents=True)
-            custom.write_text("Local theme", encoding="utf-8")
+            custom_resources = (
+                "share/plasma/desktoptheme/MacTahoe-Glass/metadata.json",
+                "share/plasma/look-and-feel/org.chengyu.desktop/contents/splash/local-image.png",
+                "share/plasma/look-and-feel/org.example.custom/contents/splash/Splash.qml",
+            )
+            for relative_path in custom_resources:
+                custom = prefix / relative_path
+                custom.parent.mkdir(parents=True, exist_ok=True)
+                custom.write_text("Local theme", encoding="utf-8")
 
             subprocess.run(install, check=True)
             for relative_path in legacy:
                 self.assertTrue((prefix / relative_path).exists(), relative_path)
 
             subprocess.run([*install, "--prune-legacy"], check=True)
-            self.assertEqual(custom.read_text(encoding="utf-8"), "Local theme")
+            for relative_path in custom_resources:
+                self.assertEqual((prefix / relative_path).read_text(encoding="utf-8"), "Local theme")
             for relative_path in legacy:
                 self.assertFalse((prefix / relative_path).exists(), relative_path)
             for preset in ("chengyu-light", "chengyu-dark", "chengyu-light-glass", "chengyu-dark-glass"):
