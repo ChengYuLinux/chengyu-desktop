@@ -10,7 +10,7 @@ ecm_qt_declare_logging_category(LOGOUT_GREETER_SRCS HEADER debug.h
 
 qt_add_dbus_adaptor( LOGOUT_GREETER_SRCS org.kde.LogoutPrompt.xml greeter.h Greeter)
 add_executable(ksmserver-logout-greeter ${LOGOUT_GREETER_SRCS})
-target_link_libraries(ksmserver-logout-greeter
+target_link_libraries(ksmserver-logout-greeter PRIVATE
     PW::KWorkspace
     Qt::Widgets
     Qt::Quick
@@ -26,9 +26,12 @@ target_link_libraries(ksmserver-logout-greeter
 )
 
 if(PACKAGEKIT_OFFLINE_UPDATES)
-    target_link_libraries(ksmserver-logout-greeter PK::packagekitqt6)
+    target_link_libraries(ksmserver-logout-greeter PRIVATE PK::packagekitqt6)
     target_compile_definitions(ksmserver-logout-greeter PRIVATE PACKAGEKIT_OFFLINE_UPDATES)
 endif()
+
+include(../../common/glass/bluravailability.cmake)
+chengyu_use_blur_availability(ksmserver-logout-greeter)
 
 install(TARGETS ksmserver-logout-greeter DESTINATION ${KDE_INSTALL_LIBEXECDIR})
 kdbusaddons_generate_dbus_service_file(ksmserver-logout-greeter org.kde.LogoutPrompt ${KDE_INSTALL_FULL_LIBEXECDIR})

@@ -77,7 +77,7 @@ static bool isPlasmaShell(const Window *window)
 bool BlurEffect::usesLightGlassBlur(const Window *window) const
 {
     if (m_chengyuGlass) {
-        return true;
+        return false;
     }
     if (m_macTahoeGlass && (window->isDock() || window->isAppletPopup()) && isPlasmaShell(window)) {
         return true;
@@ -419,10 +419,6 @@ void BlurEffect::reconfigure(ReconfigureFlags flags)
 {
     BlurConfig::self()->read();
 
-    int blurStrength = BlurConfig::blurStrength() - 1;
-    m_iterationCount = blurStrengthValues[blurStrength].iteration;
-    m_offset = blurStrengthValues[blurStrength].offset;
-    m_expandSize = blurOffsets[m_iterationCount - 1].expandSize;
     m_noiseStrength = BlurConfig::noiseStrength();
     m_colorMatrix = colorTransformMatrix(BlurConfig::saturation() / 100.0, 1.0);
     updateGlassMode();
@@ -435,6 +431,15 @@ void BlurEffect::updateGlassMode()
 {
     const auto theme = Chengyu::plasmaTheme();
     m_chengyuGlass = Chengyu::isSession() && Chengyu::isGlass(theme);
+    const auto &strength = blurStrengthValues[BlurConfig::blurStrength() - 1];
+    m_iterationCount = strength.iteration;
+    m_offset = strength.offset;
+    // A shallow pass leaves text legible behind the built-in glass presets.
+    if (m_chengyuGlass && m_iterationCount <= 3) {
+        m_offset = m_iterationCount == 3 ? std::max(m_offset, 3) : 3;
+        m_iterationCount = 3;
+    }
+    m_expandSize = blurOffsets[m_iterationCount - 1].expandSize;
     m_macTahoeGlass = Chengyu::isMacTahoeGlass(theme);
     m_suppressRoundedLens = Chengyu::isLiquidEdgeTheme(theme) && Chengyu::highContrastColorScheme();
     m_liquidEdge = m_liquidOnscreenPass.shader && !m_liquidThemePreview && Chengyu::isLiquidEdgeTheme(theme) && !m_suppressRoundedLens;
@@ -835,11 +840,11 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
         return;
     }
 
-    // A single, shallow pass keeps small details in the scene visible through the glass tint.
+    // Keep the shallow pass for legacy notification and desktop popup paths.
     const bool lightGlass = usesLightGlassBlur(w->window());
     const size_t iterations = lightGlass ? 1 : m_iterationCount;
     const float offset = lightGlass ? 0.75f : float(m_offset);
-    const QMatrix4x4 colorMatrix = lightGlass ? QMatrix4x4() : m_colorMatrix;
+    const QMatrix4x4 colorMatrix = lightGlass || m_chengyuGlass ? QMatrix4x4() : m_colorMatrix;
 
     // Compute the effective blur shape. Note that if the window is transformed, so will be the blur shape.
     RegionF blurShape = blurRegion(w);
@@ -910,7 +915,8 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
 
         glClearColor(0, 0, 0, 0);
         for (size_t i = 0; i <= iterations; ++i) {
-            auto texture = GLTexture::allocate(textureFormat, backgroundRect.size() / (1 << i));
+            const QSize size = (backgroundRect.size() / (1 << i)).expandedTo(QSize(1, 1));
+            auto texture = GLTexture::allocate(textureFormat, size);
             if (!texture) {
                 qCWarning(KWIN_BLUR) << "Failed to allocate an offscreen texture";
                 return;
@@ -1207,7 +1213,7 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
         ShaderManager::instance()->popShader();
     }
 
-    if (!lightGlass && m_noiseStrength > 0) {
+    if (!lightGlass && !m_chengyuGlass && m_noiseStrength > 0) {
         // Apply an additive noise onto the blurred image. The noise is useful to mask banding
         // artifacts, which often happens due to the smooth color transitions in the blurred image.
 

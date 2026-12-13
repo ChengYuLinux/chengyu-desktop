@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 cmake_minimum_required(VERSION 3.20)
-project(chengyu-systemsettings VERSION 6.8.3 LANGUAGES CXX)
+project(chengyu-systemsettings VERSION 6.8.3 LANGUAGES C CXX)
 
 find_package(ECM 6.30 REQUIRED NO_MODULE)
 list(APPEND CMAKE_MODULE_PATH "${ECM_MODULE_PATH}")
@@ -122,6 +122,9 @@ qt_add_resources(systemsettings "chengyu_settings_controls"
     BASE "${chengyu_controls_dir}"
     FILES ${chengyu_controls}
 )
+
+include(../common/glass/bluravailability.cmake)
+chengyu_use_blur_availability(systemsettings)
 
 install(TARGETS systemsettings RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 ki18n_install(po)

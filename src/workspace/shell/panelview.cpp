@@ -17,6 +17,7 @@
 #include "panelview.h"
 #include "screenpool.h"
 #include "shellcorona.h"
+#include "../../common/glass/bluravailability.h"
 #include "../../common/glass/theme.h"
 
 #include <QAction>
@@ -82,6 +83,14 @@ PanelView::PanelView(ShellCorona *corona, QScreen *targetScreen, QWindow *parent
     connect(&m_theme, &Plasma::Theme::themeChanged, this, &PanelView::updateMask);
     connect(&m_theme, &Plasma::Theme::themeChanged, this, &PanelView::updateAdaptiveOpacityEnabled);
     connect(&m_theme, &Plasma::Theme::themeChanged, this, &PanelView::updateEnabledBorders);
+    if (Chengyu::isSession()) {
+        connect(Chengyu::BlurAvailability::instance(), &Chengyu::BlurAvailability::changed, this, [this] {
+            if (Chengyu::isGlass(m_theme.themeName())) {
+                Q_EMIT opacityModeChanged();
+                updateMask();
+            }
+        }, Qt::QueuedConnection);
+    }
     connect(this, &PanelView::backgroundHintsChanged, this, &PanelView::updateMask);
     connect(this, &PanelView::backgroundHintsChanged, this, &PanelView::updateEnabledBorders);
     // TODO: add finished/componentComplete signal to QuickViewSharedEngine,
@@ -500,7 +509,10 @@ PanelView::VisibilityMode PanelView::visibilityMode() const
 PanelView::OpacityMode PanelView::opacityMode() const
 {
     if (builtinAppearance()) {
-        return Chengyu::isCompatibleGlassTheme(m_theme.themeName()) ? Translucent : Opaque;
+        const auto theme = m_theme.themeName();
+        const bool translucent = Chengyu::isMacTahoeGlass(theme)
+            || (Chengyu::isGlass(theme) && Chengyu::BlurAvailability::instance()->available());
+        return translucent ? Translucent : Opaque;
     }
     if (!m_theme.adaptiveTransparencyEnabled()) {
         return PanelView::Translucent;
@@ -1553,7 +1565,9 @@ void PanelView::updateMask()
         // We use mask for graphical effect which tightly  covers the panel
         // For the input region (QWindow::mask) screenPanelRect includes area around the floating
         // panel in order to respect Fitt's law
-        KWindowEffects::enableBlurBehind(this, m_theme.blurBehindEnabled(), mask);
+        const bool blur = builtinAppearance() && Chengyu::isPanelTheme(m_theme.themeName())
+            ? opacityMode() == Translucent : m_theme.blurBehindEnabled();
+        KWindowEffects::enableBlurBehind(this, blur, mask);
         KWindowEffects::enableBackgroundContrast(this,
                                                  m_theme.backgroundContrastEnabled(),
                                                  m_theme.backgroundContrast(),

@@ -4,6 +4,7 @@ set_target_properties(chengyudecoration PROPERTIES
     OUTPUT_NAME "org.chengyu.decoration"
 )
 target_link_libraries(chengyudecoration PRIVATE
+    kwin
     KDecoration3::KDecoration
     KF6::ConfigCore
     KF6::CoreAddons
