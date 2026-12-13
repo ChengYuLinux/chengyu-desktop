@@ -19,6 +19,7 @@
 #include <QDialog>
 #include <QDynamicPropertyChangeEvent>
 #include <QEvent>
+#include <QGraphicsEffect>
 #include <QHeaderView>
 #include <QMainWindow>
 #include <QMenu>
@@ -43,6 +44,8 @@
 namespace
 {
 using Chengyu::Application;
+constexpr auto ForceOpaqueTerminal = "_chengyuForceOpaqueTerminal";
+constexpr auto NativeOpaqueTerminal = "_chengyuNativeOpaqueTerminal";
 
 bool isPopup(const QWidget *widget)
 {
@@ -60,6 +63,39 @@ const QString &glassColorScheme(bool light)
     static const QString lightPath = Chengyu::appearanceFile(u"settings-light-glass.colors");
     return light ? lightPath : darkPath;
 }
+
+class OpaqueTerminalEffect final : public QGraphicsEffect
+{
+public:
+    void setBackground(const QColor &background)
+    {
+        if (m_background != background) {
+            m_background = background;
+            update();
+        }
+    }
+
+protected:
+    void draw(QPainter *painter) override
+    {
+        // Konsole uses CompositionMode_Source for its background. Render that
+        // into an intermediate surface so it cannot clear our opaque backing.
+        QPoint offset;
+        const QPixmap source = sourcePixmap(Qt::LogicalCoordinates, &offset, QGraphicsEffect::NoPad);
+        if (source.isNull()) {
+            return;
+        }
+
+        painter->save();
+        painter->setCompositionMode(QPainter::CompositionMode_SourceOver);
+        painter->fillRect(QRectF(offset, source.deviceIndependentSize()), m_background);
+        painter->drawPixmap(offset, source);
+        painter->restore();
+    }
+
+private:
+    QColor m_background;
+};
 
 class GlassStyle : public QProxyStyle
 {
@@ -101,14 +137,14 @@ public:
     void polish(QApplication *app) override
     {
         QProxyStyle::polish(app);
-        m_terminalOpacityPolished = m_application == Application::Terminal && Chengyu::isSession();
+        m_terminalStyleActive = m_application == Application::Terminal && Chengyu::isSession();
         updateTerminalOpacity();
     }
 
     void unpolish(QApplication *app) override
     {
-        if (m_terminalOpacityPolished) {
-            m_terminalOpacityPolished = false;
+        if (m_terminalStyleActive) {
+            m_terminalStyleActive = false;
             setTerminalForceOpaque(false);
         }
         QProxyStyle::unpolish(app);
@@ -659,7 +695,12 @@ protected:
                 quick->window()->update();
             }
         }
-        if (m_terminalOpacityPolished && event->type() == QEvent::Show && object->inherits("Konsole::TerminalDisplay")) {
+        if (m_terminalStyleActive && object == qApp && event->type() == QEvent::DynamicPropertyChange
+            && static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == NativeOpaqueTerminal) {
+            refreshTerminalDisplays();
+        }
+        if (m_terminalStyleActive && event->type() == QEvent::Show && object->inherits("Konsole::TerminalDisplay")) {
+            updateLegacyTerminalDisplay(qobject_cast<QWidget *>(object));
             // A new display can be shown while Konsole is still registering its session.
             QTimer::singleShot(0, this, &GlassStyle::updateTerminalColorScheme);
         }
@@ -742,7 +783,7 @@ private:
 
     void updateTerminalOpacity() const
     {
-        if (!m_terminalOpacityPolished) {
+        if (!m_terminalStyleActive) {
             return;
         }
         const auto theme = Chengyu::plasmaTheme();
@@ -750,22 +791,59 @@ private:
                                && (!Chengyu::isGlass(theme) || !Chengyu::BlurAvailability::instance()->available()));
     }
 
-    static void setTerminalForceOpaque(bool forceOpaque)
+    void setTerminalForceOpaque(bool forceOpaque) const
     {
-        constexpr auto propertyName = "_chengyuForceOpaqueTerminal";
-        if (qApp->property(propertyName).toBool() == forceOpaque) {
+        if (qApp->property(ForceOpaqueTerminal).toBool() == forceOpaque) {
             return;
         }
-        qApp->setProperty(propertyName, forceOpaque);
+        qApp->setProperty(ForceOpaqueTerminal, forceOpaque);
+        refreshTerminalDisplays();
+    }
+
+    void refreshTerminalDisplays() const
+    {
         for (auto *widget : QApplication::allWidgets()) {
             if (widget->inherits("Konsole::TerminalDisplay")) {
+                updateLegacyTerminalDisplay(widget);
                 widget->update();
             }
         }
     }
 
+    void updateLegacyTerminalDisplay(QWidget *widget, bool styled = true) const
+    {
+        if (!widget || !widget->inherits("Konsole::TerminalDisplay")) {
+            return;
+        }
+
+        auto *current = widget->graphicsEffect();
+        auto *fallback = dynamic_cast<OpaqueTerminalEffect *>(current);
+        const bool useFallback = styled && m_terminalStyleActive && qApp->property(ForceOpaqueTerminal).toBool()
+            && !qApp->property(NativeOpaqueTerminal).toBool();
+        if (!useFallback) {
+            if (fallback) {
+                widget->setGraphicsEffect(nullptr);
+            }
+            return;
+        }
+
+        // A standalone desktop can still launch Konsole without the native painter.
+        const auto theme = Chengyu::plasmaTheme();
+        const auto background = Chengyu::solidTint(theme == u"chengyu-light" || theme == u"chengyu-light-glass");
+        if (fallback) {
+            fallback->setBackground(background);
+        } else if (!current) {
+            fallback = new OpaqueTerminalEffect;
+            fallback->setBackground(background);
+            widget->setGraphicsEffect(fallback);
+        }
+    }
+
     void updateTerminalGlass(QWidget *widget, bool styled = true) const
     {
+        if (m_application == Application::Terminal) {
+            updateLegacyTerminalDisplay(widget, styled);
+        }
         const bool searchBar = isSearchBar(widget);
         auto *view = isTerminalView(widget) ? qobject_cast<QAbstractScrollArea *>(widget) : nullptr;
         if (searchBar || view) {
@@ -989,7 +1067,7 @@ private:
 
     void updateTerminalColorScheme()
     {
-        if (!m_terminalOpacityPolished || !Chengyu::isPanelTheme(m_plasmaTheme)) {
+        if (!m_terminalStyleActive || !Chengyu::isPanelTheme(m_plasmaTheme)) {
             return;
         }
         if (m_terminalSchemePending) {
@@ -1016,7 +1094,7 @@ private:
             if (std::exchange(m_terminalSchemeRefreshQueued, false)) {
                 updateTerminalColorScheme();
             }
-            if (reply.isError() || !m_terminalOpacityPolished || !Chengyu::isPanelTheme(m_plasmaTheme)) {
+            if (reply.isError() || !m_terminalStyleActive || !Chengyu::isPanelTheme(m_plasmaTheme)) {
                 return;
             }
 
@@ -1129,7 +1207,7 @@ private:
     bool m_blurAvailable = false;
     bool m_liquidMaterial = false;
     bool m_refreshingMaterial = false;
-    bool m_terminalOpacityPolished = false;
+    bool m_terminalStyleActive = false;
     bool m_terminalSchemePending = false;
     bool m_terminalSchemeRefreshQueued = false;
     KConfigWatcher::Ptr m_watcher;
