@@ -36,7 +36,7 @@ PlasmaWindowedView::PlasmaWindowedView(QWindow *parent)
     QQmlExpression expr(engine()->rootContext(),
                         contentItem(),
                         QStringLiteral("Qt.createQmlObject('import QtQuick; import QtQuick.Layouts; import org.kde.kirigami as Kirigami; "
-                                       "Rectangle {color: typeof chengyuPlasmaTheme !== \"undefined\" && chengyuPlasmaTheme.endsWith(\"-glass\") "
+                                       "Rectangle {color: typeof chengyuGlassActive !== \"undefined\" && chengyuGlassActive "
                                        "? \"transparent\" : Kirigami.Theme.backgroundColor; anchors.fill:parent; "
                                        "property Item appletInterface; onAppletInterfaceChanged: print(appletInterface?.Layout.minimumWidth)}', root, \"\");"));
     m_rootObject = expr.evaluate().value<QQuickItem *>();

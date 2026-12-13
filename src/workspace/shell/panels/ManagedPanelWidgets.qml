@@ -14,7 +14,7 @@ Controls.ApplicationWindow {
 
     // The shared window material provides these context properties.
     // qmllint disable unqualified
-    readonly property bool glass: typeof chengyuPlasmaTheme !== "undefined" && chengyuPlasmaTheme.length > 0
+    readonly property bool glass: typeof chengyuGlassActive !== "undefined" && chengyuGlassActive
     readonly property color surface: glass
         ? chengyuDialogTint
         : (typeof chengyuWindowTint === "undefined" ? palette.window : chengyuWindowTint)

@@ -207,8 +207,8 @@ void UserActionsMenu::show(const Rect &pos, Window *window)
     if (!KAuthorized::authorizeAction(QStringLiteral("kwin_rmb"))) {
         return;
     }
-    m_window = windowPtr;
     init();
+    m_window = windowPtr;
     m_menu->popup(pos.bottomLeft());
 }
 
@@ -272,9 +272,13 @@ void UserActionsMenu::showUserActionPrompt(Window *window, UserActionPrompt::Pro
 
 void UserActionsMenu::init()
 {
-    if (m_menu) {
+    const auto theme = Chengyu::isSession() ? Chengyu::plasmaTheme() : QString();
+    if (m_menu && m_menuTheme == theme) {
         return;
     }
+    // Submenus inherit the menu style chosen when they are created.
+    discard();
+    m_menuTheme = theme;
     m_menu = createWindowMenu();
     connect(m_menu, &QMenu::aboutToShow, this, &UserActionsMenu::menuAboutToShow);
 

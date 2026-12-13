@@ -177,6 +177,7 @@ private:
      * The actual main context menu which is show when the UserActionsMenu is invoked.
      */
     QMenu *m_menu;
+    QString m_menuTheme;
     /**
      * The move to desktop sub menu, with the Wayland protocol.
      */

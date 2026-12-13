@@ -213,6 +213,17 @@ def glass_line_edit(frame, tint, edge, material):
     return "\n".join([header, colors, *bodies, *hints, "</svg>", ""])
 
 
+def terminal_colorscheme(template, name, tint, opacity, foreground, colors):
+    scheme = (template.replace("@GLASS_TINT@", tint).replace("@GLASS_OPACITY@", opacity)
+              .replace("Description=Chengyu Glass", f"Description=Chengyu {name}")
+              .replace("@FOREGROUND@", foreground))
+    if opacity == "1":
+        scheme = scheme.replace("Blur=true", "Blur=false")
+    for index, color in enumerate(colors):
+        scheme += f"\n[Color{index}]\nColor={color}\n\n[Color{index}Intense]\nColor={color}\n"
+    return scheme
+
+
 def main(prefix):
     share = prefix / "share"
     material = dict(line.split("=", 1) for line in
@@ -288,31 +299,28 @@ def main(prefix):
                     surface_opacity = "1" if variant_dir == "solid" else opacity
                     target_frame = general_frame.replace("@GLASS_OPACITY@", surface_opacity)
                 install_text(theme / variant_dir / target, target_frame)
-        install_text(theme / "widgets/translucentbackground.svg", general_frame.replace("@GLASS_OPACITY@", popup_opacity))
+        install_text(theme / "widgets/translucentbackground.svg", general_frame.replace("@GLASS_OPACITY@", opacity))
         if glass:
             install_text(theme / "widgets/lineedit.svg", glass_line_edit(frame, tint, edge, material))
         for target, template in (("widgets/line.svg", line), ("widgets/plasmoidheading.svg", heading)):
             install_text(theme / target, template.replace("@EDGE_COLOR@", edge)
                          .replace("@EDGE_OPACITY@", material["DividerOpacity"]))
 
-        terminal_scheme = terminal.replace("@GLASS_TINT@", tint).replace("@GLASS_OPACITY@", opacity)
-        terminal_scheme = terminal_scheme.replace("Description=Chengyu Glass", f"Description=Chengyu {name}")
-        if not glass:
-            terminal_scheme = terminal_scheme.replace("Blur=true", "Blur=false")
         terminal_foreground = glass_foregrounds[dark]
-        terminal_scheme = terminal_scheme.replace("@FOREGROUND@", terminal_foreground)
         if dark:
             terminal_colors = (*TERMINAL_DARK_COLORS, terminal_foreground)
         elif glass:
             terminal_colors = (*TERMINAL_LIGHT_GLASS_COLORS, terminal_foreground)
         else:
             terminal_colors = TERMINAL_LIGHT_COLORS
-        for index, color in enumerate(terminal_colors):
-            terminal_scheme += f"\n[Color{index}]\nColor={color}\n\n[Color{index}Intense]\nColor={color}\n"
-        install_text(share / "konsole" / f"{plasma_id}.colorscheme", terminal_scheme)
-        if variant == "dark":
-            # The default profile is read before Konsole's session objects can be restyled.
-            install_text(share / "konsole/ChengyuGlass.colorscheme", terminal_scheme)
+        install_text(share / "konsole" / f"{plasma_id}.colorscheme",
+                     terminal_colorscheme(terminal, name, tint, opacity, terminal_foreground, terminal_colors))
+
+    # Keep the 1.2.4 profile alias for compatibility. Built-in launches pass their own scheme.
+    legacy_foreground = "248,250,252"
+    install_text(share / "konsole/ChengyuGlass.colorscheme",
+                 terminal_colorscheme(terminal, "Dark Glass", "19,29,46", "0.76", legacy_foreground,
+                                      (*TERMINAL_DARK_COLORS, legacy_foreground)))
 
     config = prefix / "etc/xdg"
     install_text(config / "plasmarc", "[Theme]\nname=chengyu-dark-glass\n")

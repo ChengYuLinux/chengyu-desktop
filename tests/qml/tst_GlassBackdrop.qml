@@ -11,6 +11,7 @@ Item {
     width: 640
     height: 420
     property string chengyuPlasmaTheme: "chengyu-dark-glass"
+    property bool chengyuGlassActive: true
 
     Rectangle {
         anchors.fill: parent
@@ -64,9 +65,10 @@ Item {
 
         function test_popupWrappers() {
             page.chengyuPlasmaTheme = "chengyu-dark-glass";
+            page.chengyuGlassActive = false;
             popup.open();
             tryVerify(() => popup.opened);
-            compare(popup.background.color.a, 1);
+            compare(popup.background.color, Chengyu.Material.darkPopupTint);
             compare(popup.enter.enabled, false);
             compare(tip.background.color.a, 1);
             popup.close();

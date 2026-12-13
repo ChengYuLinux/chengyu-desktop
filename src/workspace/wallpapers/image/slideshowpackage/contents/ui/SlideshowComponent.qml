@@ -198,7 +198,8 @@ ColumnLayout {
                 background: Rectangle {
                     Kirigami.Theme.inherit: false
                     Kirigami.Theme.colorSet: Kirigami.Theme.View
-                    color: typeof chengyuPlasmaTheme !== "undefined" && chengyuPlasmaTheme.endsWith("-glass")
+                    color: (typeof chengyuGlassActive !== "undefined" ? chengyuGlassActive
+                        : typeof chengyuPlasmaTheme !== "undefined" && chengyuPlasmaTheme.endsWith("-glass"))
                         ? "transparent" : Kirigami.Theme.backgroundColor
                 }
 

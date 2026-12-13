@@ -12,7 +12,7 @@ if [[ ${CHENGYU_SESSION:-} == 1 ]]; then
     theme=$(kreadconfig6 --file plasmarc --group Theme --key name --default chengyu-dark-glass)
     case "$theme" in
         chengyu-light|chengyu-dark|chengyu-light-glass|chengyu-dark-glass)
-            exec "$binary" -style ChengyuTerminal -p "ColorScheme=$theme" "$@"
+            exec "$binary" -style ChengyuTerminal -p "ColorScheme=${theme%-glass}" "$@"
             ;;
     esac
 fi

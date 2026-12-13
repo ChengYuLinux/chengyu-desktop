@@ -31,7 +31,7 @@ Rectangle {
     LayoutMirroring.enabled: Application.layoutDirection === Qt.RightToLeft
     LayoutMirroring.childrenInherit: true
 
-    readonly property bool glass: typeof chengyuPlasmaTheme !== "undefined" && (chengyuPlasmaTheme.endsWith("-glass") || chengyuPlasmaTheme === "MacTahoe-Glass")
+    readonly property bool glass: typeof chengyuGlassActive !== "undefined" && chengyuGlassActive
     color: glass ? "transparent" : Kirigami.Theme.backgroundColor
 
     component SectionSeparator: Kirigami.Separator {

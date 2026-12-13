@@ -38,6 +38,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 namespace
 {
@@ -641,7 +642,8 @@ protected:
             }
         }
         if (m_application == Application::Terminal && event->type() == QEvent::Show && object->inherits("Konsole::TerminalDisplay")) {
-            updateTerminalColorScheme();
+            // The display can be shown while Konsole is still registering its session.
+            QTimer::singleShot(0, this, &GlassStyle::updateTerminalColorScheme);
         }
         if (event->type() == QEvent::PaletteChange) {
             if (auto *view = qobject_cast<QAbstractItemView *>(object); isFileDialogContent(view)) {
@@ -866,12 +868,15 @@ private:
         auto *context = quick->rootContext();
         const QString propertyName = QStringLiteral("chengyuPlasmaTheme");
         const auto baseTint = m_glass ? QVariant(builtinMaterial() ? windowTint() : widgetTint()) : QVariant();
-        const bool liquid = m_glass && (!builtinMaterial() || m_blurAvailable) && Chengyu::inlineGlassMaterial().liquid;
+        const bool glass = m_glass && (!builtinMaterial() || m_blurAvailable);
+        const bool liquid = glass && Chengyu::inlineGlassMaterial().liquid;
         if (context->contextProperty(propertyName).toString() != m_plasmaTheme
+            || context->contextProperty(QStringLiteral("chengyuGlassActive")) != QVariant(glass)
             || context->contextProperty(QStringLiteral("chengyuPopupBaseTint")) != baseTint
             || context->contextProperty(QStringLiteral("chengyuLiquidMaterial")).toBool() != liquid) {
             context->setContextProperties({
                 {propertyName, m_plasmaTheme},
+                {QStringLiteral("chengyuGlassActive"), glass},
                 {QStringLiteral("chengyuDialogTint"), builtinMaterial() ? windowTint() : dialogTint()},
                 {QStringLiteral("chengyuPopupBaseTint"), baseTint},
                 {QStringLiteral("chengyuLiquidMaterial"), liquid},
@@ -942,7 +947,11 @@ private:
 
     void updateTerminalColorScheme()
     {
-        if (!Chengyu::isSession() || !Chengyu::isPanelTheme(m_plasmaTheme) || m_terminalSchemePending) {
+        if (!Chengyu::isSession() || !Chengyu::isPanelTheme(m_plasmaTheme)) {
+            return;
+        }
+        if (m_terminalSchemePending) {
+            m_terminalSchemeRefreshQueued = true;
             return;
         }
         const auto bus = QDBusConnection::sessionBus();
@@ -962,6 +971,9 @@ private:
             const QDBusPendingReply<QString> reply = *pending;
             pending->deleteLater();
             m_terminalSchemePending = false;
+            if (std::exchange(m_terminalSchemeRefreshQueued, false)) {
+                updateTerminalColorScheme();
+            }
             if (reply.isError() || !Chengyu::isPanelTheme(m_plasmaTheme)) {
                 return;
             }
@@ -982,9 +994,7 @@ private:
                     continue;
                 }
                 auto *session = bus.objectRegisteredAt(QStringLiteral("/Sessions/") + name.toString());
-                if (session && session->inherits("Konsole::Session")
-                    && session->property("_chengyuColorScheme").toString() != scheme) {
-                    session->setProperty("_chengyuColorScheme", scheme);
+                if (session && session->inherits("Konsole::Session")) {
                     QMetaObject::invokeMethod(session, "profileChangeCommandReceived", Qt::DirectConnection, Q_ARG(QString, schemeCommand));
                 }
             }
@@ -1078,6 +1088,7 @@ private:
     bool m_liquidMaterial = false;
     bool m_refreshingMaterial = false;
     bool m_terminalSchemePending = false;
+    bool m_terminalSchemeRefreshQueued = false;
     KConfigWatcher::Ptr m_watcher;
     QTimer m_materialRefresh;
 };

@@ -17,13 +17,12 @@ Item {
 
     readonly property real headerHeight: sideBar.headerHeight
     readonly property string plasmaTheme: typeof chengyuPlasmaTheme === "undefined" ? "" : chengyuPlasmaTheme
-    readonly property bool glass: plasmaTheme === "chengyu-dark-glass" || plasmaTheme === "chengyu-light-glass"
-    readonly property bool chengyuNavigation: glass || plasmaTheme === "chengyu-dark" || plasmaTheme === "chengyu-light"
+    readonly property bool chengyuNavigation: Chengyu.Material.isBuiltinTheme(plasmaTheme)
+    readonly property bool glass: chengyuNavigation && typeof chengyuGlassActive !== "undefined" && chengyuGlassActive
     readonly property int inset: chengyuNavigation ? 2 * Chengyu.Material.sidebarInset : 0
     readonly property int dividerWidth: chengyuNavigation ? 0 : separator.implicitWidth
-    readonly property color tint: glass
-        ? (plasmaTheme === "chengyu-light-glass" ? Chengyu.Material.lightDialogTint : Chengyu.Material.darkDialogTint)
-        : windowPalette.window
+    readonly property color tint: chengyuNavigation && typeof chengyuDialogTint !== "undefined"
+        ? chengyuDialogTint : windowPalette.window
 
     implicitHeight: sideBar.implicitHeight
     implicitWidth: sideBar.implicitWidth + dividerWidth + 2 * inset

@@ -57,7 +57,8 @@ inline void setupQuickWindowMaterial(QQuickWindow *window, QQmlContext *context,
         auto dialog = surface;
         dialog.setAlphaF(glass ? (macTahoe ? 0.84 : chromeMaterial().dialogOpacity) : 1);
         context->setContextProperties({
-            {QStringLiteral("chengyuPlasmaTheme"), glass ? theme : QString()},
+            {QStringLiteral("chengyuPlasmaTheme"), builtin || glass ? theme : QString()},
+            {QStringLiteral("chengyuGlassActive"), glass},
             {QStringLiteral("chengyuWindowTint"), session || glass ? QVariant(surface) : QVariant()},
             {QStringLiteral("chengyuWindowForeground"), session || glass ? QVariant(macTahoe ? palette.color(QPalette::WindowText) : glassForeground(light)) : QVariant()},
             {QStringLiteral("chengyuDialogTint"), dialog},

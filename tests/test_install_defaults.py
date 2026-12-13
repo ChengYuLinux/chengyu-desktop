@@ -15,6 +15,36 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DefaultResourcesTest(unittest.TestCase):
+    def test_terminal_launch_uses_solid_preset_before_first_frame(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory)
+            launcher = prefix / "bin/konsole"
+            binary = prefix / "libexec/chengyu-suite/konsole"
+            launcher.parent.mkdir()
+            binary.parent.mkdir(parents=True)
+            shutil.copy2(ROOT / "src/terminal/konsole", launcher)
+            launcher.chmod(0o755)
+            binary.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n', encoding="utf-8")
+            binary.chmod(0o755)
+            readconfig = launcher.with_name("kreadconfig6")
+            readconfig.write_text('#!/bin/bash\nprintf "%s\\n" "$TEST_PLASMA_THEME"\n', encoding="utf-8")
+            readconfig.chmod(0o755)
+            args = ["--separate", "-e", "command with spaces"]
+            for theme, scheme in (
+                ("chengyu-light-glass", "chengyu-light"),
+                ("chengyu-dark-glass", "chengyu-dark"),
+                ("chengyu-light", "chengyu-light"),
+                ("chengyu-dark", "chengyu-dark"),
+                ("MacTahoe-Glass", None),
+                ("custom-theme", None),
+            ):
+                with self.subTest(theme=theme):
+                    env = dict(os.environ, CHENGYU_SESSION="1", TEST_PLASMA_THEME=theme,
+                               PATH=f"{launcher.parent}:{os.environ['PATH']}")
+                    result = subprocess.check_output([launcher, *args], env=env, text=True).splitlines()
+                    preset = ["-p", f"ColorScheme={scheme}"] if scheme else []
+                    self.assertEqual(result, ["-style", "ChengyuTerminal", *preset, *args])
+
     def test_viewer_launchers_keep_arguments_and_load_the_chengyu_style(self):
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory) / "install"
@@ -343,8 +373,10 @@ class DefaultResourcesTest(unittest.TestCase):
             self.assertNotIn("org.kde.plasma.kickerdash", layout.read_text(encoding="utf-8"))
             terminal_default = ConfigParser()
             terminal_default.read(prefix / "share/konsole/ChengyuGlass.colorscheme")
-            self.assertEqual(terminal_default["General"].getfloat("Opacity"), 1)
-            self.assertFalse(terminal_default["General"].getboolean("Blur"))
+            self.assertEqual(terminal_default["General"].getfloat("Opacity"), 0.76)
+            self.assertTrue(terminal_default["General"].getboolean("Blur"))
+            self.assertEqual(terminal_default["Background"]["Color"], "19,29,46")
+            self.assertEqual(terminal_default["Foreground"]["Color"], "248,250,252")
 
             glass_theme = prefix / "share/plasma/desktoptheme/chengyu-dark-glass"
             material = ConfigParser()
@@ -357,6 +389,8 @@ class DefaultResourcesTest(unittest.TestCase):
                 ("dark-glass", "Tint", True),
             ):
                 theme_dir = prefix / "share/plasma/desktoptheme" / f"chengyu-{theme}"
+                widget_fill = ElementTree.parse(theme_dir / "widgets/translucentbackground.svg").getroot()[0]
+                self.assertEqual(float(widget_fill.get("fill-opacity")), glass.getfloat("Opacity") if is_glass else 1)
                 for directory in ("", "translucent", "solid"):
                     for asset, opacity_key in (
                         ("widgets/panel-background.svg", "DockOpacity"),
