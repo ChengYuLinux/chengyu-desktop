@@ -11,7 +11,7 @@ set(plasmawindowed-app_SRCS
 add_executable(plasmawindowed ${plasmawindowed-app_SRCS})
 
 target_link_libraries(
-    plasmawindowed
+    plasmawindowed PRIVATE
     Qt::Widgets
     Qt::Quick
     Qt::Qml
@@ -27,6 +27,9 @@ target_link_libraries(
     KF6::StatusNotifierItem
     KF6::WindowSystem
 )
+
+include(../../common/glass/bluravailability.cmake)
+chengyu_use_blur_availability(plasmawindowed)
 
 install(TARGETS plasmawindowed ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 #even if hidden, the desktop file is needed anyways for kdbusservice::unique

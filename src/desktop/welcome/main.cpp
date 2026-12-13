@@ -20,17 +20,13 @@ int main(int argc, char *argv[])
 
     QQmlApplicationEngine engine;
     const auto theme = Chengyu::plasmaTheme();
-    const bool glass = Chengyu::isGlass(theme);
     const bool light = theme == u"chengyu-light";
     const bool lightGlass = theme == u"chengyu-light-glass";
-    auto surface = glass ? Chengyu::glassTint(lightGlass) : Chengyu::solidTint(light);
-    if (!app.platformName().startsWith(u"wayland") && !KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind)) {
-        surface.setAlpha(255);
-    }
+    const auto surface = Chengyu::solidTint(light || lightGlass);
     const auto icon = QStandardPaths::locate(QStandardPaths::GenericDataLocation, QStringLiteral("icons/hicolor/128x128/apps/chengyu-launcher.png"));
     engine.rootContext()->setContextProperty(QStringLiteral("welcomeIcon"), QUrl::fromLocalFile(icon));
     engine.rootContext()->setContextProperty(QStringLiteral("welcomeSurface"), surface);
-    engine.rootContext()->setContextProperty(QStringLiteral("welcomeForeground"), light ? QColor(25, 35, 48) : Chengyu::glassForeground(lightGlass));
+    engine.rootContext()->setContextProperty(QStringLiteral("welcomeForeground"), Chengyu::glassForeground(light || lightGlass));
     engine.rootContext()->setContextProperty(QStringLiteral("welcomeTitle"), app.applicationDisplayName());
     engine.rootContext()->setContextProperty(QStringLiteral("welcomeChinese"), chinese);
     engine.load(QUrl(QStringLiteral("qrc:/welcome/Welcome.qml")));

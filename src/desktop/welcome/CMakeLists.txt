@@ -2,4 +2,7 @@
 add_executable(chengyu-welcome main.cpp)
 target_link_libraries(chengyu-welcome PRIVATE Qt::Quick KF6::ConfigCore KF6::WindowSystem)
 qt_add_resources(chengyu-welcome "welcome" PREFIX "/welcome" FILES Welcome.qml)
+include(../../common/glass/bluravailability.cmake)
+chengyu_use_blur_availability(chengyu-welcome)
+
 install(TARGETS chengyu-welcome DESTINATION ${KDE_INSTALL_BINDIR})

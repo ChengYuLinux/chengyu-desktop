@@ -199,6 +199,7 @@ ColumnLayout {
                     Kirigami.Theme.inherit: false
                     Kirigami.Theme.colorSet: Kirigami.Theme.View
                     color: typeof chengyuPlasmaTheme !== "undefined" && chengyuPlasmaTheme.endsWith("-glass")
+                        && typeof chengyuGlassActive !== "undefined" && chengyuGlassActive
                         ? "transparent" : Kirigami.Theme.backgroundColor
                 }
 

@@ -15,6 +15,37 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DefaultResourcesTest(unittest.TestCase):
+    def test_terminal_launcher_uses_preset_without_changing_data_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory)
+            launcher = prefix / "bin/konsole"
+            binary = prefix / "libexec/chengyu-suite/konsole"
+            launcher.parent.mkdir()
+            binary.parent.mkdir(parents=True)
+            shutil.copy2(ROOT / "src/terminal/konsole", launcher)
+            launcher.chmod(0o755)
+            binary.write_text('#!/bin/bash\nprintf "%s\\n" "$XDG_DATA_DIRS" "$@"\n', encoding="utf-8")
+            binary.chmod(0o755)
+            readconfig = launcher.with_name("kreadconfig6")
+            readconfig.write_text('#!/bin/bash\nprintf "%s\\n" "$TEST_PLASMA_THEME"\n', encoding="utf-8")
+            readconfig.chmod(0o755)
+            args = ["--separate", "-e", "command with spaces"]
+            for theme, scheme in (
+                ("chengyu-light-glass", "chengyu-light-glass"),
+                ("chengyu-dark-glass", "chengyu-dark-glass"),
+                ("chengyu-light", "chengyu-light"),
+                ("chengyu-dark", "chengyu-dark"),
+                ("MacTahoe-Glass", None),
+                ("custom-theme", None),
+            ):
+                with self.subTest(theme=theme):
+                    data_dirs = "/original:/usr/share"
+                    env = dict(os.environ, CHENGYU_SESSION="1", TEST_PLASMA_THEME=theme,
+                               PATH=f"{launcher.parent}:{os.environ['PATH']}", XDG_DATA_DIRS=data_dirs)
+                    result = subprocess.check_output([launcher, *args], env=env, text=True).splitlines()
+                    preset = ["-p", f"ColorScheme={scheme}"] if scheme else []
+                    self.assertEqual(result, [data_dirs, "-style", "ChengyuTerminal", *preset, *args])
+
     def test_viewer_launchers_keep_arguments_and_load_the_chengyu_style(self):
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory) / "install"
@@ -341,6 +372,14 @@ class DefaultResourcesTest(unittest.TestCase):
             self.assertFalse(compositor["Plugins"].getboolean("kwin4_effect_shapecornersEnabled"))
             layout = prefix / "share/plasma/look-and-feel/org.chengyu.desktop/contents/layouts/org.kde.plasma.desktop-layout.js"
             self.assertNotIn("org.kde.plasma.kickerdash", layout.read_text(encoding="utf-8"))
+            terminal_default = ConfigParser()
+            terminal_default.read(prefix / "share/konsole/ChengyuGlass.colorscheme")
+            self.assertEqual(terminal_default["General"].getfloat("Opacity"), 0.76)
+            self.assertTrue(terminal_default["General"].getboolean("Blur"))
+            self.assertEqual(terminal_default["Background"]["Color"], "19,29,46")
+            self.assertEqual(terminal_default["Foreground"]["Color"], "248,250,252")
+            self.assertFalse((prefix / "share/chengyu/konsole-opaque").exists())
+
             glass_theme = prefix / "share/plasma/desktoptheme/chengyu-dark-glass"
             material = ConfigParser()
             material.read(prefix / "share/chengyu/appearance/glass.ini")
@@ -352,9 +391,11 @@ class DefaultResourcesTest(unittest.TestCase):
                 ("dark-glass", "Tint", True),
             ):
                 theme_dir = prefix / "share/plasma/desktoptheme" / f"chengyu-{theme}"
+                widget_fill = ElementTree.parse(theme_dir / "widgets/translucentbackground.svg").getroot()[0]
+                self.assertEqual(float(widget_fill.get("fill-opacity")), glass.getfloat("Opacity") if is_glass else 1)
                 for directory in ("", "translucent", "solid"):
                     for asset, opacity_key in (
-                        ("widgets/panel-background.svg", "Opacity"),
+                        ("widgets/panel-background.svg", "DockOpacity"),
                         ("widgets/background.svg", "Opacity"),
                         ("widgets/tooltip.svg", "PopupOpacity"),
                         ("dialogs/background.svg", "PopupOpacity"),
@@ -379,13 +420,19 @@ class DefaultResourcesTest(unittest.TestCase):
             for variant in ("", "solid", "translucent"):
                 panel = ElementTree.parse(glass_theme / variant / "widgets/panel-background.svg").getroot()
                 elements = {node.get("id"): node for node in panel.iter() if node.get("id")}
-                for prefix_id, radius in (("", "14"), ("north-", "8")):
+                for prefix_id, radius_key, opacity_key in (
+                    ("", "DockRadius", "DockOpacity"), ("north-", "TopPanelRadius", "TopPanelOpacity")
+                ):
+                    radius = glass[radius_key]
                     with self.subTest(variant=variant, prefix=prefix_id):
                         corner = elements[f"{prefix_id}topleft"][0]
                         mask = elements[f"mask-{prefix_id}topleft"]
                         self.assertEqual(corner.get("d"), mask.get("d"))
                         self.assertIn(f"A {radius},{radius} 0 0 0", mask.get("d"))
-                        self.assertEqual(elements[f"{prefix_id}top"][1].get("height"), "0.75")
+                        self.assertEqual(elements[f"{prefix_id}top"][1].get("height"), glass["PanelEdgeWidth"])
+                        fill = next(group for group in panel if elements[f"{prefix_id}top"] in group)
+                        expected_opacity = 1 if variant == "solid" else glass.getfloat(opacity_key)
+                        self.assertEqual(float(fill.get("fill-opacity")), expected_opacity)
 
             legacy = [
                 "share/plasma/shells/org.kde.plasma.desktop/contents/activitymanager/ActivityManager.qml",

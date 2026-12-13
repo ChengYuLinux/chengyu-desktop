@@ -24,6 +24,11 @@ QtObject {
     readonly property real sidebarHoverOpacity: @SidebarHoverOpacity@
     readonly property real sidebarPressedOpacity: @SidebarPressedOpacity@
 
+    function isBuiltinTheme(theme: string): bool {
+        return theme === "chengyu-light" || theme === "chengyu-dark"
+            || theme === "chengyu-light-glass" || theme === "chengyu-dark-glass"
+    }
+
     function dialogTintFor(theme: string): color {
         return theme === "chengyu-light-glass" ? lightDialogTint : darkDialogTint
     }

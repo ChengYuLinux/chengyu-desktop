@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <KConfigGroup>
+#include <KConfigWatcher>
+#include <KSharedConfig>
+
 #include <QApplication>
 #include <QDockWidget>
 #include <QListWidget>
 #include <QPainter>
 #include <QPluginLoader>
+#include <QStyleFactory>
 #include <QStyleOptionTab>
 #include <QStylePlugin>
 #include <QTemporaryDir>
@@ -34,7 +39,7 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "%s\n", qPrintable(loader.errorString()));
         return 1;
     }
-    const std::unique_ptr<QStyle> terminal(plugin->create(QStringLiteral("ChengyuTerminal")));
+    std::unique_ptr<QStyle> terminal(plugin->create(QStringLiteral("ChengyuTerminal")));
     const std::unique_ptr<QStyle> shell(plugin->create(QStringLiteral("ChengyuShell")));
     const std::unique_ptr<QStyle> suite(plugin->create(QStringLiteral("ChengyuSuite")));
     if (!terminal || !shell || !suite) {
@@ -131,5 +136,33 @@ int main(int argc, char **argv)
                      int(list->viewport()->autoFillBackground()), int(sidebar.testAttribute(Qt::WA_StyledBackground) == originalStyledBackground));
         return 1;
     }
+    constexpr auto opacityProperty = "_chengyuForceOpaqueTerminal";
+    const auto config = KSharedConfig::openConfig(QStringLiteral("plasmarc"));
+    auto theme = config->group(QStringLiteral("Theme"));
+    const auto watcher = KConfigWatcher::create(config);
+    theme.writeEntry("name", "chengyu-light-glass");
+    app.setStyle(terminal.release());
+    if (!app.property(opacityProperty).toBool()) {
+        std::fputs("The application style must publish the solid fallback before a terminal is shown\n", stderr);
+        return 1;
+    }
+    theme.writeEntry("name", "MacTahoe-Glass");
+    Q_EMIT watcher->configChanged(theme, {QByteArrayLiteral("name")});
+    if (app.property(opacityProperty).toBool()) {
+        std::fputs("The fallback must clear synchronously on a compatibility theme change\n", stderr);
+        return 1;
+    }
+    theme.writeEntry("name", "chengyu-dark");
+    Q_EMIT watcher->configChanged(theme, {QByteArrayLiteral("name")});
+    if (!app.property(opacityProperty).toBool()) {
+        std::fputs("The fallback must apply synchronously for a solid Chengyu preset\n", stderr);
+        return 1;
+    }
+    app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+    if (app.property(opacityProperty).toBool()) {
+        std::fputs("The fallback must clear when switching application styles\n", stderr);
+        return 1;
+    }
+
     return 0;
 }

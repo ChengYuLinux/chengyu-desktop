@@ -29,6 +29,10 @@ public:
 
     void addBlurCapability();
     void removeBlurCapability();
+    bool supportsBlur() const;
+
+Q_SIGNALS:
+    void blurCapabilityChanged();
 
 private:
     void ext_background_effect_manager_v1_bind_resource(Resource *resource) override;

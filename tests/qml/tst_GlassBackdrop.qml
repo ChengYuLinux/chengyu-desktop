@@ -11,6 +11,7 @@ Item {
     width: 640
     height: 420
     property string chengyuPlasmaTheme: "chengyu-dark-glass"
+    property bool chengyuGlassActive: true
 
     Rectangle {
         anchors.fill: parent
@@ -37,6 +38,18 @@ Item {
         }
     }
 
+    Chengyu.Popup {
+        id: popup
+        width: 140
+        height: 90
+    }
+
+    Chengyu.ToolTip {
+        id: tip
+        text: "Tooltip"
+        visible: false
+    }
+
     TestCase {
         name: "GlassPopup"
         when: windowShown
@@ -48,6 +61,20 @@ Item {
             const y = Math.round(point.y);
             const expectedRed = tint.r * 255 * tint.a + 235 * (1 - tint.a);
             verify(Math.abs(image.red(x, y) - expectedRed) < 8, "The menu must keep the same tint over the page");
+        }
+
+        function test_popupWrappers() {
+            page.chengyuPlasmaTheme = "chengyu-dark-glass";
+            page.chengyuGlassActive = false;
+            popup.open();
+            tryVerify(() => popup.opened);
+            compare(popup.background.color, Chengyu.Material.darkPopupTint);
+            compare(popup.enter.enabled, false);
+            compare(tip.background.color.a, 1);
+            popup.close();
+            page.chengyuPlasmaTheme = "MacTahoe-Glass";
+            compare(popup.enter.enabled, true);
+            compare(tip.enter.enabled, true);
         }
 
         function test_popupAndSubmenu_data() {

@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "bluravailability.h"
 #include "material.h"
 
 #include <KWindowEffects>
@@ -44,8 +45,9 @@ inline void setupQuickWindowMaterial(QQuickWindow *window, QQmlContext *context,
         const bool session = isSession();
         const bool light = theme == u"chengyu-light" || theme == u"chengyu-light-glass";
         const bool macTahoe = isMacTahoeGlass(theme);
-        const bool glass = (session ? isCompatibleGlassTheme(theme) : macTahoe)
-            && (QGuiApplication::platformName().startsWith(u"wayland") || KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind));
+        const bool builtin = session && isPanelTheme(theme);
+        const bool glass = builtin ? isGlass(theme) && BlurAvailability::instance()->available()
+            : macTahoe && (QGuiApplication::platformName().startsWith(u"wayland") || KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind));
         if (!session && !glass && !state->glass) {
             return;
         }
@@ -53,9 +55,10 @@ inline void setupQuickWindowMaterial(QQuickWindow *window, QQmlContext *context,
         const QColor surface = glass ? (macTahoe ? paletteGlassTint(palette) : glassTint(light))
                                      : session && isPanelTheme(theme) ? solidTint(light) : palette.color(QPalette::Window);
         auto dialog = surface;
-        dialog.setAlphaF(glass ? chromeMaterial().dialogOpacity : 1);
+        dialog.setAlphaF(glass ? (macTahoe ? 0.84 : chromeMaterial().dialogOpacity) : 1);
         context->setContextProperties({
-            {QStringLiteral("chengyuPlasmaTheme"), glass ? theme : QString()},
+            {QStringLiteral("chengyuPlasmaTheme"), builtin || glass ? theme : QString()},
+            {QStringLiteral("chengyuGlassActive"), glass},
             {QStringLiteral("chengyuWindowTint"), session || glass ? QVariant(surface) : QVariant()},
             {QStringLiteral("chengyuWindowForeground"), session || glass ? QVariant(macTahoe ? palette.color(QPalette::WindowText) : glassForeground(light)) : QVariant()},
             {QStringLiteral("chengyuDialogTint"), dialog},
@@ -68,7 +71,7 @@ inline void setupQuickWindowMaterial(QQuickWindow *window, QQmlContext *context,
                 state->clearColor = window->color();
             }
             window->setColor(glass ? QColor::fromRgba(qPremultiply(surface.rgba()))
-                                   : session ? QColor(Qt::transparent) : state->clearColor.value_or(window->color()));
+                                   : builtin ? surface : session ? QColor(Qt::transparent) : state->clearColor.value_or(window->color()));
             if (!glass) {
                 state->clearColor.reset();
             }
@@ -114,6 +117,14 @@ inline void setupQuickWindowMaterial(QQuickWindow *window, QQmlContext *context,
         decltype(update) m_refresh;
     };
     new PaletteWatcher(window, update);
+    if (isSession()) {
+        QObject::connect(BlurAvailability::instance(), &BlurAvailability::changed, window, update, Qt::QueuedConnection);
+        QObject::connect(window, &QWindow::visibleChanged, window, [update](bool visible) {
+            if (visible) {
+                update();
+            }
+        });
+    }
     update();
 }
 }

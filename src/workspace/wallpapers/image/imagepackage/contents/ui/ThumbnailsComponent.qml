@@ -22,6 +22,7 @@ Item {
     property var screenSize: Qt.size(Screen.width, Screen.height)
 
     readonly property bool glass: typeof chengyuPlasmaTheme !== "undefined" && chengyuPlasmaTheme.endsWith("-glass")
+        && typeof chengyuGlassActive !== "undefined" && chengyuGlassActive
     readonly property QtObject imageModel: (configDialog.currentWallpaper === "org.kde.image") ? sortedWallpaperModel : imageWallpaper.slideFilterModel
 
     KItemModels.KSortFilterProxyModel  {

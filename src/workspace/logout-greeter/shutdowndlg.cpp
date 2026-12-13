@@ -6,6 +6,7 @@
 */
 
 #include "shutdowndlg.h"
+#include "../../common/glass/quickwindow.h"
 
 #include <QApplication>
 #include <QDBusConnection>
@@ -243,7 +244,11 @@ void KSMShutdownDlg::init(const KPackage::Package &package)
     connect(rootObject(), SIGNAL(lockScreenRequested()), SLOT(slotLockScreen()));
     connect(rootObject(), SIGNAL(cancelSoftwareUpdateRequested()), SLOT(slotCancelSoftwareUpdate()));
 
-    KWindowEffects::enableBlurBehind(this, true);
+    if (Chengyu::isSession() && Chengyu::isPanelTheme(Chengyu::plasmaTheme())) {
+        Chengyu::setupQuickWindowMaterial(this, rootContext(), true);
+    } else {
+        KWindowEffects::enableBlurBehind(this, true);
+    }
     if (m_windowed) {
         show();
     } else {

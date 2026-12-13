@@ -2,6 +2,8 @@ module Chengyu
 import org.kde.desktop auto
 ComboBox 1.0 ComboBox.qml
 Menu 1.0 Menu.qml
+Popup 1.0 Popup.qml
+ToolTip 1.0 ToolTip.qml
 GlassBackdrop 1.0 GlassBackdrop.qml
 SidebarSurface 1.0 SidebarSurface.qml
 SidebarRowBackground 1.0 SidebarRowBackground.qml

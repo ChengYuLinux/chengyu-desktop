@@ -1,7 +1,7 @@
 {
-  "desktop": "chengyu-desktop=1.2.4-1",
+  "desktop": "chengyu-desktop=1.2.5-1",
   "runtime_version": "6.8.3",
-  "runtime_pkgrel": 30,
+  "runtime_pkgrel": 31,
   "runtime": [
     {
       "name": "attica",
@@ -982,8 +982,8 @@
       "version": "26.08.3-1",
       "filename": "konsole-26.08.3-1-x86_64.pkg.tar.zst",
       "sha256": "4f6c37f725a0e6ae78f98799f9c633821b81db31c4a603127ff1243f38eca0c1",
-      "commit": "20b33568af5a81d060664d44b5795813fe3c4a18",
-      "pkgrel": 2
+      "commit": "e3acaca717f5509400bf4003e4a180f1dc7353ae",
+      "pkgrel": 3
     },
     "krdp": {
       "name": "krdp",

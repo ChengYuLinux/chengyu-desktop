@@ -8,18 +8,20 @@ Rectangle {
     readonly property bool glass: themeName === "chengyu-light-glass" || themeName === "chengyu-dark-glass" || themeName === "MacTahoe-Glass"
     readonly property color baseTint: typeof chengyuPopupBaseTint === "undefined" || chengyuPopupBaseTint === null
         ? "transparent" : chengyuPopupBaseTint
+    readonly property bool builtinMaterial: Material.isBuiltinTheme(themeName)
     property bool overWindowTint: true
     property color tint: themeName === "MacTahoe-Glass"
-        ? Qt.alpha(baseTint.a > 0 ? baseTint : Kirigami.Theme.backgroundColor, Material.popupOpacity)
+        ? Qt.alpha(baseTint.a > 0 ? baseTint : Kirigami.Theme.backgroundColor, 0.86)
         : themeName === "chengyu-light-glass" ? Material.lightPopupTint : Material.darkPopupTint
 
     implicitWidth: Kirigami.Units.gridUnit * 8
     radius: Material.popupRadius
     // A stronger tint keeps page labels from competing with popup text.
     // Sampling the scene again can capture the popup or an incomplete frame.
-    readonly property color fill: glass ? (overWindowTint ? Material.overlayTint(tint, baseTint) : tint)
-                                        : Qt.alpha(Kirigami.Theme.backgroundColor, 1)
-    readonly property bool liquid: glass && typeof chengyuLiquidMaterial !== "undefined" && chengyuLiquidMaterial
+    readonly property color fill: builtinMaterial && glass ? Qt.alpha(tint, 1)
+        : glass ? (overWindowTint ? Material.overlayTint(tint, baseTint) : tint)
+                : Qt.alpha(Kirigami.Theme.backgroundColor, 1)
+    readonly property bool liquid: glass && !builtinMaterial && typeof chengyuLiquidMaterial !== "undefined" && chengyuLiquidMaterial
         && GraphicsInfo.api !== GraphicsInfo.Software
     color: fill
     gradient: liquid ? sheen : null

@@ -11,6 +11,7 @@
 #include "region_p.h"
 #include "surface.h"
 #include "surface_p.h"
+#include "../../../common/glass/theme.h"
 
 namespace KWin
 {
@@ -22,7 +23,8 @@ ExtBackgroundEffectManagerV1::ExtBackgroundEffectManagerV1(Display *display, QOb
     , QtWaylandServer::ext_background_effect_manager_v1(*display, s_version)
 {
     m_removeTimer.setSingleShot(true);
-    m_removeTimer.setInterval(100);
+    // Coalesce synchronous reloads without leaving Chengyu's glass surfaces translucent for another 100 ms.
+    m_removeTimer.setInterval(Chengyu::isSession() ? 0 : 100);
     connect(&m_removeTimer, &QTimer::timeout, this, &ExtBackgroundEffectManagerV1::sendCapabilities);
 }
 
@@ -32,6 +34,7 @@ void ExtBackgroundEffectManagerV1::addBlurCapability()
         m_supportsBlur = true;
         m_removeTimer.stop();
         sendCapabilities();
+        Q_EMIT blurCapabilityChanged();
     }
 }
 
@@ -42,7 +45,13 @@ void ExtBackgroundEffectManagerV1::removeBlurCapability()
         // compress the capability removal
         // so that reloading effects doesn't make clients do stupid things
         m_removeTimer.start();
+        Q_EMIT blurCapabilityChanged();
     }
+}
+
+bool ExtBackgroundEffectManagerV1::supportsBlur() const
+{
+    return m_supportsBlur;
 }
 
 void ExtBackgroundEffectManagerV1::sendCapabilities()

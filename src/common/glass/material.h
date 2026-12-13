@@ -115,14 +115,15 @@ inline qreal materialNumber(const QSettings &material, const QString &key, qreal
 }
 
 struct ChromeMaterial {
-    QColor darkTint = QColor(19, 29, 46);
-    QColor lightTint = QColor(247, 249, 252);
-    QColor darkSolid = QColor(26, 36, 42);
-    QColor lightSolid = QColor(236, 241, 246);
-    qreal opacity = 0.76;
-    qreal dialogOpacity = 0.84;
-    qreal popupOpacity = 0.86;
+    QColor darkTint = QColor(25, 35, 49);
+    QColor lightTint = QColor(245, 247, 250);
+    QColor darkSolid = QColor(25, 35, 49);
+    QColor lightSolid = QColor(245, 247, 250);
+    qreal opacity = 0.88;
+    qreal dialogOpacity = 0.92;
+    qreal popupOpacity = 1;
     qreal popupRadius = 10;
+    qreal windowRadius = 12;
     qreal liquidEdgeWidth = 8;
     qreal liquidEdgeDisplacement = 1.5;
     qreal liquidEdgeHighlight = 0.05;
@@ -145,6 +146,7 @@ inline const ChromeMaterial &chromeMaterial()
         result.dialogOpacity = materialNumber(material, QStringLiteral("Glass/DialogOpacity"), result.dialogOpacity, 0, 1);
         result.popupOpacity = materialNumber(material, QStringLiteral("Glass/PopupOpacity"), result.popupOpacity, 0, 1);
         result.popupRadius = materialNumber(material, QStringLiteral("Glass/PopupRadius"), result.popupRadius, 1, 32);
+        result.windowRadius = materialNumber(material, QStringLiteral("Glass/WindowRadius"), result.windowRadius, 1, 32);
         result.liquidEdgeWidth = materialNumber(material, QStringLiteral("Glass/LiquidEdgeWidth"), result.liquidEdgeWidth, 6, 10);
         result.liquidEdgeDisplacement = materialNumber(material, QStringLiteral("Glass/LiquidEdgeDisplacement"), result.liquidEdgeDisplacement, 1, 2);
         result.liquidEdgeHighlight = materialNumber(material, QStringLiteral("Glass/LiquidEdgeHighlight"), result.liquidEdgeHighlight, 0, 0.08);
@@ -178,7 +180,7 @@ inline QColor glassTint(bool light = false)
 inline QColor paletteGlassTint(const QPalette &palette)
 {
     auto color = palette.color(QPalette::Window);
-    color.setAlphaF(chromeMaterial().opacity);
+    color.setAlphaF(0.76);
     return color;
 }
 
@@ -193,7 +195,7 @@ inline QColor popupTint(QColor surface)
 {
     // A solid fallback remains solid when the compositor cannot blur behind it.
     if (surface.alphaF() < 1) {
-        surface.setAlphaF(chromeMaterial().popupOpacity);
+        surface.setAlphaF(isMacTahoeGlass(plasmaTheme()) ? 0.86 : chromeMaterial().popupOpacity);
     }
     return surface;
 }
@@ -202,7 +204,7 @@ inline QColor glassForeground(bool light = false)
 {
     const auto readForeground = [](bool lighter) {
         const auto path = appearanceFile(u"glass.ini");
-        const QColor fallback = lighter ? QColor(35, 38, 41) : QColor(248, 250, 252);
+        const QColor fallback = lighter ? QColor(37, 50, 61) : QColor(238, 244, 250);
         if (path.isEmpty()) {
             return fallback;
         }
@@ -225,7 +227,7 @@ inline QColor surfaceEdge(const QColor &surface, bool divider = false)
         qreal dividerOpacity;
     };
     static const auto edges = [] {
-        Edges colors{QColor(216, 216, 216), QColor(48, 48, 48), 0.38, 0.24};
+        Edges colors{QColor(216, 237, 255), QColor(33, 59, 74), 0.21, 0.12};
         const auto path = appearanceFile(u"glass.ini");
         if (path.isEmpty()) {
             return colors;

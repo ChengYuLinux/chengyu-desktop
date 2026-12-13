@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "../glass/bluravailability.h"
 #include "../glass/widgetframe.h"
 #include "../settings/themepreviewwatcher.h"
 #include "sidebar.h"
@@ -18,6 +19,7 @@
 #include <QDialog>
 #include <QDynamicPropertyChangeEvent>
 #include <QEvent>
+#include <QGraphicsEffect>
 #include <QHeaderView>
 #include <QMainWindow>
 #include <QMenu>
@@ -37,10 +39,13 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 namespace
 {
 using Chengyu::Application;
+constexpr auto ForceOpaqueTerminal = "_chengyuForceOpaqueTerminal";
+constexpr auto NativeOpaqueTerminal = "_chengyuNativeOpaqueTerminal";
 
 bool isPopup(const QWidget *widget)
 {
@@ -59,6 +64,39 @@ const QString &glassColorScheme(bool light)
     return light ? lightPath : darkPath;
 }
 
+class OpaqueTerminalEffect final : public QGraphicsEffect
+{
+public:
+    void setBackground(const QColor &background)
+    {
+        if (m_background != background) {
+            m_background = background;
+            update();
+        }
+    }
+
+protected:
+    void draw(QPainter *painter) override
+    {
+        // Konsole uses CompositionMode_Source for its background. Render that
+        // into an intermediate surface so it cannot clear our opaque backing.
+        QPoint offset;
+        const QPixmap source = sourcePixmap(Qt::LogicalCoordinates, &offset, QGraphicsEffect::NoPad);
+        if (source.isNull()) {
+            return;
+        }
+
+        painter->save();
+        painter->setCompositionMode(QPainter::CompositionMode_SourceOver);
+        painter->fillRect(QRectF(offset, source.deviceIndependentSize()), m_background);
+        painter->drawPixmap(offset, source);
+        painter->restore();
+    }
+
+private:
+    QColor m_background;
+};
+
 class GlassStyle : public QProxyStyle
 {
 public:
@@ -73,6 +111,7 @@ public:
             m_materialRefresh.setSingleShot(true);
             connect(m_watcher.get(), &KConfigWatcher::configChanged, this, [this](const KConfigGroup &group) {
                 if (group.name() == u"Theme") {
+                    updateTerminalOpacity();
                     m_materialRefresh.start(0);
                 }
             });
@@ -86,9 +125,29 @@ public:
             qApp->installEventFilter(this);
             m_materialRefresh.start(0);
             if (Chengyu::isSession()) {
+                connect(Chengyu::BlurAvailability::instance(), &Chengyu::BlurAvailability::changed, this, [this] {
+                    updateTerminalOpacity();
+                    m_materialRefresh.start(0);
+                });
                 new Chengyu::ThemePreviewWatcher(this);
             }
         }
+    }
+
+    void polish(QApplication *app) override
+    {
+        QProxyStyle::polish(app);
+        m_terminalStyleActive = m_application == Application::Terminal && Chengyu::isSession();
+        updateTerminalOpacity();
+    }
+
+    void unpolish(QApplication *app) override
+    {
+        if (m_terminalStyleActive) {
+            m_terminalStyleActive = false;
+            setTerminalForceOpaque(false);
+        }
+        QProxyStyle::unpolish(app);
     }
 
     void polish(QPalette &palette) override
@@ -560,7 +619,7 @@ public:
             return;
         }
         if (element == PE_PanelMenu || element == PE_PanelTipLabel) {
-            Chengyu::drawPopupSurface(*painter, option->rect, Chengyu::popupTint(surface(option)));
+            Chengyu::drawPopupSurface(*painter, option->rect, popupSurface(option, element == PE_PanelTipLabel || (widget && widget->windowType() == Qt::ToolTip)));
             return;
         }
         if (element == PE_Widget && isGlassWindow(widget)) {
@@ -571,7 +630,7 @@ public:
                 }
                 painter->save();
                 painter->setCompositionMode(QPainter::CompositionMode_Source);
-                Chengyu::drawPopupSurface(*painter, option->rect, Chengyu::popupTint(surface(option)));
+                Chengyu::drawPopupSurface(*painter, option->rect, popupSurface(option, widget->windowType() == Qt::ToolTip));
                 painter->restore();
                 return;
             }
@@ -592,9 +651,8 @@ public:
                 painter->fillRect(option->rect, Qt::transparent);
                 painter->setClipRegion(background, Qt::IntersectClip);
             }
-            const auto tint = m_application == Application::Settings && widget->inherits("KMessageDialog")
-                ? dialogTint()
-                : widgetTint();
+            const auto tint = builtinMaterial() ? windowTint()
+                : m_application == Application::Settings && widget->inherits("KMessageDialog") ? dialogTint() : widgetTint();
             painter->fillRect(option->rect, tint);
             painter->restore();
             return;
@@ -637,8 +695,14 @@ protected:
                 quick->window()->update();
             }
         }
-        if (m_application == Application::Terminal && event->type() == QEvent::Show && object->inherits("Konsole::TerminalDisplay")) {
-            updateTerminalColorScheme();
+        if (m_terminalStyleActive && object == qApp && event->type() == QEvent::DynamicPropertyChange
+            && static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == NativeOpaqueTerminal) {
+            refreshTerminalDisplays();
+        }
+        if (m_terminalStyleActive && event->type() == QEvent::Show && object->inherits("Konsole::TerminalDisplay")) {
+            updateLegacyTerminalDisplay(qobject_cast<QWidget *>(object));
+            // A new display can be shown while Konsole is still registering its session.
+            QTimer::singleShot(0, this, &GlassStyle::updateTerminalColorScheme);
         }
         if (event->type() == QEvent::PaletteChange) {
             if (auto *view = qobject_cast<QAbstractItemView *>(object); isFileDialogContent(view)) {
@@ -717,8 +781,69 @@ private:
             && (qobject_cast<const QAbstractItemView *>(widget) || qobject_cast<const QTextEdit *>(widget) || qobject_cast<const QPlainTextEdit *>(widget));
     }
 
+    void updateTerminalOpacity() const
+    {
+        if (!m_terminalStyleActive) {
+            return;
+        }
+        const auto theme = Chengyu::plasmaTheme();
+        setTerminalForceOpaque(Chengyu::isPanelTheme(theme)
+                               && (!Chengyu::isGlass(theme) || !Chengyu::BlurAvailability::instance()->available()));
+    }
+
+    void setTerminalForceOpaque(bool forceOpaque) const
+    {
+        if (qApp->property(ForceOpaqueTerminal).toBool() == forceOpaque) {
+            return;
+        }
+        qApp->setProperty(ForceOpaqueTerminal, forceOpaque);
+        refreshTerminalDisplays();
+    }
+
+    void refreshTerminalDisplays() const
+    {
+        for (auto *widget : QApplication::allWidgets()) {
+            if (widget->inherits("Konsole::TerminalDisplay")) {
+                updateLegacyTerminalDisplay(widget);
+                widget->update();
+            }
+        }
+    }
+
+    void updateLegacyTerminalDisplay(QWidget *widget, bool styled = true) const
+    {
+        if (!widget || !widget->inherits("Konsole::TerminalDisplay")) {
+            return;
+        }
+
+        auto *current = widget->graphicsEffect();
+        auto *fallback = dynamic_cast<OpaqueTerminalEffect *>(current);
+        const bool useFallback = styled && m_terminalStyleActive && qApp->property(ForceOpaqueTerminal).toBool()
+            && !qApp->property(NativeOpaqueTerminal).toBool();
+        if (!useFallback) {
+            if (fallback) {
+                widget->setGraphicsEffect(nullptr);
+            }
+            return;
+        }
+
+        // A standalone desktop can still launch Konsole without the native painter.
+        const auto theme = Chengyu::plasmaTheme();
+        const auto background = Chengyu::solidTint(theme == u"chengyu-light" || theme == u"chengyu-light-glass");
+        if (fallback) {
+            fallback->setBackground(background);
+        } else if (!current) {
+            fallback = new OpaqueTerminalEffect;
+            fallback->setBackground(background);
+            widget->setGraphicsEffect(fallback);
+        }
+    }
+
     void updateTerminalGlass(QWidget *widget, bool styled = true) const
     {
+        if (m_application == Application::Terminal) {
+            updateLegacyTerminalDisplay(widget, styled);
+        }
         const bool searchBar = isSearchBar(widget);
         auto *view = isTerminalView(widget) ? qobject_cast<QAbstractScrollArea *>(widget) : nullptr;
         if (searchBar || view) {
@@ -758,9 +883,32 @@ private:
         if (!handle || !handle->handle() || usesProfileBlur(window)) {
             return;
         }
-        const bool enabled = glassActive();
+        const bool enabled = glassActive() && (!builtinMaterial() || (m_blurAvailable && !isPopup(window)));
         const QRegion region = enabled && isPopup(window) ? Chengyu::glassPopupRegion(window->rect()) : QRegion();
         KWindowEffects::enableBlurBehind(handle, enabled, region);
+    }
+
+    bool builtinMaterial() const
+    {
+        return Chengyu::isSession() && Chengyu::isPanelTheme(m_plasmaTheme);
+    }
+
+    QColor popupSurface(const QStyleOption *option, bool tooltip) const
+    {
+        if (!builtinMaterial()) {
+            return Chengyu::popupTint(surface(option));
+        }
+        return glassActive() ? Chengyu::glassPopupWidgetTint()
+            : Chengyu::solidPopupColor(option->palette, tooltip ? QPalette::ToolTipBase : QPalette::Window);
+    }
+
+    QColor windowTint() const
+    {
+        auto tint = m_application == Application::Settings ? dialogTint() : widgetTint();
+        if (builtinMaterial() && !m_blurAvailable) {
+            tint.setAlpha(255);
+        }
+        return tint;
     }
 
     bool glassActive() const
@@ -839,20 +987,23 @@ private:
     {
         auto *context = quick->rootContext();
         const QString propertyName = QStringLiteral("chengyuPlasmaTheme");
-        const auto baseTint = m_glass ? QVariant(widgetTint()) : QVariant();
-        const bool liquid = m_glass && Chengyu::inlineGlassMaterial().liquid;
+        const auto baseTint = m_glass ? QVariant(builtinMaterial() ? windowTint() : widgetTint()) : QVariant();
+        const bool glass = m_glass && (!builtinMaterial() || m_blurAvailable);
+        const bool liquid = glass && Chengyu::inlineGlassMaterial().liquid;
         if (context->contextProperty(propertyName).toString() != m_plasmaTheme
+            || context->contextProperty(QStringLiteral("chengyuGlassActive")) != QVariant(glass)
             || context->contextProperty(QStringLiteral("chengyuPopupBaseTint")) != baseTint
             || context->contextProperty(QStringLiteral("chengyuLiquidMaterial")).toBool() != liquid) {
             context->setContextProperties({
                 {propertyName, m_plasmaTheme},
-                {QStringLiteral("chengyuDialogTint"), dialogTint()},
+                {QStringLiteral("chengyuGlassActive"), glass},
+                {QStringLiteral("chengyuDialogTint"), builtinMaterial() ? windowTint() : dialogTint()},
                 {QStringLiteral("chengyuPopupBaseTint"), baseTint},
                 {QStringLiteral("chengyuLiquidMaterial"), liquid},
             });
         }
         // The scene graph clears the texture directly and blends it as premultiplied alpha.
-        const QColor tint = QColor::fromRgba(qPremultiply(widgetTint().rgba()));
+        const QColor tint = QColor::fromRgba(qPremultiply((builtinMaterial() ? windowTint() : widgetTint()).rgba()));
         const auto color = m_glass ? tint : QApplication::palette().color(QPalette::Window);
         if (quick->quickWindow()->color() != color) {
             quick->setClearColor(color);
@@ -874,7 +1025,8 @@ private:
     void updateSuiteQuickWindow(QQuickWindow *window) const
     {
         const bool glass = m_glass
-            && (QGuiApplication::platformName().startsWith(u"wayland") || KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind));
+            && (builtinMaterial() ? m_blurAvailable
+                : QGuiApplication::platformName().startsWith(u"wayland") || KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind));
         window->setProperty("_chengyuGlassActive", glass);
         const auto fallbackRole = window->property("_chengyuSolidColorRole");
         const auto role = fallbackRole.isValid() ? static_cast<QPalette::ColorRole>(fallbackRole.toInt()) : QPalette::Window;
@@ -886,6 +1038,7 @@ private:
     {
         m_plasmaTheme = Chengyu::plasmaTheme();
         const bool session = Chengyu::isSession();
+        m_blurAvailable = builtinMaterial() && Chengyu::BlurAvailability::instance()->available();
         m_glass = !session || Chengyu::isCompatibleGlassTheme(m_plasmaTheme);
         if (session) {
             m_sessionTint = Chengyu::glassTint(m_plasmaTheme == u"chengyu-light-glass");
@@ -907,14 +1060,18 @@ private:
         }
         auto color = widgetTint();
         if (color.alphaF() < 1) {
-            color.setAlphaF(Chengyu::chromeMaterial().dialogOpacity);
+            color.setAlphaF(0.84);
         }
         return color;
     }
 
     void updateTerminalColorScheme()
     {
-        if (!Chengyu::isSession() || !Chengyu::isPanelTheme(m_plasmaTheme) || m_terminalSchemePending) {
+        if (!m_terminalStyleActive || !Chengyu::isPanelTheme(m_plasmaTheme)) {
+            return;
+        }
+        if (m_terminalSchemePending) {
+            m_terminalSchemeRefreshQueued = true;
             return;
         }
         const auto bus = QDBusConnection::sessionBus();
@@ -934,12 +1091,17 @@ private:
             const QDBusPendingReply<QString> reply = *pending;
             pending->deleteLater();
             m_terminalSchemePending = false;
-            if (reply.isError() || !Chengyu::isPanelTheme(m_plasmaTheme)) {
+            if (std::exchange(m_terminalSchemeRefreshQueued, false)) {
+                updateTerminalColorScheme();
+            }
+            if (reply.isError() || !m_terminalStyleActive || !Chengyu::isPanelTheme(m_plasmaTheme)) {
                 return;
             }
 
+            // The native painter handles opacity independently of the selected palette.
+            const QString scheme = m_plasmaTheme;
             QXmlStreamReader sessions(reply.value());
-            const QString schemeCommand = QStringLiteral("ColorScheme=") + m_plasmaTheme;
+            const QString schemeCommand = QStringLiteral("ColorScheme=") + scheme;
             while (!sessions.atEnd()) {
                 sessions.readNext();
                 if (!sessions.isStartElement() || sessions.name() != u"node") {
@@ -951,9 +1113,10 @@ private:
                 }
                 auto *session = bus.objectRegisteredAt(QStringLiteral("/Sessions/") + name.toString());
                 if (session && session->inherits("Konsole::Session")
-                    && session->property("_chengyuColorScheme").toString() != m_plasmaTheme) {
-                    session->setProperty("_chengyuColorScheme", m_plasmaTheme);
-                    QMetaObject::invokeMethod(session, "profileChangeCommandReceived", Qt::DirectConnection, Q_ARG(QString, schemeCommand));
+                    && session->property("_chengyuColorScheme").toString() != scheme
+                    && QMetaObject::invokeMethod(session, "profileChangeCommandReceived", Qt::DirectConnection, Q_ARG(QString, schemeCommand))) {
+                    // Showing an existing tab should preserve a manual color change until the desktop scheme changes.
+                    session->setProperty("_chengyuColorScheme", scheme);
                 }
             }
         });
@@ -967,7 +1130,7 @@ private:
         QScopedValueRollback refreshing(m_refreshingMaterial, true);
         const QString previousTheme = m_plasmaTheme;
         readMaterial();
-        const bool liquid = m_glass && Chengyu::inlineGlassMaterial().liquid;
+        const bool liquid = m_glass && (!builtinMaterial() || m_blurAvailable) && Chengyu::inlineGlassMaterial().liquid;
         const bool liquidChanged = m_liquidMaterial != liquid;
         m_liquidMaterial = liquid;
         const QString path = colorSchemePath();
@@ -1041,9 +1204,12 @@ private:
     std::optional<QPalette> m_stockPalette;
     QVariant m_stockSchemePath;
     bool m_glass = true;
+    bool m_blurAvailable = false;
     bool m_liquidMaterial = false;
     bool m_refreshingMaterial = false;
+    bool m_terminalStyleActive = false;
     bool m_terminalSchemePending = false;
+    bool m_terminalSchemeRefreshQueued = false;
     KConfigWatcher::Ptr m_watcher;
     QTimer m_materialRefresh;
 };

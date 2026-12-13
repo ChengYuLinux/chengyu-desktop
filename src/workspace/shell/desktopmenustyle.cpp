@@ -65,7 +65,10 @@ void DesktopMenuStyle::drawPrimitive(PrimitiveElement element, const QStyleOptio
         return;
     }
 
-    const auto surface = Chengyu::glassEnabled() ? Chengyu::popupTint(Chengyu::glassWidgetTint()) : option->palette.color(QPalette::Window);
+    const auto theme = Chengyu::plasmaTheme();
+    const auto surface = Chengyu::isSession() && Chengyu::isPanelTheme(theme)
+        ? (Chengyu::isGlass(theme) ? Chengyu::glassPopupWidgetTint() : Chengyu::solidPopupColor(option->palette, QPalette::Window))
+        : (Chengyu::glassEnabled() ? Chengyu::popupTint(Chengyu::glassWidgetTint()) : option->palette.color(QPalette::Window));
     Chengyu::drawPopupSurface(*painter, option->rect, surface);
 }
 
@@ -101,7 +104,8 @@ bool DesktopMenuStyle::eventFilter(QObject *object, QEvent *event)
         menu->setStyle(this);
     }
     if (!menu->rect().isEmpty()) {
-        KWindowEffects::enableBlurBehind(menu->windowHandle(), Chengyu::glassEnabled(), Chengyu::glassPopupRegion(menu->rect()));
+        const bool blur = !(Chengyu::isSession() && Chengyu::isPanelTheme(Chengyu::plasmaTheme())) && Chengyu::glassEnabled();
+        KWindowEffects::enableBlurBehind(menu->windowHandle(), blur, blur ? Chengyu::glassPopupRegion(menu->rect()) : QRegion());
     }
     return false;
 }

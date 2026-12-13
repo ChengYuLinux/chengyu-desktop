@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "../../../../common/glass/material.h"
+#include "wayland/backgroundeffect_v1.h"
+#include "wayland_server.h"
 
 #include <KConfigWatcher>
 #include <KDecoration3/DecoratedWindow>
@@ -18,7 +20,6 @@
 namespace
 {
 using namespace KDecoration3;
-constexpr qreal windowRadius = 10;
 constexpr qreal titleBarHeight = 30;
 constexpr int buttonWidth = 30;
 constexpr int buttonInset = 7;
@@ -139,6 +140,10 @@ public:
         connect(settings().get(), &DecorationSettings::fontChanged, this, [this] { update(); });
         m_themeWatcher = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("plasmarc")));
         connect(m_themeWatcher.get(), &KConfigWatcher::configChanged, this, &ChengyuDecoration::updateMaterial);
+        if (const auto server = KWin::waylandServer()) {
+            connect(server->backgroundEffectManager(), &KWin::ExtBackgroundEffectManagerV1::blurCapabilityChanged,
+                    this, &ChengyuDecoration::updateMaterial);
+        }
         updateMaterial();
         return true;
     }
@@ -146,7 +151,10 @@ public:
     void paint(QPainter *painter, const QRectF &repaintArea) override
     {
         const QRectF bar = titleBar();
-        painter->fillRect(repaintArea, m_tint);
+        QLinearGradient tint(bar.topLeft(), bar.bottomLeft());
+        tint.setColorAt(0, m_tint.lighter(104));
+        tint.setColorAt(1, m_tint);
+        painter->fillRect(repaintArea, tint);
         QRectF bounds = bar.adjusted(captionMargin, 0, 0, 0);
         bounds.setRight(m_buttons.front()->geometry().left() - captionMargin);
         if (bounds.width() > 0) {
@@ -174,18 +182,18 @@ private:
     void updateMaterial()
     {
         const auto theme = Chengyu::plasmaTheme();
-        m_glass = Chengyu::isGlass(theme);
-        const bool light = theme == u"chengyu-light";
-        const bool lightGlass = theme == u"chengyu-light-glass";
-        m_tint = m_glass ? Chengyu::glassTint(lightGlass) : Chengyu::solidTint(light);
-        m_foreground = light ? QColor(25, 35, 48) : Chengyu::glassForeground(lightGlass);
+        const auto server = KWin::waylandServer();
+        m_glass = Chengyu::isGlass(theme) && server && server->backgroundEffectManager()->supportsBlur();
+        const bool light = theme == u"chengyu-light" || theme == u"chengyu-light-glass";
+        m_tint = m_glass ? Chengyu::glassDialogTint(light) : Chengyu::solidTint(light);
+        m_foreground = Chengyu::glassForeground(light);
         updateGeometry();
     }
 
     void updateGeometry()
     {
         const auto edges = window()->adjacentScreenEdges();
-        const BorderRadius radius(edges || window()->isMaximized() ? 0 : windowRadius);
+        const BorderRadius radius(edges || window()->isMaximized() ? 0 : Chengyu::chromeMaterial().windowRadius);
         const BorderOutline outline = window()->isMaximized() ? BorderOutline()
             : BorderOutline(1.0 / window()->scale(), Chengyu::surfaceEdge(m_tint), radius);
         setState([&](DecorationState *state) {
