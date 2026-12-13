@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DefaultResourcesTest(unittest.TestCase):
-    def test_terminal_launch_uses_solid_preset_before_first_frame(self):
+    def test_terminal_launcher_uses_preset_without_changing_data_paths(self):
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory)
             launcher = prefix / "bin/konsole"
@@ -31,8 +31,8 @@ class DefaultResourcesTest(unittest.TestCase):
             readconfig.chmod(0o755)
             args = ["--separate", "-e", "command with spaces"]
             for theme, scheme in (
-                ("chengyu-light-glass", "chengyu-light"),
-                ("chengyu-dark-glass", "chengyu-dark"),
+                ("chengyu-light-glass", "chengyu-light-glass"),
+                ("chengyu-dark-glass", "chengyu-dark-glass"),
                 ("chengyu-light", "chengyu-light"),
                 ("chengyu-dark", "chengyu-dark"),
                 ("MacTahoe-Glass", None),
