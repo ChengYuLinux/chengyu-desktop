@@ -982,7 +982,7 @@
       "version": "26.08.3-1",
       "filename": "konsole-26.08.3-1-x86_64.pkg.tar.zst",
       "sha256": "4f6c37f725a0e6ae78f98799f9c633821b81db31c4a603127ff1243f38eca0c1",
-      "commit": "7b7c49997a8b7205d021d5c8ef41aa821e87271b",
+      "commit": "e3acaca717f5509400bf4003e4a180f1dc7353ae",
       "pkgrel": 3
     },
     "krdp": {
