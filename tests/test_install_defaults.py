@@ -24,7 +24,7 @@ class DefaultResourcesTest(unittest.TestCase):
             binary.parent.mkdir(parents=True)
             shutil.copy2(ROOT / "src/terminal/konsole", launcher)
             launcher.chmod(0o755)
-            binary.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n', encoding="utf-8")
+            binary.write_text('#!/bin/bash\nprintf "%s\\n" "$XDG_DATA_DIRS" "$@"\n', encoding="utf-8")
             binary.chmod(0o755)
             readconfig = launcher.with_name("kreadconfig6")
             readconfig.write_text('#!/bin/bash\nprintf "%s\\n" "$TEST_PLASMA_THEME"\n', encoding="utf-8")
@@ -39,11 +39,16 @@ class DefaultResourcesTest(unittest.TestCase):
                 ("custom-theme", None),
             ):
                 with self.subTest(theme=theme):
+                    data_dirs = "/original:/usr/share"
                     env = dict(os.environ, CHENGYU_SESSION="1", TEST_PLASMA_THEME=theme,
-                               PATH=f"{launcher.parent}:{os.environ['PATH']}")
+                               PATH=f"{launcher.parent}:{os.environ['PATH']}", XDG_DATA_DIRS=data_dirs)
                     result = subprocess.check_output([launcher, *args], env=env, text=True).splitlines()
-                    preset = ["-p", f"ColorScheme={scheme}"] if scheme else []
-                    self.assertEqual(result, ["-style", "ChengyuTerminal", *preset, *args])
+                    preset = []
+                    if scheme:
+                        color = scheme.removeprefix("chengyu-")
+                        data_dirs = f"{prefix}/share/chengyu/konsole-opaque/{color}:{data_dirs}"
+                        preset = ["-p", f"ColorScheme={scheme}"]
+                    self.assertEqual(result, [data_dirs, "-style", "ChengyuTerminal", *preset, *args])
 
     def test_viewer_launchers_keep_arguments_and_load_the_chengyu_style(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -377,6 +382,15 @@ class DefaultResourcesTest(unittest.TestCase):
             self.assertTrue(terminal_default["General"].getboolean("Blur"))
             self.assertEqual(terminal_default["Background"]["Color"], "19,29,46")
             self.assertEqual(terminal_default["Foreground"]["Color"], "248,250,252")
+            for color in ("light", "dark"):
+                with self.subTest(terminal_alias=color):
+                    alias = prefix / f"share/chengyu/konsole-opaque/{color}/konsole/ChengyuGlass.colorscheme"
+                    solid_scheme = prefix / f"share/konsole/chengyu-{color}.colorscheme"
+                    self.assertEqual(alias.read_bytes(), solid_scheme.read_bytes())
+                    fallback = ConfigParser()
+                    fallback.read(alias)
+                    self.assertEqual(fallback["General"].getfloat("Opacity"), 1)
+                    self.assertFalse(fallback["General"].getboolean("Blur"))
 
             glass_theme = prefix / "share/plasma/desktoptheme/chengyu-dark-glass"
             material = ConfigParser()

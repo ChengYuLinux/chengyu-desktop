@@ -12,7 +12,10 @@ if [[ ${CHENGYU_SESSION:-} == 1 ]]; then
     theme=$(kreadconfig6 --file plasmarc --group Theme --key name --default chengyu-dark-glass)
     case "$theme" in
         chengyu-light|chengyu-dark|chengyu-light-glass|chengyu-dark-glass)
-            exec "$binary" -style ChengyuTerminal -p "ColorScheme=${theme%-glass}" "$@"
+            solid_theme=${theme%-glass}
+            # New tabs can load the default profile before the style receives their Show event.
+            export XDG_DATA_DIRS="$prefix/share/chengyu/konsole-opaque/${solid_theme#chengyu-}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+            exec "$binary" -style ChengyuTerminal -p "ColorScheme=$solid_theme" "$@"
             ;;
     esac
 fi

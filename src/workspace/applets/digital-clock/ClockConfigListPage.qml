@@ -9,8 +9,8 @@ KCMUtils.AbstractKCM {
     id: root
 
     property alias view: scroll.view
-    readonly property bool glass: typeof chengyuGlassActive !== "undefined" ? chengyuGlassActive
-        : typeof chengyuPlasmaTheme !== "undefined" && chengyuPlasmaTheme.endsWith("-glass")
+    readonly property bool glass: typeof chengyuPlasmaTheme !== "undefined" && chengyuPlasmaTheme.endsWith("-glass")
+        && typeof chengyuGlassActive !== "undefined" && chengyuGlassActive
 
     // Suppress the full-page View fill on glass without adding a ScrollView fill.
     framedView: glass

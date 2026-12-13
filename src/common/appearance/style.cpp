@@ -994,8 +994,11 @@ private:
                     continue;
                 }
                 auto *session = bus.objectRegisteredAt(QStringLiteral("/Sessions/") + name.toString());
-                if (session && session->inherits("Konsole::Session")) {
-                    QMetaObject::invokeMethod(session, "profileChangeCommandReceived", Qt::DirectConnection, Q_ARG(QString, schemeCommand));
+                if (session && session->inherits("Konsole::Session")
+                    && session->property("_chengyuColorScheme").toString() != scheme
+                    && QMetaObject::invokeMethod(session, "profileChangeCommandReceived", Qt::DirectConnection, Q_ARG(QString, schemeCommand))) {
+                    // Showing an existing tab should preserve a manual color change until the desktop scheme changes.
+                    session->setProperty("_chengyuColorScheme", scheme);
                 }
             }
         });
