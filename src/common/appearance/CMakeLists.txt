@@ -35,6 +35,12 @@ if(BUILD_TESTING)
     add_test(NAME chengyu-quick-material-no-blur COMMAND chengyu-quick-material-test)
     set_tests_properties(chengyu-quick-material-no-blur PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    add_executable(chengyu-terminal-paint-test autotests/terminalpaint.cpp)
+    target_link_libraries(chengyu-terminal-paint-test PRIVATE Qt6::Widgets KF6::ConfigCore)
+    add_dependencies(chengyu-terminal-paint-test chengyuappearance)
+    add_test(NAME chengyu-terminal-opaque-paint COMMAND chengyu-terminal-paint-test "$<TARGET_FILE:chengyuappearance>")
+    set_tests_properties(chengyu-terminal-opaque-paint PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     add_executable(chengyu-sidebar-test autotests/sidebar.cpp)
     target_link_libraries(chengyu-sidebar-test PRIVATE Qt6::Widgets)
     add_dependencies(chengyu-sidebar-test chengyuappearance)

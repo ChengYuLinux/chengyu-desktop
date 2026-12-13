@@ -313,11 +313,8 @@ def main(prefix):
             terminal_colors = (*TERMINAL_LIGHT_GLASS_COLORS, terminal_foreground)
         else:
             terminal_colors = TERMINAL_LIGHT_COLORS
-        terminal_scheme = terminal_colorscheme(terminal, name, tint, opacity, terminal_foreground, terminal_colors)
-        install_text(share / "konsole" / f"{plasma_id}.colorscheme", terminal_scheme)
-        if not glass:
-            # Only a built-in Konsole process prepends this alias to its data search path.
-            install_text(share / "chengyu/konsole-opaque" / variant / "konsole/ChengyuGlass.colorscheme", terminal_scheme)
+        install_text(share / "konsole" / f"{plasma_id}.colorscheme",
+                     terminal_colorscheme(terminal, name, tint, opacity, terminal_foreground, terminal_colors))
 
     # Keep the 1.2.4 profile alias for compatibility. Built-in launches pass their own scheme.
     legacy_foreground = "248,250,252"

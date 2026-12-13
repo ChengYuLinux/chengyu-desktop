@@ -19,6 +19,7 @@
 #include <QDialog>
 #include <QDynamicPropertyChangeEvent>
 #include <QEvent>
+#include <QGraphicsEffect>
 #include <QHeaderView>
 #include <QMainWindow>
 #include <QMenu>
@@ -60,6 +61,39 @@ const QString &glassColorScheme(bool light)
     static const QString lightPath = Chengyu::appearanceFile(u"settings-light-glass.colors");
     return light ? lightPath : darkPath;
 }
+
+class OpaqueTerminalEffect final : public QGraphicsEffect
+{
+public:
+    void setBackground(const QColor &background)
+    {
+        if (m_background != background) {
+            m_background = background;
+            update();
+        }
+    }
+
+protected:
+    void draw(QPainter *painter) override
+    {
+        // Konsole uses CompositionMode_Source for its background. Render that
+        // into an intermediate surface so it cannot clear our opaque backing.
+        QPoint offset;
+        const QPixmap source = sourcePixmap(Qt::LogicalCoordinates, &offset, QGraphicsEffect::NoPad);
+        if (source.isNull()) {
+            return;
+        }
+
+        painter->save();
+        painter->setCompositionMode(QPainter::CompositionMode_SourceOver);
+        painter->fillRect(QRectF(offset, source.deviceIndependentSize()), m_background);
+        painter->drawPixmap(offset, source);
+        painter->restore();
+    }
+
+private:
+    QColor m_background;
+};
 
 class GlassStyle : public QProxyStyle
 {
@@ -642,6 +676,7 @@ protected:
             }
         }
         if (m_application == Application::Terminal && event->type() == QEvent::Show && object->inherits("Konsole::TerminalDisplay")) {
+            updateTerminalDisplay(qobject_cast<QWidget *>(object));
             // The display can be shown while Konsole is still registering its session.
             QTimer::singleShot(0, this, &GlassStyle::updateTerminalColorScheme);
         }
@@ -722,8 +757,34 @@ private:
             && (qobject_cast<const QAbstractItemView *>(widget) || qobject_cast<const QTextEdit *>(widget) || qobject_cast<const QPlainTextEdit *>(widget));
     }
 
+    void updateTerminalDisplay(QWidget *widget, bool styled = true) const
+    {
+        if (!isTerminalControl(widget) || !widget->inherits("Konsole::TerminalDisplay")) {
+            return;
+        }
+
+        const auto theme = Chengyu::plasmaTheme();
+        auto *effect = dynamic_cast<OpaqueTerminalEffect *>(widget->graphicsEffect());
+        if (!styled || !Chengyu::isPanelTheme(theme) || Chengyu::BlurAvailability::instance()->available()) {
+            if (effect) {
+                widget->setGraphicsEffect(nullptr);
+            }
+            return;
+        }
+
+        const auto background = Chengyu::solidTint(theme == u"chengyu-light" || theme == u"chengyu-light-glass");
+        if (effect) {
+            effect->setBackground(background);
+        } else if (!widget->graphicsEffect()) {
+            auto *fallback = new OpaqueTerminalEffect;
+            fallback->setBackground(background);
+            widget->setGraphicsEffect(fallback);
+        }
+    }
+
     void updateTerminalGlass(QWidget *widget, bool styled = true) const
     {
+        updateTerminalDisplay(widget, styled);
         const bool searchBar = isSearchBar(widget);
         auto *view = isTerminalView(widget) ? qobject_cast<QAbstractScrollArea *>(widget) : nullptr;
         if (searchBar || view) {
