@@ -341,6 +341,11 @@ class DefaultResourcesTest(unittest.TestCase):
             self.assertFalse(compositor["Plugins"].getboolean("kwin4_effect_shapecornersEnabled"))
             layout = prefix / "share/plasma/look-and-feel/org.chengyu.desktop/contents/layouts/org.kde.plasma.desktop-layout.js"
             self.assertNotIn("org.kde.plasma.kickerdash", layout.read_text(encoding="utf-8"))
+            terminal_default = ConfigParser()
+            terminal_default.read(prefix / "share/konsole/ChengyuGlass.colorscheme")
+            self.assertEqual(terminal_default["General"].getfloat("Opacity"), 1)
+            self.assertFalse(terminal_default["General"].getboolean("Blur"))
+
             glass_theme = prefix / "share/plasma/desktoptheme/chengyu-dark-glass"
             material = ConfigParser()
             material.read(prefix / "share/chengyu/appearance/glass.ini")
@@ -354,7 +359,7 @@ class DefaultResourcesTest(unittest.TestCase):
                 theme_dir = prefix / "share/plasma/desktoptheme" / f"chengyu-{theme}"
                 for directory in ("", "translucent", "solid"):
                     for asset, opacity_key in (
-                        ("widgets/panel-background.svg", "Opacity"),
+                        ("widgets/panel-background.svg", "DockOpacity"),
                         ("widgets/background.svg", "Opacity"),
                         ("widgets/tooltip.svg", "PopupOpacity"),
                         ("dialogs/background.svg", "PopupOpacity"),
@@ -379,13 +384,19 @@ class DefaultResourcesTest(unittest.TestCase):
             for variant in ("", "solid", "translucent"):
                 panel = ElementTree.parse(glass_theme / variant / "widgets/panel-background.svg").getroot()
                 elements = {node.get("id"): node for node in panel.iter() if node.get("id")}
-                for prefix_id, radius in (("", "14"), ("north-", "8")):
+                for prefix_id, radius_key, opacity_key in (
+                    ("", "DockRadius", "DockOpacity"), ("north-", "TopPanelRadius", "TopPanelOpacity")
+                ):
+                    radius = glass[radius_key]
                     with self.subTest(variant=variant, prefix=prefix_id):
                         corner = elements[f"{prefix_id}topleft"][0]
                         mask = elements[f"mask-{prefix_id}topleft"]
                         self.assertEqual(corner.get("d"), mask.get("d"))
                         self.assertIn(f"A {radius},{radius} 0 0 0", mask.get("d"))
-                        self.assertEqual(elements[f"{prefix_id}top"][1].get("height"), "0.75")
+                        self.assertEqual(elements[f"{prefix_id}top"][1].get("height"), glass["PanelEdgeWidth"])
+                        fill = next(group for group in panel if elements[f"{prefix_id}top"] in group)
+                        expected_opacity = 1 if variant == "solid" else glass.getfloat(opacity_key)
+                        self.assertEqual(float(fill.get("fill-opacity")), expected_opacity)
 
             legacy = [
                 "share/plasma/shells/org.kde.plasma.desktop/contents/activitymanager/ActivityManager.qml",

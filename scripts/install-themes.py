@@ -125,6 +125,31 @@ def install_text(path, text):
     path.write_text(text, encoding="utf-8")
 
 
+def material_palette(colors, material, dark):
+    accent = material["Accent" if dark else "LightAccent"]
+    selected = material["Selection" if dark else "LightSelection"]
+    surface = material["SolidTint" if dark else "LightSolidTint"]
+    foreground = ",".join(map(str, bytes.fromhex(material["Foreground" if dark else "LightForeground"])))
+    section = ""
+    lines = []
+    for line in colors.splitlines():
+        if line.startswith("["):
+            section = line[1:-1]
+        key, separator, value = line.partition("=")
+        if separator and section.startswith("Colors:"):
+            if key in ("DecorationFocus", "DecorationHover"):
+                value = accent
+            elif section == "Colors:Selection" and key in ("BackgroundNormal", "BackgroundAlternate"):
+                value = selected
+            elif section == "Colors:Selection" and key in ("ForegroundNormal", "ForegroundActive", "ForegroundInactive"):
+                value = foreground
+            elif section in ("Colors:Window", "Colors:Header", "Colors:Tooltip") and key == "BackgroundNormal":
+                value = surface
+            line = key + separator + value
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
 def glass_colors(colors, foreground, *, dark, transparent=False):
     foregrounds = GLASS_FOREGROUNDS if dark else LIGHT_GLASS_FOREGROUNDS
     window_colors = colors.partition("[Colors:Window]\n")[2].partition("\n[")[0]
@@ -207,7 +232,7 @@ def main(prefix):
         plasma_id = f"chengyu-{variant}"
         scheme = "ChengyuDark" if dark else "ChengyuLight"
         colors_source = BASE / "contents/colors" if dark else DEFAULTS / "appearance/ChengyuLight.colors"
-        colors = colors_source.read_text()
+        colors = material_palette(colors_source.read_text(), material, dark)
         package = share / "plasma/look-and-feel" / package_id
         shutil.copytree(BASE, package, dirs_exist_ok=True)
         metadata = json.loads((BASE / "metadata.json").read_text())
@@ -223,6 +248,7 @@ def main(prefix):
         tint = (material["Tint" if dark else "LightTint"] if glass
                 else material["SolidTint" if dark else "LightSolidTint"])
         opacity = material["Opacity"] if glass else "1"
+        popup_opacity = material["PopupOpacity"] if glass else "1"
         theme = share / "plasma/desktoptheme" / plasma_id
         install_text(theme / "metadata.json", json.dumps({
             "KPlugin": {"Id": plasma_id, "Name": f"Chengyu {name}", "Name[zh_CN]": f"澄屿{chinese}", "Version": "1"},
@@ -244,19 +270,25 @@ def main(prefix):
         general_frame = frame_geometry(surface, int(material["PopupRadius"]), 1)
         panel_frame = frame_geometry(surface, int(material["DockRadius"]), float(material["PanelEdgeWidth"]))
         top_frame = frame_geometry(surface, int(material["TopPanelRadius"]), float(material["PanelEdgeWidth"]), "north-")
-        panel_body, _, _ = panel_frame.rpartition("</svg>")
-        _, _, top_body = top_frame.partition("\n")
-        panel_frame = panel_body + top_body
         for target in ("widgets/panel-background.svg", "widgets/background.svg", "widgets/tooltip.svg",
                        "dialogs/background.svg"):
             is_panel = target == "widgets/panel-background.svg"
-            target_frame = panel_frame if is_panel else general_frame
-            popup = target in ("widgets/tooltip.svg", "dialogs/background.svg")
+            is_popup = target in ("widgets/tooltip.svg", "dialogs/background.svg")
             for variant_dir in ("", "solid", "translucent"):
-                surface_opacity = ("1" if variant_dir == "solid"
-                                   else material["PopupOpacity"] if glass and popup else opacity)
-                install_text(theme / variant_dir / target, target_frame.replace("@GLASS_OPACITY@", surface_opacity))
-        install_text(theme / "widgets/translucentbackground.svg", general_frame.replace("@GLASS_OPACITY@", opacity))
+                if is_panel:
+                    dock_opacity = material["DockOpacity"] if glass and variant_dir != "solid" else "1"
+                    top_opacity = material["TopPanelOpacity"] if glass and variant_dir != "solid" else "1"
+                    panel_body = panel_frame.replace("@GLASS_OPACITY@", dock_opacity).removesuffix("</svg>\n")
+                    top_body = top_frame.replace("@GLASS_OPACITY@", top_opacity).partition("\n")[2]
+                    target_frame = panel_body + top_body
+                elif is_popup:
+                    surface_opacity = popup_opacity if variant_dir == "translucent" else "1"
+                    target_frame = general_frame.replace("@GLASS_OPACITY@", surface_opacity)
+                else:
+                    surface_opacity = "1" if variant_dir == "solid" else opacity
+                    target_frame = general_frame.replace("@GLASS_OPACITY@", surface_opacity)
+                install_text(theme / variant_dir / target, target_frame)
+        install_text(theme / "widgets/translucentbackground.svg", general_frame.replace("@GLASS_OPACITY@", popup_opacity))
         if glass:
             install_text(theme / "widgets/lineedit.svg", glass_line_edit(frame, tint, edge, material))
         for target, template in (("widgets/line.svg", line), ("widgets/plasmoidheading.svg", heading)):
@@ -267,7 +299,7 @@ def main(prefix):
         terminal_scheme = terminal_scheme.replace("Description=Chengyu Glass", f"Description=Chengyu {name}")
         if not glass:
             terminal_scheme = terminal_scheme.replace("Blur=true", "Blur=false")
-        terminal_foreground = glass_foregrounds[dark] if glass or dark else "25,35,48"
+        terminal_foreground = glass_foregrounds[dark]
         terminal_scheme = terminal_scheme.replace("@FOREGROUND@", terminal_foreground)
         if dark:
             terminal_colors = (*TERMINAL_DARK_COLORS, terminal_foreground)
@@ -278,7 +310,8 @@ def main(prefix):
         for index, color in enumerate(terminal_colors):
             terminal_scheme += f"\n[Color{index}]\nColor={color}\n\n[Color{index}Intense]\nColor={color}\n"
         install_text(share / "konsole" / f"{plasma_id}.colorscheme", terminal_scheme)
-        if variant == "dark-glass":
+        if variant == "dark":
+            # The default profile is read before Konsole's session objects can be restyled.
             install_text(share / "konsole/ChengyuGlass.colorscheme", terminal_scheme)
 
     config = prefix / "etc/xdg"

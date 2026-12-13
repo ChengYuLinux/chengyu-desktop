@@ -36,6 +36,7 @@
 #include "window.h"
 #include "workspace.h"
 #include "../../common/desktopshortcuts.h"
+#include "../../common/glass/widgetframe.h"
 #if KWIN_BUILD_X11
 #include "x11window.h"
 #endif
@@ -57,6 +58,7 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QMenu>
+#include <QProxyStyle>
 #include <QRegularExpression>
 #include <kauthorized.h>
 #include <kconfig.h>
@@ -68,6 +70,75 @@
 
 namespace KWin
 {
+
+namespace
+{
+class WindowMenuStyle : public QProxyStyle
+{
+public:
+    WindowMenuStyle()
+        : QProxyStyle(QStringLiteral("Breeze"))
+    {
+    }
+
+    void polish(QWidget *) override
+    {
+        // Breeze would add blur and paint a second frame around the menu.
+    }
+
+    void unpolish(QWidget *) override
+    {
+    }
+
+    void drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const override
+    {
+        if (element == PE_FrameMenu) {
+            return;
+        }
+        if (element == PE_PanelMenu) {
+            const auto surface = Chengyu::isGlass(Chengyu::plasmaTheme()) ? Chengyu::glassPopupWidgetTint()
+                                                        : Chengyu::solidPopupColor(option->palette, QPalette::Window);
+            Chengyu::drawPopupSurface(*painter, option->rect, surface);
+            return;
+        }
+        QProxyStyle::drawPrimitive(element, option, painter, widget);
+    }
+
+    void drawControl(ControlElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const override
+    {
+        if (element == CE_MenuItem && Chengyu::isGlass(Chengyu::plasmaTheme())) {
+            if (const auto *menu = qstyleoption_cast<const QStyleOptionMenuItem *>(option)) {
+                auto item = *menu;
+                const auto foreground = Chengyu::glassForeground(Chengyu::plasmaTheme() == u"chengyu-light-glass");
+                for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) {
+                    item.palette.setColor(QPalette::Active, role, foreground);
+                    item.palette.setColor(QPalette::Inactive, role, foreground);
+                }
+                QProxyStyle::drawControl(element, &item, painter, widget);
+                return;
+            }
+        }
+        QProxyStyle::drawControl(element, option, painter, widget);
+    }
+};
+
+void applyWindowMenuStyle(QMenu *menu)
+{
+    if (Chengyu::isSession() && Chengyu::isPanelTheme(Chengyu::plasmaTheme())) {
+        auto *menuStyle = new WindowMenuStyle;
+        menuStyle->setParent(menu);
+        menu->setStyle(menuStyle);
+        menu->setAttribute(Qt::WA_TranslucentBackground);
+    }
+}
+
+QMenu *createWindowMenu(QWidget *parent = nullptr)
+{
+    auto *menu = new QMenu(parent);
+    applyWindowMenuStyle(menu);
+    return menu;
+}
+}
 
 UserActionsMenu::UserActionsMenu(QObject *parent)
     : QObject(parent)
@@ -204,14 +275,14 @@ void UserActionsMenu::init()
     if (m_menu) {
         return;
     }
-    m_menu = new QMenu;
+    m_menu = createWindowMenu();
     connect(m_menu, &QMenu::aboutToShow, this, &UserActionsMenu::menuAboutToShow);
 
     // the toplevel menu gets closed before a submenu's action is invoked
     connect(m_menu, &QMenu::aboutToHide, this, &UserActionsMenu::menuAboutToHide, Qt::QueuedConnection);
     connect(m_menu, &QMenu::triggered, this, &UserActionsMenu::slotWindowOperation);
 
-    QMenu *advancedMenu = new QMenu(m_menu);
+    QMenu *advancedMenu = createWindowMenu(m_menu);
     connect(advancedMenu, &QMenu::aboutToShow, this, [this, advancedMenu]() {
         if (m_window) {
             advancedMenu->setPalette(m_window->palette());
@@ -349,18 +420,24 @@ void UserActionsMenu::menuAboutToShow()
 
     // drop the existing scripts menu
     delete m_scriptsMenu;
-    m_scriptsMenu = nullptr;
+    m_scriptsMenu = createWindowMenu(m_menu);
+    m_scriptsMenu->setPalette(m_window->palette());
     // ask scripts whether they want to add entries for the given window
     QList<QAction *> scriptActions = workspace()->scripting()->actionsForUserActionMenu(m_window.data(), m_scriptsMenu);
     if (!scriptActions.isEmpty()) {
-        m_scriptsMenu = new QMenu(m_menu);
-        m_scriptsMenu->setPalette(m_window->palette());
+        const auto scriptMenus = m_scriptsMenu->findChildren<QMenu *>();
+        for (auto *scriptMenu : scriptMenus) {
+            applyWindowMenuStyle(scriptMenu);
+        }
         m_scriptsMenu->addActions(scriptActions);
 
         QAction *action = m_scriptsMenu->menuAction();
         // set it as the first item after desktop
         m_menu->insertAction(m_closeOperation, action);
         action->setText(i18n("&Extensions"));
+    } else {
+        delete m_scriptsMenu;
+        m_scriptsMenu = nullptr;
     }
 
     if (m_rulesOperation) {
@@ -404,7 +481,7 @@ void UserActionsMenu::initDesktopPopup()
         return;
     }
 
-    m_desktopMenu = new QMenu(m_menu);
+    m_desktopMenu = createWindowMenu(m_menu);
     connect(m_desktopMenu, &QMenu::aboutToShow, this, &UserActionsMenu::desktopPopupAboutToShow);
 
     QAction *action = m_desktopMenu->menuAction();
@@ -420,7 +497,7 @@ void UserActionsMenu::initScreenPopup()
         return;
     }
 
-    m_screenMenu = new QMenu(m_menu);
+    m_screenMenu = createWindowMenu(m_menu);
     connect(m_screenMenu, &QMenu::aboutToShow, this, &UserActionsMenu::screenPopupAboutToShow);
 
     QAction *action = m_screenMenu->menuAction();
@@ -436,7 +513,7 @@ void UserActionsMenu::initActivityPopup()
         return;
     }
 
-    m_activityMenu = new QMenu(m_menu);
+    m_activityMenu = createWindowMenu(m_menu);
     connect(m_activityMenu, &QMenu::aboutToShow, this, &UserActionsMenu::activityPopupAboutToShow);
 
     QAction *action = m_activityMenu->menuAction();

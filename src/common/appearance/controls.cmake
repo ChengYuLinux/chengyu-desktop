@@ -5,6 +5,8 @@ set(chengyu_controls
     "${chengyu_controls_dir}/qmldir"
     "${chengyu_controls_dir}/ComboBox.qml"
     "${chengyu_controls_dir}/Menu.qml"
+    "${chengyu_controls_dir}/Popup.qml"
+    "${chengyu_controls_dir}/ToolTip.qml"
     "${chengyu_controls_dir}/GlassBackdrop.qml"
     "${chengyu_controls_dir}/SidebarSurface.qml"
     "${chengyu_controls_dir}/SidebarRowBackground.qml"

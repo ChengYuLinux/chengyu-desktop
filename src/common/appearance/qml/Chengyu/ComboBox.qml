@@ -7,6 +7,9 @@ Desktop.ComboBox {
     id: control
 
     popup.popupType: Controls.Popup.Item
+    readonly property bool builtinMaterial: typeof chengyuPlasmaTheme !== "undefined" && Material.isBuiltinTheme(chengyuPlasmaTheme)
+    Binding { when: control.builtinMaterial; control.popup.enter: null }
+    Binding { when: control.builtinMaterial; control.popup.exit: null }
 
     popup.background: GlassBackdrop {}
 }

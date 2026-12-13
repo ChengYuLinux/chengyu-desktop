@@ -44,6 +44,21 @@ inline QColor glassWidgetTint()
     return tint;
 }
 
+inline QColor glassPopupWidgetTint()
+{
+    auto tint = glassTint(plasmaTheme() == u"chengyu-light-glass");
+    // Menus and tips cover content from the same window as well as other windows.
+    tint.setAlpha(255);
+    return tint;
+}
+
+inline QColor solidPopupColor(const QPalette &palette, QPalette::ColorRole role)
+{
+    auto color = palette.color(role);
+    color.setAlpha(255);
+    return color;
+}
+
 enum class GlassControlSurface {
     Button,
     Input,

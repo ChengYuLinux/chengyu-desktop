@@ -7,6 +7,9 @@ Desktop.Menu {
     id: control
 
     popupType: Controls.Popup.Item
+    readonly property bool builtinMaterial: typeof chengyuPlasmaTheme !== "undefined" && Material.isBuiltinTheme(chengyuPlasmaTheme)
+    Binding { when: control.builtinMaterial; control.enter: null }
+    Binding { when: control.builtinMaterial; control.exit: null }
 
     background: GlassBackdrop {}
 }
