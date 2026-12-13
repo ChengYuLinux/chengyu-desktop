@@ -15,6 +15,16 @@ Desktop.Popup {
         when: control.builtinMaterial
         value: GlassBackdrop {}
     }
-    Binding { when: control.builtinMaterial; control.enter: null }
-    Binding { when: control.builtinMaterial; control.exit: null }
+    Binding {
+        target: control.enter
+        property: "enabled"
+        when: control.builtinMaterial
+        value: false
+    }
+    Binding {
+        target: control.exit
+        property: "enabled"
+        when: control.builtinMaterial
+        value: false
+    }
 }
