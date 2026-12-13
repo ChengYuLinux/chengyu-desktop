@@ -13,6 +13,9 @@
 #include <QAbstractItemView>
 #include <QAbstractScrollArea>
 #include <QApplication>
+#include <QDBusConnection>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDialog>
 #include <QDynamicPropertyChangeEvent>
 #include <QEvent>
@@ -31,9 +34,11 @@
 #include <QTextEdit>
 #include <QTimer>
 #include <QWindow>
+#include <QXmlStreamReader>
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 namespace
 {
@@ -654,6 +659,10 @@ protected:
                 quick->window()->update();
             }
         }
+        if (m_terminalOpacityPolished && event->type() == QEvent::Show && object->inherits("Konsole::TerminalDisplay")) {
+            // A new display can be shown while Konsole is still registering its session.
+            QTimer::singleShot(0, this, &GlassStyle::updateTerminalColorScheme);
+        }
         if (event->type() == QEvent::PaletteChange) {
             if (auto *view = qobject_cast<QAbstractItemView *>(object); isFileDialogContent(view)) {
                 updateViewportBackground(view->viewport());
@@ -978,12 +987,70 @@ private:
         return color;
     }
 
+    void updateTerminalColorScheme()
+    {
+        if (!m_terminalOpacityPolished || !Chengyu::isPanelTheme(m_plasmaTheme)) {
+            return;
+        }
+        if (m_terminalSchemePending) {
+            m_terminalSchemeRefreshQueued = true;
+            return;
+        }
+        const auto bus = QDBusConnection::sessionBus();
+        if (!bus.isConnected()) {
+            return;
+        }
+
+        // Discover only the Konsole session objects in this process. A profile
+        // property update changes their display without restarting the shells.
+        const auto request = QDBusMessage::createMethodCall(bus.baseService(),
+                                                           QStringLiteral("/Sessions"),
+                                                           QStringLiteral("org.freedesktop.DBus.Introspectable"),
+                                                           QStringLiteral("Introspect"));
+        auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(request), this);
+        m_terminalSchemePending = true;
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, bus](QDBusPendingCallWatcher *pending) {
+            const QDBusPendingReply<QString> reply = *pending;
+            pending->deleteLater();
+            m_terminalSchemePending = false;
+            if (std::exchange(m_terminalSchemeRefreshQueued, false)) {
+                updateTerminalColorScheme();
+            }
+            if (reply.isError() || !m_terminalOpacityPolished || !Chengyu::isPanelTheme(m_plasmaTheme)) {
+                return;
+            }
+
+            // The native painter handles opacity independently of the selected palette.
+            const QString scheme = m_plasmaTheme;
+            QXmlStreamReader sessions(reply.value());
+            const QString schemeCommand = QStringLiteral("ColorScheme=") + scheme;
+            while (!sessions.atEnd()) {
+                sessions.readNext();
+                if (!sessions.isStartElement() || sessions.name() != u"node") {
+                    continue;
+                }
+                const auto name = sessions.attributes().value(u"name");
+                if (name.isEmpty()) {
+                    continue;
+                }
+                auto *session = bus.objectRegisteredAt(QStringLiteral("/Sessions/") + name.toString());
+                if (session && session->inherits("Konsole::Session")
+                    && session->property("_chengyuColorScheme").toString() != scheme
+                    && QMetaObject::invokeMethod(session, "profileChangeCommandReceived", Qt::DirectConnection, Q_ARG(QString, schemeCommand))) {
+                    // Showing an existing tab should preserve a manual color change until the desktop scheme changes.
+                    session->setProperty("_chengyuColorScheme", scheme);
+                }
+            }
+        });
+    }
+
     void refreshMaterial()
     {
         if (m_application == Application::Suite && qApp->property("_chengyuPreservePalette").toBool()) {
             return;
         }
         QScopedValueRollback refreshing(m_refreshingMaterial, true);
+        const QString previousTheme = m_plasmaTheme;
         readMaterial();
         const bool liquid = m_glass && (!builtinMaterial() || m_blurAvailable) && Chengyu::inlineGlassMaterial().liquid;
         const bool liquidChanged = m_liquidMaterial != liquid;
@@ -1011,6 +1078,9 @@ private:
             }
         }
         if (m_application == Application::Terminal && Chengyu::isSession()) {
+            if (m_plasmaTheme != previousTheme) {
+                updateTerminalColorScheme();
+            }
             for (auto *widget : QApplication::allWidgets()) {
                 updateTerminalGlass(widget);
             }
@@ -1060,6 +1130,8 @@ private:
     bool m_liquidMaterial = false;
     bool m_refreshingMaterial = false;
     bool m_terminalOpacityPolished = false;
+    bool m_terminalSchemePending = false;
+    bool m_terminalSchemeRefreshQueued = false;
     KConfigWatcher::Ptr m_watcher;
     QTimer m_materialRefresh;
 };

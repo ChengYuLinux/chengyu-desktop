@@ -36,7 +36,7 @@ if(BUILD_TESTING)
     set_tests_properties(chengyu-quick-material-no-blur PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(chengyu-sidebar-test autotests/sidebar.cpp)
-    target_link_libraries(chengyu-sidebar-test PRIVATE Qt6::Widgets)
+    target_link_libraries(chengyu-sidebar-test PRIVATE Qt6::Widgets KF6::ConfigCore)
     add_dependencies(chengyu-sidebar-test chengyuappearance)
     add_test(NAME chengyu-sidebar COMMAND chengyu-sidebar-test "$<TARGET_FILE:chengyuappearance>")
 endif()
