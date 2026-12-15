@@ -1,7 +1,7 @@
 {
-  "desktop": "chengyu-desktop=1.2.5-1",
+  "desktop": "chengyu-desktop=1.2.6-1",
   "runtime_version": "6.8.3",
-  "runtime_pkgrel": 31,
+  "runtime_pkgrel": 32,
   "runtime": [
     {
       "name": "attica",
@@ -964,8 +964,8 @@
       "version": "26.08.3-1",
       "filename": "dolphin-26.08.3-1-x86_64.pkg.tar.zst",
       "sha256": "10a059debf50ae2a99b40f802407f5b14ecac2385e5254e112bd0702c4afd877",
-      "commit": "bcd1c7261814a4ba5aea54e51c26f8e4633bb84b",
-      "pkgrel": 2
+      "commit": "a8c82b88b9ec017ed9a5d87dbde2f6006ce153dd",
+      "pkgrel": 3
     },
     "gwenview": {
       "name": "gwenview",
