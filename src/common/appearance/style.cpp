@@ -59,6 +59,22 @@ bool isGlassWindow(const QWidget *widget)
     return widget && widget->isWindow() && (isPopup(widget) || qobject_cast<const QMainWindow *>(widget) || qobject_cast<const QDialog *>(widget));
 }
 
+// KCompletionBox is the item view and the window. Wayland flags it as a tooltip
+// so it does not grab; other platforms use a frameless window. Neither path is
+// a QToolTip, and both clear the viewport after the container paints.
+bool isItemViewPopupWindow(const QWidget *window)
+{
+    if (!window || !window->isWindow() || !qobject_cast<const QAbstractItemView *>(window)) {
+        return false;
+    }
+    const auto type = window->windowType();
+    if (type == Qt::Popup || type == Qt::ToolTip) {
+        return true;
+    }
+    const auto flags = window->windowFlags();
+    return flags.testFlag(Qt::FramelessWindowHint) && flags.testFlag(Qt::BypassWindowManagerHint);
+}
+
 // Menus and tooltips paint their whole surface in one widget. Combo boxes,
 // completers and other popup item views repaint a child viewport after Qt has
 // cleared that region of the translucent window, so the page behind shows through.
@@ -68,7 +84,11 @@ bool isPopupContentSurface(const QWidget *widget)
         return false;
     }
     const auto *window = widget->window();
-    if (!isPopup(window) || qobject_cast<const QMenu *>(window) || window->windowType() == Qt::ToolTip) {
+    if (qobject_cast<const QMenu *>(window)) {
+        return false;
+    }
+    const bool host = isItemViewPopupWindow(window) || (isPopup(window) && window->windowType() != Qt::ToolTip);
+    if (!host) {
         return false;
     }
     if (qobject_cast<const QScrollBar *>(widget) || qobject_cast<const QAbstractItemView *>(widget)) {
@@ -102,7 +122,8 @@ bool isQuickPopupItem(const QQuickItem *item)
     if (name.contains(u"MenuItem") || name.contains(u"MenuBar") || name.contains(u"DialogButton") || name.contains(u"MenuSeparator")) {
         return false;
     }
-    return name.contains(u"Popup") || name.contains(u"Menu") || name.contains(u"Dialog");
+    // Kirigami.OverlaySheet is a Popup whose QML name does not contain Popup.
+    return name.contains(u"Popup") || name.contains(u"Menu") || name.contains(u"Dialog") || name.contains(u"OverlaySheet");
 }
 
 void sealQuickPopup(QQuickItem *popup, const QColor &surface)
@@ -132,6 +153,24 @@ void sealQuickPopup(QQuickItem *popup, const QColor &surface)
     seal(popup);
     for (auto *child : popup->childItems()) {
         seal(child);
+    }
+}
+
+void sealQuickOverlay(QQuickWindow *window, const QColor &surface)
+{
+    auto *root = window ? window->contentItem() : nullptr;
+    if (!root) {
+        return;
+    }
+    for (auto *top : root->childItems()) {
+        if (!QString::fromLatin1(top->metaObject()->className()).contains(u"Overlay")) {
+            continue;
+        }
+        for (auto *popup : top->childItems()) {
+            if (popup->isVisible() && isQuickPopupItem(popup)) {
+                sealQuickPopup(popup, surface);
+            }
+        }
     }
 }
 
@@ -275,6 +314,19 @@ public:
         }
         updateTerminalGlass(widget);
         m_sidebar.polish(widget);
+        if (isItemViewPopupWindow(widget)) {
+            // Same cleared viewport as a combo popup. Real tooltips are not item views.
+            widget->setAttribute(Qt::WA_TranslucentBackground);
+            widget->setAttribute(Qt::WA_NoSystemBackground, false);
+            widget->setAttribute(Qt::WA_StyledBackground);
+            markPopupContents(widget);
+            if (followsTheme()) {
+                updateWindowMaterial(widget);
+            } else {
+                widget->installEventFilter(this);
+            }
+            return;
+        }
         if (!isGlassWindow(widget)) {
             markPopupContent(widget);
             return;
@@ -772,35 +824,32 @@ protected:
             m_materialRefresh.start(0);
         }
         if (event->type() == QEvent::Show) {
-            if (auto *shown = qobject_cast<QWidget *>(object);
-                shown && shown->isWindow() && isPopup(shown) && !qobject_cast<QMenu *>(shown) && shown->windowType() != Qt::ToolTip) {
+            if (auto *shown = qobject_cast<QWidget *>(object); shown && isItemViewPopupWindow(shown)) {
+                markPopupContents(shown);
+            } else if (shown && shown->isWindow() && isPopup(shown) && !qobject_cast<QMenu *>(shown) && shown->windowType() != Qt::ToolTip) {
                 markPopupContents(shown);
             }
         }
+        QQuickWindow *quickWindow = nullptr;
         if (auto *host = qobject_cast<QQuickWidget *>(object);
-            host && host->quickWindow() && (event->type() == QEvent::Paint || event->type() == QEvent::UpdateRequest)) {
+            host && (event->type() == QEvent::Paint || event->type() == QEvent::UpdateRequest)) {
+            quickWindow = host->quickWindow();
+        } else if (auto *window = qobject_cast<QQuickWindow *>(object);
+                   window && (event->type() == QEvent::UpdateRequest || event->type() == QEvent::Show)) {
+            // System monitor and other suite windows are QQuickWindow, not QQuickWidget.
+            quickWindow = window;
+        }
+        if (quickWindow) {
             // Qt Quick delivers item events outside QApplication::notify, so seal
-            // overlay popups before this widget paints them.
+            // overlay popups before this window paints them.
             static thread_local bool sealing = false;
             if (sealing) {
                 return QProxyStyle::eventFilter(object, event);
             }
             const QScopedValueRollback<bool> sealingGuard(sealing, true);
-            if (auto *root = host->quickWindow()->contentItem()) {
-                QStyleOption option;
-                option.palette = QApplication::palette();
-                const QColor surface = popupSurface(&option, false);
-                for (auto *top : root->childItems()) {
-                    if (!QString::fromLatin1(top->metaObject()->className()).contains(u"Overlay")) {
-                        continue;
-                    }
-                    for (auto *popup : top->childItems()) {
-                        if (popup->isVisible() && isQuickPopupItem(popup)) {
-                            sealQuickPopup(popup, surface);
-                        }
-                    }
-                }
-            }
+            QStyleOption option;
+            option.palette = QApplication::palette();
+            sealQuickOverlay(quickWindow, popupSurface(&option, false));
         }
         if (m_application == Application::Suite) {
             if (object == qApp && event->type() == QEvent::DynamicPropertyChange

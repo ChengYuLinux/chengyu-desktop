@@ -12,6 +12,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QPainter>
 #include <QPluginLoader>
@@ -318,6 +319,46 @@ int main(int argc, char **argv)
         std::fputs("Completer popup is not an opaque rounded surface\n", stderr);
         return 1;
     }
+    completer.popup()->hide();
+    QApplication::processEvents();
+
+    // KCompletionBox is this window: ToolTip on Wayland, frameless Window elsewhere.
+    const auto checkListPopup = [&](const char *label, Qt::WindowFlags flags) {
+        auto *box = new QListWidget;
+        box->setWindowFlags(flags | Qt::FramelessWindowHint | Qt::BypassWindowManagerHint);
+        box->addItem(QStringLiteral("🇸🇬 alpha_doc.txt · 未测试"));
+        box->addItem(QStringLiteral("Automatic · very-long-english-node-name.example"));
+        box->addItem(QStringLiteral("策略组 CrossWall · 节点 😀"));
+        for (int i = 0; i < 16; ++i) {
+            box->addItem(QStringLiteral("节点 %1 · Hysteria2 · 未测试").arg(i));
+        }
+        box->resize(320, 96);
+        box->show();
+        QApplication::processEvents();
+        auto *viewport = box->viewport();
+        auto *bar = box->verticalScrollBar();
+        const bool ok = viewport && checkContent(label, renderAlone(viewport), expected, true)
+            && (!bar || !bar->isVisible() || checkContent(label, renderAlone(bar), expected, false));
+        box->hide();
+        QApplication::processEvents();
+        delete box;
+        return ok;
+    };
+    if (!checkListPopup("completion-window", Qt::Window) || !checkListPopup("completion-tooltip", Qt::ToolTip)) {
+        std::fputs("Completion list is not an opaque popup surface\n", stderr);
+        return 1;
+    }
+
+    QLabel tip(QStringLiteral("tooltip 提示 😀"), &page);
+    tip.setWindowFlags(Qt::ToolTip | Qt::FramelessWindowHint);
+    tip.resize(160, 48);
+    tip.show();
+    QApplication::processEvents();
+    if (!checkRounded("tooltip", renderPrimitive(&tip, QStyle::PE_PanelTipLabel), expected)) {
+        std::fputs("Tooltip panel is no longer an opaque rounded surface\n", stderr);
+        return 1;
+    }
+    tip.hide();
 
     std::printf("PASS %s scale=%s\n", qPrintable(theme), qPrintable(qEnvironmentVariable("QT_SCALE_FACTOR", "1")));
     return 0;
