@@ -142,6 +142,57 @@ QImage renderChildren(QWidget *widget)
     return image.convertToFormat(QImage::Format_ARGB32);
 }
 
+// DrawChildren starts from a cleared image, so it never shows the opaque
+// rectangle Qt puts in a native alpha buffer first. DrawWindowBackground is
+// that fill, and it is what an xdg_popup frame keeps outside the rounded paint.
+QImage renderNative(QWidget *widget)
+{
+    QImage image = blankImage(widget);
+    QPainter painter(&image);
+    widget->render(&painter, QPoint(), QRegion(), QWidget::DrawWindowBackground | QWidget::DrawChildren);
+    return image.convertToFormat(QImage::Format_ARGB32);
+}
+
+bool checkPopupCorners(const char *label, const QImage &image, const QColor &expected);
+
+bool checkAntialiasedCorners(const char *label, const QImage &image)
+{
+    const qreal ratio = image.devicePixelRatio() > 0 ? image.devicePixelRatio() : 1;
+    const int span = qBound(4, qRound(12 * ratio), qMin(image.width(), image.height()) / 3);
+    const QPoint origins[] = {
+        QPoint(0, 0),
+        QPoint(image.width() - span, 0),
+        QPoint(0, image.height() - span),
+        QPoint(image.width() - span, image.height() - span),
+    };
+    for (const QPoint &origin : origins) {
+        int partial = 0;
+        for (int y = origin.y(); y < origin.y() + span; ++y) {
+            for (int x = origin.x(); x < origin.x() + span; ++x) {
+                const int alpha = qAlpha(image.pixel(x, y));
+                if (alpha > 0 && alpha < 250) {
+                    ++partial;
+                }
+            }
+        }
+        if (partial < 4) {
+            std::fprintf(stderr, "%s: native corner is not antialiased (partial=%d)\n", label, partial);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool checkNativePopup(const char *label, QWidget *popup, const QColor &expected)
+{
+    if (!popup->testAttribute(Qt::WA_TranslucentBackground) || !popup->testAttribute(Qt::WA_NoSystemBackground)) {
+        std::fprintf(stderr, "%s: popup still takes an opaque system background\n", label);
+        return false;
+    }
+    const QImage native = renderNative(popup);
+    return checkPopupCorners(label, native, expected) && checkAntialiasedCorners(label, native);
+}
+
 // The scrollbar gutter is a rectangle. Its fill must not square off the window corners.
 bool checkPopupCorners(const char *label, const QImage &image, const QColor &expected)
 {
@@ -237,6 +288,10 @@ int main(int argc, char **argv)
     auto *layout = new QVBoxLayout(&page);
     auto *label = new QLabel(QStringLiteral("当前路径 MAGENTA 底层按钮 表格"), &page);
     label->setStyleSheet(QStringLiteral("color: #ff00ff; background: #ff00ff;"));
+    auto *groups = new QComboBox(&page);
+    groups->setObjectName(QStringLiteral("groupCombo"));
+    groups->addItem(QStringLiteral("Demo Primary"));
+    groups->addItem(QStringLiteral("Demo Backup"));
     auto *combo = new QComboBox(&page);
     combo->setObjectName(QStringLiteral("nodeCombo"));
     combo->addItem(QStringLiteral("🇸🇬 新加坡自动选择 · 未测试"));
@@ -247,10 +302,15 @@ int main(int argc, char **argv)
     }
     combo->setMinimumContentsLength(18);
     layout->addWidget(label);
+    layout->addWidget(groups);
     layout->addWidget(combo);
     page.resize(460, 280);
     page.show();
     QApplication::processEvents();
+    if (page.testAttribute(Qt::WA_NoSystemBackground)) {
+        std::fputs("Ordinary dialog lost its system background\n", stderr);
+        return 1;
+    }
 
     for (int attempt = 0; attempt < 3; ++attempt) {
         combo->showPopup();
@@ -266,7 +326,8 @@ int main(int argc, char **argv)
             || !bar || !bar->isVisible()
             || !checkContent("combo-scrollbar", renderAlone(bar), expected, false)
             || !checkRounded("combo-frame", renderPrimitive(popup, QStyle::PE_Widget), expected)
-            || !checkPopupCorners("combo-corners", renderChildren(popup), expected)) {
+            || !checkPopupCorners("combo-corners", renderChildren(popup), expected)
+            || !checkNativePopup("combo-native", popup, expected)) {
             combo->hidePopup();
             return 1;
         }
@@ -338,7 +399,8 @@ int main(int argc, char **argv)
     QTest::mouseRelease(dragBar, Qt::LeftButton, Qt::NoModifier, dragTo);
     QApplication::processEvents();
     if (!visiblePopup() || dragBar->value() == beforeValue
-        || !checkPopupCorners("combo-dragged", renderChildren(popup), expected)) {
+        || !checkPopupCorners("combo-dragged", renderChildren(popup), expected)
+        || !checkNativePopup("combo-dragged-native", popup, expected)) {
         std::fprintf(stderr, "Scrollbar drag did not keep an opaque rounded popup (value %d -> %d)\n", beforeValue, dragBar->value());
         return 1;
     }
@@ -351,6 +413,21 @@ int main(int argc, char **argv)
         std::fputs("Clicking outside the popup left it open\n", stderr);
         return 1;
     }
+
+    groups->showPopup();
+    QApplication::processEvents();
+    auto *groupPopup = visiblePopup();
+    auto *groupView = groups->view();
+    auto *groupBar = groupView ? groupView->verticalScrollBar() : nullptr;
+    if (!groupPopup || !groupView || !groupView->viewport()
+        || !checkContent("group-viewport", renderAlone(groupView->viewport()), expected, true)
+        || (groupBar && groupBar->isVisible() && !checkContent("group-scrollbar", renderAlone(groupBar), expected, false))
+        || !checkNativePopup("group-native", groupPopup, expected)) {
+        std::fputs("Short group popup is not a rounded native frame\n", stderr);
+        return 1;
+    }
+    groups->hidePopup();
+    QApplication::processEvents();
 
     QMenu menu(&page);
     menu.addAction(QStringLiteral("配置方式"));

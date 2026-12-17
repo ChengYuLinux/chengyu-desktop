@@ -334,7 +334,11 @@ public:
 
         widget->setAttribute(Qt::WA_TranslucentBackground);
         if (!qobject_cast<QMenu *>(widget) && widget->windowType() != Qt::ToolTip) {
-            widget->setAttribute(Qt::WA_NoSystemBackground, false);
+            // A popup paints a rounded shape into an alpha buffer. The system
+            // background is an opaque rectangle underneath that shape, and it
+            // is what the native xdg_popup frame keeps in the corners. Ordinary
+            // windows still use that fill. Menus and tooltips never reach here.
+            widget->setAttribute(Qt::WA_NoSystemBackground, isPopup(widget));
             widget->setAttribute(Qt::WA_StyledBackground);
             if (isPopup(widget)) {
                 // The item view is reparented before the container is shown.
