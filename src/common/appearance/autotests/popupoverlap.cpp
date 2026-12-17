@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include <QAbstractItemView>
+#include <QApplication>
+#include <QComboBox>
+#include <QCompleter>
+#include <QDialog>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QPainter>
+#include <QPluginLoader>
+#include <QProcess>
+#include <QScrollBar>
+#include <QStringListModel>
+#include <QStyle>
+#include <QStyleOption>
+#include <QStylePlugin>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QVBoxLayout>
+
+#include <cstdio>
+
+namespace
+{
+QImage blankImage(const QWidget *widget)
+{
+    const qreal ratio = widget->devicePixelRatioF() > 0 ? widget->devicePixelRatioF() : 1;
+    QImage image(QSize(qMax(1, qRound(widget->width() * ratio)), qMax(1, qRound(widget->height() * ratio))), QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(ratio);
+    image.fill(Qt::transparent);
+    return image;
+}
+
+// The viewport and scrollbar are cleared before they paint. Render them alone
+// so a missing background stays transparent instead of hiding behind the container.
+QImage renderAlone(QWidget *widget)
+{
+    QImage image = blankImage(widget);
+    QPainter painter(&image);
+    widget->render(&painter, QPoint(), QRegion(), QWidget::DrawWindowBackground | QWidget::DrawChildren);
+    return image.convertToFormat(QImage::Format_ARGB32);
+}
+
+QImage renderPrimitive(QWidget *widget, QStyle::PrimitiveElement element)
+{
+    QImage image = blankImage(widget);
+    QPainter painter(&image);
+    QStyleOption option;
+    option.initFrom(widget);
+    option.rect = QRect(QPoint(0, 0), widget->size());
+    widget->style()->drawPrimitive(element, &option, &painter, widget);
+    return image.convertToFormat(QImage::Format_ARGB32);
+}
+
+QWidget *visiblePopup()
+{
+    for (auto *widget : QApplication::topLevelWidgets()) {
+        if (widget->isVisible() && widget->windowType() == Qt::Popup) {
+            return widget;
+        }
+    }
+    return nullptr;
+}
+
+bool nearColor(QRgb pixel, const QColor &expected)
+{
+    return qAlpha(pixel) >= 250
+        && qAbs(qRed(pixel) - expected.red()) <= 8
+        && qAbs(qGreen(pixel) - expected.green()) <= 8
+        && qAbs(qBlue(pixel) - expected.blue()) <= 8;
+}
+
+bool checkContent(const char *label, const QImage &image, const QColor &expected, bool requireGlyphs)
+{
+    if (image.isNull() || image.width() < 4 || image.height() < 4) {
+        std::fprintf(stderr, "%s: image is empty\n", label);
+        return false;
+    }
+    const qreal ratio = image.devicePixelRatio() > 0 ? image.devicePixelRatio() : 1;
+    // Stay inside the rounded window outline. Its corners are transparent on purpose.
+    const int margin = qMin(qMax(1, qRound(12 * ratio)), qMin(image.width(), image.height()) / 4);
+    const QRgb center = image.pixel(image.width() / 2, image.height() / 2);
+    int interior = 0;
+    int background = 0;
+    int glyphs = 0;
+    int weakest = 255;
+    for (int y = margin; y < image.height() - margin; ++y) {
+        for (int x = margin; x < image.width() - margin; ++x) {
+            const QRgb pixel = image.pixel(x, y);
+            ++interior;
+            weakest = qMin(weakest, qAlpha(pixel));
+            if (nearColor(pixel, expected)) {
+                ++background;
+            } else if (qAlpha(pixel) >= 250) {
+                ++glyphs;
+            }
+        }
+    }
+    const bool covered = interior > 0 && background * 100 / interior >= 45 && weakest >= 250 && (!requireGlyphs || glyphs >= 20);
+    if (!covered) {
+        std::fprintf(stderr, "%s: surface is not opaque (background=%d glyphs=%d weakestAlpha=%d of %d, center=#%08x)\n",
+                     label, background, glyphs, weakest, interior, center);
+        return false;
+    }
+    return true;
+}
+
+bool checkRounded(const char *label, const QImage &image, const QColor &expected)
+{
+    if (image.isNull() || image.width() < 20 || image.height() < 20) {
+        std::fprintf(stderr, "%s: frame image is empty\n", label);
+        return false;
+    }
+    const QRgb corner = image.pixel(0, 0);
+    const QRgb opposite = image.pixel(image.width() - 1, 0);
+    const QRgb center = image.pixel(image.width() / 2, image.height() / 2);
+    if (qAlpha(corner) > 40 || qAlpha(opposite) > 40) {
+        std::fprintf(stderr, "%s: rounded corner is opaque (%d, %d)\n", label, qAlpha(corner), qAlpha(opposite));
+        return false;
+    }
+    if (!nearColor(center, expected)) {
+        std::fprintf(stderr, "%s: frame center is not the popup color (#%08x)\n", label, center);
+        return false;
+    }
+    return true;
+}
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 4) {
+        std::fputs("usage: popupoverlap <style-plugin> <theme> <glass.ini>\n", stderr);
+        return 2;
+    }
+    const QString theme = QString::fromLocal8Bit(argv[2]);
+    const QTemporaryDir profile;
+    if (!profile.isValid()) {
+        std::fprintf(stderr, "%s\n", qPrintable(profile.errorString()));
+        return 1;
+    }
+    const QString prefix = profile.filePath(QStringLiteral("prefix"));
+    const QString appearance = prefix + QStringLiteral("/share/chengyu/appearance");
+    const QString glassIni = QString::fromLocal8Bit(argv[3]);
+    const QString script = QFileInfo(glassIni).dir().filePath(QStringLiteral("../../scripts/install-themes.py"));
+    QProcess themes;
+    themes.start(QStringLiteral("python3"), {QFileInfo(script).absoluteFilePath(), prefix});
+    if (!themes.waitForFinished(20000) || themes.exitCode() != 0) {
+        std::fprintf(stderr, "Could not prepare color schemes: %s\n", themes.readAllStandardError().constData());
+        return 1;
+    }
+    QDir().mkpath(appearance);
+    QFile::remove(appearance + QStringLiteral("/glass.ini"));
+    if (!QFile::copy(glassIni, appearance + QStringLiteral("/glass.ini"))) {
+        std::fputs("Could not copy glass.ini\n", stderr);
+        return 1;
+    }
+    QFile config(profile.filePath(QStringLiteral("plasmarc")));
+    if (!config.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        std::fputs("Could not write plasmarc\n", stderr);
+        return 1;
+    }
+    config.write(("[Theme]\nname=" + theme + "\n").toUtf8());
+    config.close();
+
+    const auto profilePath = profile.path().toUtf8();
+    const auto prefixPath = prefix.toUtf8();
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    qputenv("CHENGYU_SESSION", "1");
+    qputenv("CHENGYU_PREFIX", prefixPath);
+    qputenv("XDG_CONFIG_HOME", profilePath);
+    qputenv("XDG_CONFIG_DIRS", profilePath);
+    qputenv("XDG_DATA_HOME", profilePath);
+    qputenv("XDG_DATA_DIRS", prefixPath + "/share");
+    // The loader must outlive the application: the style lives in the plugin.
+    QPluginLoader loader(QString::fromLocal8Bit(argv[1]));
+    QApplication app(argc, argv);
+
+    auto *plugin = qobject_cast<QStylePlugin *>(loader.instance());
+    if (!plugin) {
+        std::fprintf(stderr, "%s\n", qPrintable(loader.errorString()));
+        return 1;
+    }
+    QStyle *style = plugin->create(QStringLiteral("ChengyuSuite"));
+    if (!style) {
+        std::fputs("Could not create the Chengyu style\n", stderr);
+        return 1;
+    }
+    QApplication::setStyle(style);
+    QApplication::processEvents();
+
+    const bool glass = theme.endsWith(QStringLiteral("glass"));
+    const QColor window = app.palette().color(QPalette::Window);
+    const QColor expected = glass
+        ? (theme.startsWith(QStringLiteral("chengyu-dark")) ? QColor(25, 35, 49) : QColor(245, 247, 250))
+        : QColor(window.red(), window.green(), window.blue());
+
+    QDialog page;
+    auto *layout = new QVBoxLayout(&page);
+    auto *label = new QLabel(QStringLiteral("当前路径 MAGENTA 底层按钮 表格"), &page);
+    label->setStyleSheet(QStringLiteral("color: #ff00ff; background: #ff00ff;"));
+    auto *combo = new QComboBox(&page);
+    combo->setObjectName(QStringLiteral("nodeCombo"));
+    combo->addItem(QStringLiteral("🇸🇬 新加坡自动选择 · 未测试"));
+    combo->addItem(QStringLiteral("Automatic · very-long-english-node-name.example"));
+    combo->addItem(QStringLiteral("策略组 CrossWall · 节点 😀"));
+    for (int i = 0; i < 24; ++i) {
+        combo->addItem(QStringLiteral("节点 %1 · Hysteria2 · 未测试").arg(i));
+    }
+    combo->setMinimumContentsLength(18);
+    layout->addWidget(label);
+    layout->addWidget(combo);
+    page.resize(460, 280);
+    page.show();
+    QApplication::processEvents();
+
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        combo->showPopup();
+        QApplication::processEvents();
+        auto *popup = visiblePopup();
+        if (!popup) {
+            std::fprintf(stderr, "Combo popup did not open on attempt %d\n", attempt);
+            return 1;
+        }
+        auto *viewport = combo->view()->viewport();
+        auto *bar = combo->view()->verticalScrollBar();
+        if (!checkContent("combo-viewport", renderAlone(viewport), expected, true)
+            || !bar || !bar->isVisible()
+            || !checkContent("combo-scrollbar", renderAlone(bar), expected, false)
+            || !checkRounded("combo-frame", renderPrimitive(popup, QStyle::PE_Widget), expected)) {
+            combo->hidePopup();
+            return 1;
+        }
+        const QPoint hover(qMax(8, viewport->width() / 5), qMax(4, viewport->height() / 3));
+        QTest::mouseMove(viewport, hover);
+        QHoverEvent move(QEvent::HoverMove, hover, hover, QPointF(-1, -1));
+        QApplication::sendEvent(viewport, &move);
+        viewport->update();
+        QApplication::processEvents();
+        if (!checkContent("combo-hover", renderAlone(viewport), expected, true)) {
+            combo->hidePopup();
+            return 1;
+        }
+        combo->hidePopup();
+        QApplication::processEvents();
+        if (visiblePopup()) {
+            std::fputs("Combo popup stayed open after hidePopup\n", stderr);
+            return 1;
+        }
+    }
+
+    const int before = combo->currentIndex();
+    combo->showPopup();
+    QApplication::processEvents();
+    auto *popup = visiblePopup();
+    if (!popup) {
+        std::fputs("Combo popup did not reopen for the keyboard\n", stderr);
+        return 1;
+    }
+    // Offscreen windows do not take keyboard focus, so deliver the keys directly.
+    auto press = [](QWidget *target, Qt::Key key) {
+        QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier);
+        QKeyEvent up(QEvent::KeyRelease, key, Qt::NoModifier);
+        QApplication::sendEvent(target, &down);
+        QApplication::sendEvent(target, &up);
+    };
+    press(combo->view(), Qt::Key_Down);
+    press(combo->view(), Qt::Key_Return);
+    QApplication::processEvents();
+    if (combo->currentIndex() == before || visiblePopup()) {
+        std::fprintf(stderr, "Keyboard confirmation did not select a row (index %d -> %d, view=%d, open=%d)\n",
+                     before, combo->currentIndex(), combo->view()->currentIndex().row(), visiblePopup() != nullptr);
+        return 1;
+    }
+    const int selected = combo->currentIndex();
+    combo->showPopup();
+    QApplication::processEvents();
+    popup = visiblePopup();
+    press(combo->view(), Qt::Key_Escape);
+    QApplication::processEvents();
+    if (combo->currentIndex() != selected || visiblePopup()) {
+        std::fputs("Escape changed the selection or left the popup open\n", stderr);
+        return 1;
+    }
+
+    QMenu menu(&page);
+    menu.addAction(QStringLiteral("配置方式"));
+    menu.addAction(QStringLiteral("Use Mihomo"));
+    menu.popup(page.mapToGlobal(QPoint(40, 40)));
+    QApplication::processEvents();
+    auto *menuWindow = visiblePopup();
+    if (!menuWindow || !checkRounded("menu", renderPrimitive(menuWindow, QStyle::PE_PanelMenu), expected)) {
+        std::fputs("Menu popup is not an opaque rounded surface\n", stderr);
+        return 1;
+    }
+    menu.close();
+
+    QLineEdit edit(&page);
+    auto *model = new QStringListModel({QStringLiteral("alpha"), QStringLiteral("自动选择 😀")}, &edit);
+    QCompleter completer(model, &edit);
+    completer.setCaseSensitivity(Qt::CaseInsensitive);
+    edit.setCompleter(&completer);
+    edit.show();
+    edit.setFocus();
+    QTest::keyClicks(&edit, QStringLiteral("a"));
+    completer.complete();
+    QApplication::processEvents();
+    auto *completion = visiblePopup();
+    auto *completionView = qobject_cast<QAbstractItemView *>(completion);
+    auto *completionSurface = completionView ? completionView->viewport() : completion;
+    if (!completion || !checkContent("completer", renderAlone(completionSurface), expected, false)) {
+        std::fputs("Completer popup is not an opaque rounded surface\n", stderr);
+        return 1;
+    }
+
+    std::printf("PASS %s scale=%s\n", qPrintable(theme), qPrintable(qEnvironmentVariable("QT_SCALE_FACTOR", "1")));
+    return 0;
+}
