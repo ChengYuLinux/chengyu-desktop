@@ -564,12 +564,16 @@ public:
     {
         if (control == CC_ScrollBar && isPopupContentSurface(widget)) {
             // Breeze clips to the rounded groove and leaves the rest of the cleared
-            // track transparent. Restore that clip, then fill only the leftover pixels.
+            // track transparent. Drop that clip, then fill only pixels inside the
+            // window outline so the gutter cannot square off the popup corners.
             painter->save();
             QProxyStyle::drawComplexControl(control, option, painter, widget);
             painter->restore();
             painter->save();
+            painter->setRenderHint(QPainter::Antialiasing);
             painter->setCompositionMode(QPainter::CompositionMode_DestinationOver);
+            const QPointF origin(widget->mapTo(widget->window(), QPoint()));
+            painter->setClipPath(Chengyu::glassPopupOutline(QRectF(widget->window()->rect()).translated(-origin)));
             painter->fillRect(option->rect, popupSurface(option, false));
             painter->restore();
             return;

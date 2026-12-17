@@ -25,6 +25,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QVBoxLayout>
+#include <QWindow>
 
 #include <cstdio>
 
@@ -132,6 +133,36 @@ bool checkRounded(const char *label, const QImage &image, const QColor &expected
     }
     return true;
 }
+
+QImage renderChildren(QWidget *widget)
+{
+    QImage image = blankImage(widget);
+    QPainter painter(&image);
+    widget->render(&painter, QPoint(), QRegion(), QWidget::DrawChildren);
+    return image.convertToFormat(QImage::Format_ARGB32);
+}
+
+// The scrollbar gutter is a rectangle. Its fill must not square off the window corners.
+bool checkPopupCorners(const char *label, const QImage &image, const QColor &expected)
+{
+    if (image.width() < 24 || image.height() < 24) {
+        std::fprintf(stderr, "%s: popup image is too small\n", label);
+        return false;
+    }
+    const QRgb corners[] = {
+        image.pixel(0, 0),
+        image.pixel(image.width() - 1, 0),
+        image.pixel(0, image.height() - 1),
+        image.pixel(image.width() - 1, image.height() - 1),
+    };
+    for (const QRgb corner : corners) {
+        if (qAlpha(corner) > 40) {
+            std::fprintf(stderr, "%s: popup corner is square (alpha=%d)\n", label, qAlpha(corner));
+            return false;
+        }
+    }
+    return checkContent(label, image, expected, true);
+}
 }
 
 int main(int argc, char **argv)
@@ -234,7 +265,8 @@ int main(int argc, char **argv)
         if (!checkContent("combo-viewport", renderAlone(viewport), expected, true)
             || !bar || !bar->isVisible()
             || !checkContent("combo-scrollbar", renderAlone(bar), expected, false)
-            || !checkRounded("combo-frame", renderPrimitive(popup, QStyle::PE_Widget), expected)) {
+            || !checkRounded("combo-frame", renderPrimitive(popup, QStyle::PE_Widget), expected)
+            || !checkPopupCorners("combo-corners", renderChildren(popup), expected)) {
             combo->hidePopup();
             return 1;
         }
@@ -287,6 +319,36 @@ int main(int argc, char **argv)
     QApplication::processEvents();
     if (combo->currentIndex() != selected || visiblePopup()) {
         std::fputs("Escape changed the selection or left the popup open\n", stderr);
+        return 1;
+    }
+
+    combo->showPopup();
+    QApplication::processEvents();
+    popup = visiblePopup();
+    auto *dragBar = popup ? combo->view()->verticalScrollBar() : nullptr;
+    if (!popup || !dragBar || !dragBar->isVisible()) {
+        std::fputs("Scrollbar did not open for the drag\n", stderr);
+        return 1;
+    }
+    const int beforeValue = dragBar->value();
+    const QPoint dragFrom(dragBar->width() / 2, qMax(2, dragBar->height() / 5));
+    const QPoint dragTo(dragBar->width() / 2, qMax(dragFrom.y() + 8, dragBar->height() * 4 / 5));
+    QTest::mousePress(dragBar, Qt::LeftButton, Qt::NoModifier, dragFrom);
+    QTest::mouseMove(dragBar, dragTo);
+    QTest::mouseRelease(dragBar, Qt::LeftButton, Qt::NoModifier, dragTo);
+    QApplication::processEvents();
+    if (!visiblePopup() || dragBar->value() == beforeValue
+        || !checkPopupCorners("combo-dragged", renderChildren(popup), expected)) {
+        std::fprintf(stderr, "Scrollbar drag did not keep an opaque rounded popup (value %d -> %d)\n", beforeValue, dragBar->value());
+        return 1;
+    }
+    // Widget-local clicks skip the popup grab. A window click is an outside press.
+    if (auto *window = page.windowHandle()) {
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(8, 8));
+    }
+    QApplication::processEvents();
+    if (visiblePopup()) {
+        std::fputs("Clicking outside the popup left it open\n", stderr);
         return 1;
     }
 
