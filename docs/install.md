@@ -44,7 +44,7 @@ sha256sum -c SHA256SUMS
 
 ## 首次安装（全新环境）
 
-第一次体验（全新环境或无本机定制包的 Arch/CachyOS 虚拟机）时按本节执行全套 13 包安装。对于已有 KDE/Plasma 的机器，pacman 可能会询问是否替换桌面和套件所提供的发行版组件。安装前检查事务，确认是你准备迁移的系统，并保留已有桌面配置或可恢复的虚拟机快照。若本机已装有较新的澄屿定制包，请改按[升级已有套件（保版最小升级）](#升级已有套件保版最小升级)执行，勿直接全量传入 `./chengyu-*.pkg.tar.zst` 以免降级定制包。
+第一次体验（全新环境或无本机定制包的 Arch/CachyOS 虚拟机）时按本节安装完整套件（12 个 `chengyu-*.pkg.tar.zst` 核心套件包，另可选安装第 13 个包 `fcitx5-chengyu-xcb`）。对于已有 KDE/Plasma 的机器，pacman 可能会询问是否替换桌面和套件所提供的发行版组件。安装前检查事务，确认是你准备迁移的系统，并保留已有桌面配置或可恢复的虚拟机快照。若本机已装有较新的澄屿定制包，请改按[升级已有套件（保版最小升级）](#升级已有套件保版最小升级)执行，勿直接全量传入 `./chengyu-*.pkg.tar.zst` 以免降级定制包。
 
 首次信任澄屿发行密钥时，查看下载的公钥指纹。
 
@@ -59,16 +59,21 @@ sudo pacman-key --add ./chengyu-release.asc &&
   sudo pacman-key --lsign-key 6AB7BB655F508437C068AF7E992F7F2CBA940AD8
 ```
 
-信任发行密钥后，在下载目录中验证签名并安装套件。目录中若有 `chengyu-suite` 元包，下列命令也会验证其独立签名并一并安装。[独立桌面包说明](../packaging/arch/README.md)列出了使用系统提供的依赖时的安装方法。
+信任发行密钥后，在下载目录中验证签名并安装套件。`./chengyu-*.pkg.tar.zst` 会选中桌面、运行库、九款应用和 `chengyu-suite` 元包共 12 个包；若目录中一并下载了第 13 个可选包 `fcitx5-chengyu-xcb-*.pkg.tar.zst`，下列命令也会校验其 `.sig` 并在同一笔事务中安装。[独立桌面包说明](../packaging/arch/README.md)列出了使用系统提供的依赖时的安装方法。
 
 ```bash
 (
   sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
   sha256sum -c SHA256SUMS || exit 1
-  for package in ./chengyu-*.pkg.tar.zst; do
+  packages=(./chengyu-*.pkg.tar.zst)
+  if compgen -G './fcitx5-chengyu-xcb-*.pkg.tar.zst' >/dev/null; then
+    packages+=(./fcitx5-chengyu-xcb-*.pkg.tar.zst)
+  fi
+  for package in "${packages[@]}"; do
     sudo pacman-key --verify "$package.sig" "$package" || exit 1
   done
-) && sudo pacman -U ./chengyu-*.pkg.tar.zst
+  sudo pacman -U "${packages[@]}"
+)
 ```
 
 检查 pacman 显示的版本和替换列表。遇到依赖版本不兼容或签名错误时先停止事务，核对系统版本和下载目录中的文件。装完后保存现有会话的工作，从登录页选择 **Chengyu Desktop** Wayland 会话。已有的澄屿主题和用户配置会继续随你的账号加载。

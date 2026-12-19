@@ -16,10 +16,15 @@ pacman 在同一次事务中用等价的包版本替换被套件接管的发行�
 (
     sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
     sha256sum -c SHA256SUMS || exit 1
-    for package in chengyu-*.pkg.tar.zst; do
+    packages=(./chengyu-*.pkg.tar.zst)
+    if compgen -G './fcitx5-chengyu-xcb-*.pkg.tar.zst' >/dev/null; then
+        packages+=(./fcitx5-chengyu-xcb-*.pkg.tar.zst)
+    fi
+    for package in "${packages[@]}"; do
         sudo pacman-key --verify "$package.sig" "$package" || exit 1
     done
-) && sudo pacman -U ./chengyu-*.pkg.tar.zst
+    sudo pacman -U "${packages[@]}"
+)
 ```
 
 升级时逐项确认 pacman 显示的替换列表。安装完成后，以新的澄屿 Wayland 会话登录，检查文件管理器、终端、系统设置、锁屏和电源服务。新装系统还需要配置登录管理器。

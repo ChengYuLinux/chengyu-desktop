@@ -583,3 +583,198 @@ class CandidateDepsTest(unittest.TestCase):
         res_fresh = run_tx(db_clean, [p_desktop, p_runtime, p_okular, p_sysmon_old, p_suite])
         self.assertEqual(res_fresh.returncode, 0, res_fresh.stderr)
         self.assertIn("chengyu-plasma-systemmonitor 6.8.3-3", res_fresh.stdout)
+
+    def test_reverse_depends_check_on_v126_suite_and_ignores_unrelated_defects_cli(self):
+        repo_trio = self.tmp / "repo-trio"
+        repo_quad = self.tmp / "repo-quad"
+        repo_trio.mkdir()
+        repo_quad.mkdir()
+        p_desktop = make_pkg(repo_trio, "chengyu-desktop", "1.2.7-1")
+        p_runtime = make_pkg(repo_trio, "chengyu-runtime", "6.8.3-33", depends=("chengyu-desktop=1.2.7-1",))
+        p_okular = make_pkg(repo_trio, "chengyu-okular", "26.08.3-4", depends=("chengyu-runtime=6.8.3",))
+        for src in (p_desktop, p_runtime, p_okular):
+            shutil.copy2(src, repo_quad / src.name)
+        make_pkg(
+            repo_quad,
+            "chengyu-suite",
+            "1.2.7-1",
+            arch="any",
+            depends=(
+                "chengyu-desktop=1.2.7-1",
+                "chengyu-runtime=6.8.3-33",
+                "chengyu-okular>=26.08.3-4",
+                "chengyu-plasma-systemmonitor>=6.8.3-3",
+            ),
+        )
+
+        # DB without chengyu-suite, with custom systemmonitor 6.8.3-4 and unrelated broken host pkg:
+        db_no_suite = self.tmp / "cli-db-no-suite"
+        write_installed_pkg(db_no_suite, "chengyu-desktop", "1.2.6-1")
+        write_installed_pkg(db_no_suite, "chengyu-runtime", "6.8.3-32", depends=("chengyu-desktop=1.2.6-1",))
+        write_installed_pkg(db_no_suite, "chengyu-okular", "26.08.3-3", depends=("chengyu-runtime=6.8.3",))
+        write_installed_pkg(db_no_suite, "chengyu-plasma-systemmonitor", "6.8.3-4", depends=("chengyu-runtime=6.8.3",))
+        write_installed_pkg(db_no_suite, "unrelated-broken", "1.0-1", depends=("nonexistent-unrelated>=9.9",))
+        write_installed_pkg(
+            db_no_suite,
+            "surviving-provide-user",
+            "1.0-1",
+            depends=("libstay.so=1-64",),
+        )
+        write_installed_pkg(
+            db_no_suite,
+            "chengyu-stay",
+            "1.0-1",
+            provides=("libstay.so=1-64",),
+        )
+
+        rc_no_suite, data_no_suite = self._run_cli(repo_trio, db_no_suite)
+        self.assertEqual(rc_no_suite, 0, data_no_suite)
+        self.assertTrue(data_no_suite["ok"], data_no_suite)
+        self.assertEqual(data_no_suite["reverse_depends_errors"], [])
+
+        # DB WITH real v1.2.6 chengyu-suite metadata: TRIO alone must fail with reverse_depends_errors,
+        # without flagging unrelated-broken.
+        db_with_suite = self.tmp / "cli-db-with-suite"
+        shutil.copytree(db_no_suite, db_with_suite)
+        write_installed_pkg(
+            db_with_suite,
+            "chengyu-suite",
+            "1.2.6-1",
+            arch="any",
+            depends=(
+                "chengyu-desktop=1.2.6-1",
+                "chengyu-runtime=6.8.3-32",
+                "chengyu-okular>=26.08.3-3",
+                "chengyu-plasma-systemmonitor>=6.8.3-3",
+            ),
+        )
+        rc_trio_fail, data_trio_fail = self._run_cli(repo_trio, db_with_suite)
+        self.assertNotEqual(rc_trio_fail, 0)
+        self.assertFalse(data_trio_fail["ok"])
+        rev_deps = {(item["installed_package"], item["depend"]) for item in data_trio_fail["reverse_depends_errors"]}
+        self.assertEqual(
+            rev_deps,
+            {
+                ("chengyu-suite", "chengyu-desktop=1.2.6-1"),
+                ("chengyu-suite", "chengyu-runtime=6.8.3-32"),
+            },
+        )
+
+        # QUAD (TRIO + chengyu-suite 1.2.7-1) against db_with_suite must PASS while ignoring unrelated-broken!
+        rc_quad_ok, data_quad_ok = self._run_cli(repo_quad, db_with_suite)
+        self.assertEqual(rc_quad_ok, 0, data_quad_ok)
+        self.assertTrue(data_quad_ok["ok"], data_quad_ok)
+        self.assertEqual(data_quad_ok["reverse_depends_errors"], [])
+
+        # Also verify upgrading a package that drops an installed provide breaks surviving reverse dep.
+        repo_drop = self.tmp / "repo-drop-prov"
+        repo_drop.mkdir()
+        make_pkg(repo_drop, "chengyu-stay", "2.0-1", provides=())
+        rc_drop, data_drop = self._run_cli(repo_drop, db_no_suite)
+        self.assertNotEqual(rc_drop, 0)
+        self.assertFalse(data_drop["ok"])
+        self.assertEqual(
+            {(i["installed_package"], i["depend"]) for i in data_drop["reverse_depends_errors"]},
+            {("surviving-provide-user", "libstay.so=1-64")},
+        )
+
+    def test_rejects_removed_symbol_under_retained_version_and_allows_weak_and_python_host_context_cli(self):
+        v1_dir = self.build / "rev-v1"
+        v2_dir = self.build / "rev-v2"
+        v1_dir.mkdir()
+        v2_dir.mkdir()
+        v1_map = self.build / "rev_v1.map"
+        v2_map = self.build / "rev_v2.map"
+        v1_map.write_text("REVIEW_1.0 { global: kept; local: *; };\n", encoding="utf-8")
+        v2_map.write_text("REVIEW_1.0 { global: kept; removed; local: *; };\n", encoding="utf-8")
+        lib1_c = self.build / "rev_lib1.c"
+        lib2_c = self.build / "rev_lib2.c"
+        lib1_c.write_text("int kept(void) { return 1; }\n", encoding="utf-8")
+        lib2_c.write_text("int kept(void) { return 1; }\nint removed(void) { return 2; }\n", encoding="utf-8")
+
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,-soname,libreview.so.1", f"-Wl,--version-script={v1_map}", str(lib1_c), "-o", str(v1_dir / "libreview.so.1")],
+            check=True,
+        )
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,-soname,libreview.so.1", f"-Wl,--version-script={v2_map}", str(lib2_c), "-o", str(v2_dir / "libreview.so.1")],
+            check=True,
+        )
+        (v2_dir / "libreview.so").symlink_to("libreview.so.1")
+
+        # Consumer requires removed@REVIEW_1.0 AND also tests non-execution via constructor marker.
+        marker = self.tmp / "executed-marker"
+        app_c = self.build / "rev_consumer.c"
+        app_c.write_text(
+            f'#include <fcntl.h>\n#include <unistd.h>\n'
+            f'void __attribute__((constructor)) poison_init(void) {{ int fd = open("{marker}", O_CREAT|O_WRONLY, 0600); if (fd >= 0) close(fd); }}\n'
+            f'extern int kept(void); extern int removed(void);\n'
+            f'int consumer_fn(void) {{ return kept() + removed(); }}\n',
+            encoding="utf-8",
+        )
+        app_so = self.build / "librev_consumer.so"
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", str(app_c), f"-L{v2_dir}", "-lreview", "-o", str(app_so)],
+            check=True,
+        )
+
+        # Negative case: libreview v1 still defines REVIEW_1.0, yet removed@REVIEW_1.0 is absent!
+        repo_bad = self.tmp / "repo-rev-bad"
+        repo_bad.mkdir()
+        make_pkg(repo_bad, "chengyu-libreview", "1.0-1", files={"usr/lib/libreview.so.1": v1_dir / "libreview.so.1"})
+        make_pkg(repo_bad, "chengyu-revapp", "1.0-1", depends=("chengyu-libreview",), files={"usr/lib/librev_consumer.so": app_so})
+
+        rc_bad, data_bad = self._run_cli(repo_bad)
+        self.assertFalse(marker.exists(), "checker must never execute untrusted candidate binaries")
+        self.assertNotEqual(rc_bad, 0)
+        self.assertFalse(data_bad["ok"])
+        self.assertEqual(data_bad["symbol_version_errors"], [])
+        self.assertTrue(
+            any("removed@REVIEW_1.0" in err for err in data_bad["unresolved_symbol_errors"]),
+            data_bad,
+        )
+
+        # Positive case: libreview v2 + weak symbol consumer + python host-plugin extension.
+        weak_c = self.build / "weak_consumer.c"
+        weak_c.write_text(
+            "__attribute__((weak)) extern int optional_unexported_hook(void);\n"
+            "extern int kept(void);\n"
+            "int weak_fn(void) { return optional_unexported_hook ? optional_unexported_hook() : kept(); }\n",
+            encoding="utf-8",
+        )
+        weak_so = self.build / "libweak_consumer.so"
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", str(weak_c), f"-L{v2_dir}", "-lreview", "-o", str(weak_so)],
+            check=True,
+        )
+        py_ext_c = self.build / "py_ext.c"
+        py_ext_c.write_text(
+            "extern int Py_IsInitialized(void);\n"
+            "int probe_py(void) { return Py_IsInitialized(); }\n",
+            encoding="utf-8",
+        )
+        py_ext_so = self.build / "fake_mod.cpython-314-x86_64-linux-gnu.so"
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,--allow-shlib-undefined", str(py_ext_c), "-o", str(py_ext_so)],
+            check=True,
+        )
+
+        repo_ok = self.tmp / "repo-rev-ok"
+        repo_ok.mkdir()
+        make_pkg(repo_ok, "chengyu-libreview", "2.0-1", files={"usr/lib/libreview.so.1": v2_dir / "libreview.so.1"})
+        make_pkg(
+            repo_ok,
+            "chengyu-good",
+            "1.0-1",
+            depends=("chengyu-libreview",),
+            files={
+                "usr/lib/librev_consumer.so": app_so,
+                "usr/lib/libweak_consumer.so": weak_so,
+                "usr/lib/python3.14/site-packages/fake_mod.cpython-314-x86_64-linux-gnu.so": py_ext_so,
+            },
+        )
+        rc_ok, data_ok = self._run_cli(repo_ok)
+        self.assertFalse(marker.exists(), "checker must never execute untrusted candidate binaries")
+        self.assertEqual(rc_ok, 0, data_ok)
+        self.assertTrue(data_ok["ok"], data_ok)
+        self.assertEqual(data_ok["unresolved_symbol_errors"], [])

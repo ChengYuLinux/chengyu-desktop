@@ -42,7 +42,7 @@ If you downloaded the files through the browser, run `sha256sum -c SHA256SUMS` i
 
 ## First install (clean system)
 
-You can start with a full 13-package install in a clean Arch or CachyOS VM. On a system with KDE/Plasma installed, pacman may ask to replace distribution components that the Chengyu suite provides. Read the transaction before confirming. Keep your existing desktop configuration or a usable VM snapshot if you want to return to it. If the machine already has newer custom Chengyu packages installed locally, use [Upgrade an existing suite (minimal preserve-versions)](#upgrade-an-existing-suite-minimal-preserve-versions) instead of passing `./chengyu-*.pkg.tar.zst`, which would downgrade newer custom packages.
+You can start in a clean Arch or CachyOS VM with the 12 core `chengyu-*.pkg.tar.zst` packages (plus the optional 13th package `fcitx5-chengyu-xcb`). On a system with KDE/Plasma installed, pacman may ask to replace distribution components that the Chengyu suite provides. Read the transaction before confirming. Keep your existing desktop configuration or a usable VM snapshot if you want to return to it. If the machine already has newer custom Chengyu packages installed locally, use [Upgrade an existing suite (minimal preserve-versions)](#upgrade-an-existing-suite-minimal-preserve-versions) instead of passing `./chengyu-*.pkg.tar.zst`, which would downgrade newer custom packages.
 
 Display the fingerprint of the downloaded release key.
 
@@ -57,16 +57,21 @@ sudo pacman-key --add ./chengyu-release.asc &&
   sudo pacman-key --lsign-key 6AB7BB655F508437C068AF7E992F7F2CBA940AD8
 ```
 
-After trusting the release key, verify the signatures and install the suite from your download directory. If it includes the `chengyu-suite` metapackage, these commands also verify its detached signature and install it. See the [standalone packaging notes](../packaging/arch/README.md) if you are using system-provided dependencies.
+After trusting the release key, verify the signatures and install the suite from your download directory. The `./chengyu-*.pkg.tar.zst` glob selects all 12 core packages (desktop, runtime, 9 apps, and the `chengyu-suite` metapackage); if the optional 13th package `fcitx5-chengyu-xcb-*.pkg.tar.zst` is also in the directory, the commands below verify its signature and install it in the same transaction. See the [standalone packaging notes](../packaging/arch/README.md) if you are using system-provided dependencies.
 
 ```bash
 (
   sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
   sha256sum -c SHA256SUMS || exit 1
-  for package in ./chengyu-*.pkg.tar.zst; do
+  packages=(./chengyu-*.pkg.tar.zst)
+  if compgen -G './fcitx5-chengyu-xcb-*.pkg.tar.zst' >/dev/null; then
+    packages+=(./fcitx5-chengyu-xcb-*.pkg.tar.zst)
+  fi
+  for package in "${packages[@]}"; do
     sudo pacman-key --verify "$package.sig" "$package" || exit 1
   done
-) && sudo pacman -U ./chengyu-*.pkg.tar.zst
+  sudo pacman -U "${packages[@]}"
+)
 ```
 
 Review the versions and replacements displayed by pacman. If you see an incompatible dependency or a signature error, stop and check your distribution version and downloaded files. Save your work after installing, then select **Chengyu Desktop** at the login screen. Existing user settings stay with your account.
