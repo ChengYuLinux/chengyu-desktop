@@ -46,6 +46,66 @@ SUITE_ACTION_ICONS = {
 SVG = "{http://www.w3.org/2000/svg}"
 
 
+def _opaque_bits(pixbuf, threshold=40):
+    raw = bytes(pixbuf.get_pixels())
+    channels = pixbuf.get_n_channels()
+    stride = pixbuf.get_rowstride()
+    return [
+        [raw[y * stride + x * channels + 3] > threshold for x in range(pixbuf.get_width())]
+        for y in range(pixbuf.get_height())
+    ]
+
+
+def _enclosed_hole(bits):
+    """Largest transparent square with an opaque pixel on every side."""
+    height = len(bits)
+    width = len(bits[0]) if height else 0
+    best = 0
+    for y0 in range(height):
+        for x0 in range(width):
+            if bits[y0][x0]:
+                continue
+            size = 1
+            while y0 + size <= height and x0 + size <= width:
+                if any(bits[y0 + size - 1][x] for x in range(x0, x0 + size)):
+                    break
+                if any(bits[y][x0 + size - 1] for y in range(y0, y0 + size)):
+                    break
+                size += 1
+            size -= 1
+            if size <= best:
+                continue
+            enclosed = True
+            for side in (
+                [(x, y0 - 1) for x in range(x0, x0 + size)],
+                [(x, y0 + size) for x in range(x0, x0 + size)],
+                [(x0 - 1, y) for y in range(y0, y0 + size)],
+                [(x0 + size, y) for y in range(y0, y0 + size)],
+            ):
+                if not any(0 <= x < width and 0 <= y < height and bits[y][x] for x, y in side):
+                    enclosed = False
+                    break
+            if enclosed:
+                best = size
+    return best
+
+
+def _bbox(bits):
+    points = [(x, y) for y, row in enumerate(bits) for x, on in enumerate(row) if on]
+    if not points:
+        return None
+    xs = [point[0] for point in points]
+    ys = [point[1] for point in points]
+    return min(xs), min(ys), max(xs), max(ys), len(points)
+
+
+def _extent(bits, y0, y1):
+    xs = [x for y in range(y0, y1) for x, on in enumerate(bits[y]) if on]
+    if not xs:
+        return None
+    return min(xs), max(xs)
+
+
 def owned_kcm_icons():
     icons = set()
     for source in (ROOT / "src/desktop/kcms", ROOT / "src/workspace/kcms"):
@@ -115,48 +175,164 @@ class InkIconThemeTest(unittest.TestCase):
             self.assertFalse(fallback.is_symlink())
             self.assertEqual(fallback.read_bytes(), (share / "icons/chengyu-ink/16x16/apps/chengyu-launcher-symbolic.svg").read_bytes())
 
+    def _load_symbolic(self, theme, name, size, foreground, root):
+        import gi
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gtk
+        info = theme.lookup_icon(name, size, Gtk.IconLookupFlags.FORCE_SYMBOLIC)
+        self.assertIsNotNone(info, name)
+        filename = info.get_filename()
+        self.assertIsNotNone(filename)
+        self.assertIn(str(root), filename)
+        pixbuf, was_symbolic = info.load_symbolic(foreground, None, None, None)
+        self.assertTrue(was_symbolic)
+        self.assertEqual((pixbuf.get_width(), pixbuf.get_height()), (size, size))
+        return _opaque_bits(pixbuf), filename
+
+    def _check_minimize(self, bits, size):
+        box = _bbox(bits)
+        self.assertIsNotNone(box, "minimize has no pixels")
+        x0, y0, x1, y1, opaque = box
+        self.assertGreaterEqual(opaque, 12 if size == 16 else 20)
+        self.assertLessEqual(y1 - y0, 2)
+        self.assertGreaterEqual(x1 - x0, 8 if size == 16 else 12)
+        self.assertEqual(_enclosed_hole(bits), 0)
+
+    def _check_maximize(self, bits, size):
+        self.assertGreaterEqual(_enclosed_hole(bits), 6 if size == 16 else 10)
+
+    def _check_restore(self, bits, size):
+        # Two stacked full rings leave only a 2px (16) or 4px (24) interior.
+        self.assertGreaterEqual(_enclosed_hole(bits), 5 if size == 16 else 8)
+        box = _bbox(bits)
+        self.assertIsNotNone(box)
+        _x0, y0, _x1, y1, _opaque = box
+        top = _extent(bits, y0, y0 + 2)
+        bottom = _extent(bits, y1 - 1, y1 + 1)
+        self.assertIsNotNone(top)
+        self.assertIsNotNone(bottom)
+        self.assertGreater(top[1], bottom[1])
+        self.assertLess(bottom[0], top[0])
+
+    def _check_close(self, bits, size):
+        box = _bbox(bits)
+        self.assertIsNotNone(box, "close has no pixels")
+        x0, y0, x1, y1, opaque = box
+        self.assertGreaterEqual(opaque, 24 if size == 16 else 60)
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        quadrants = [False, False, False, False]
+        for y, row in enumerate(bits):
+            for x, on in enumerate(row):
+                if not on:
+                    continue
+                quadrants[(0 if x <= cx else 1) + (0 if y <= cy else 2)] = True
+        self.assertEqual(quadrants, [True, True, True, True])
+
     def test_window_control_symbols_survive_gtk_symbolic_recolor(self):
+        # GTK 3.24.52 / PyGObject on Python 3.14. A skip is not a pass:
+        # Electron recolors these four names with gtk_icon_info_load_symbolic.
         try:
             import gi
             gi.require_version("Gdk", "3.0")
             gi.require_version("Gtk", "3.0")
             from gi.repository import Gdk, Gtk
-        except (ImportError, ValueError):
-            self.skipTest("requires Gtk 3")
+        except (ImportError, ValueError) as error:
+            self.fail(f"GTK/GI is required for the window-control contour check: {error}")
+        checks = {
+            "window-minimize-symbolic": self._check_minimize,
+            "window-maximize-symbolic": self._check_maximize,
+            "window-restore-symbolic": self._check_restore,
+            "window-close-symbolic": self._check_close,
+        }
+        # 24px is the 16px artwork at 150% (16 * 1.5). Both installed sizes.
+        sizes = (16, 24)
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory)
             subprocess.run(["python3", ROOT / "scripts/install-ink-icons.py", prefix], check=True)
-            theme = Gtk.IconTheme.new()
-            theme.prepend_search_path(str(prefix / "share/icons"))
-            theme.set_custom_theme("chengyu-ink")
             foreground = Gdk.RGBA()
             foreground.parse("#161616")
-            for name in ("window-minimize-symbolic", "window-maximize-symbolic",
-                         "window-restore-symbolic", "window-close-symbolic"):
-                with self.subTest(name=name):
-                    info = theme.lookup_icon(name, 16, Gtk.IconLookupFlags.FORCE_SYMBOLIC)
-                    self.assertIsNotNone(info)
-                    self.assertIn(f"{prefix}/share/icons/chengyu-ink/", info.get_filename())
-                    pixbuf, _was_symbolic = info.load_symbolic(foreground, None, None, None)
-                    raw = bytes(pixbuf.get_pixels())
-                    channels = pixbuf.get_n_channels()
-                    stride = pixbuf.get_rowstride()
-                    opaque = 0
-                    for y in range(pixbuf.get_height()):
-                        for x in range(pixbuf.get_width()):
-                            if raw[y * stride + x * channels + 3] > 40:
-                                opaque += 1
-                    self.assertGreaterEqual(opaque, 8)
-            icons = prefix / "share/icons/chengyu-ink/16x16/actions"
-            minimize = (icons / "window-minimize-symbolic.svg").read_text()
-            self.assertIn('fill="currentColor"', minimize)
-            self.assertNotIn('fill="none"', minimize)
-            # Shared action glyphs keep the ink stroke. Only the overlay names change.
-            self.assertIn('fill="none"', (icons / "dialog-close.svg").read_text())
-            self.assertIn('fill="none"', (icons / "list-remove-symbolic.svg").read_text())
-            dark = (prefix / "share/icons/chengyu-ink-dark/16x16/actions/window-close-symbolic.svg").read_text()
-            self.assertIn('fill="currentColor"', dark)
-            self.assertIn(".ColorScheme-Text { color: #f1e8d8; }", dark)
+            for theme_name in ("chengyu-ink", "chengyu-ink-dark"):
+                theme = Gtk.IconTheme.new()
+                theme.prepend_search_path(str(prefix / "share/icons"))
+                theme.set_custom_theme(theme_name)
+                icons = prefix / "share/icons" / theme_name
+                for size in sizes:
+                    for name, check in checks.items():
+                        with self.subTest(theme=theme_name, name=name, size=size):
+                            bits, filename = self._load_symbolic(theme, name, size, foreground, icons)
+                            self.assertIn(f"/{theme_name}/", filename)
+                            check(bits, size)
+            light = prefix / "share/icons/chengyu-ink/16x16/actions"
+            view_restore = (light / "view-restore.svg").read_text()
+            original = (
+                '<path d="M13 22H42V51H13ZM23 22V13H51V41H42" fill="none" '
+                'stroke="currentColor" stroke-width="4.6" stroke-linecap="round" '
+                'stroke-linejoin="round"/>'
+            )
+            self.assertIn(original, view_restore)
+            self.assertIn(".ColorScheme-Text { color: #24221f; }", view_restore)
+            dark_view = (prefix / "share/icons/chengyu-ink-dark/16x16/actions/view-restore.svg").read_text()
+            self.assertIn(original, dark_view)
+            self.assertIn(".ColorScheme-Text { color: #f1e8d8; }", dark_view)
+            window_restore = (light / "window-restore-symbolic.svg").read_text()
+            self.assertNotIn(original, window_restore)
+            self.assertNotIn('fill="none"', window_restore)
+            self.assertIn('fill="currentColor"', (light / "window-minimize-symbolic.svg").read_text())
+            self.assertIn('fill="none"', (light / "dialog-close.svg").read_text())
+            self.assertIn('fill="none"', (light / "list-remove-symbolic.svg").read_text())
+            self.assertIn('fill="none"', (light / "view-fullscreen-symbolic.svg").read_text())
+            dark_close = (prefix / "share/icons/chengyu-ink-dark/16x16/actions/window-close-symbolic.svg").read_text()
+            self.assertIn('fill="currentColor"', dark_close)
+            self.assertIn(".ColorScheme-Text { color: #f1e8d8; }", dark_close)
+
+            # The shapes PR #34 replaced must fail this contour check.
+            legacy = {
+                "legacy-maximize-symbolic": (
+                    '<path d="M11 11H53V53H11Z" fill="none" stroke="currentColor" '
+                    'stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>',
+                    self._check_maximize,
+                ),
+                "legacy-restore-symbolic": (
+                    '<path d="M13 22H42V51H13ZM23 22V13H51V41H42" fill="none" '
+                    'stroke="currentColor" stroke-width="4.6" stroke-linecap="round" '
+                    'stroke-linejoin="round"/>',
+                    self._check_restore,
+                ),
+                "legacy-minimize-symbolic": (
+                    '<path d="M14 32H50" fill="none" stroke="currentColor" '
+                    'stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>',
+                    self._check_minimize,
+                ),
+            }
+            legacy_root = prefix / "share/icons/legacy-dark"
+            for size in sizes:
+                folder = legacy_root / f"{size}x{size}" / "actions"
+                folder.mkdir(parents=True)
+                for name, (shape, _check) in legacy.items():
+                    (folder / f"{name}.svg").write_text(
+                        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">\n'
+                        '<style type="text/css" id="current-color-scheme">'
+                        '.ColorScheme-Text { color: #f1e8d8; }</style>'
+                        f'<g class="ColorScheme-Text">{shape}</g>\n</svg>\n',
+                        encoding="utf-8",
+                    )
+            (legacy_root / "index.theme").write_text(
+                "[Icon Theme]\nName=Legacy\nInherits=hicolor\n"
+                "Directories=16x16/actions,24x24/actions\n\n"
+                "[16x16/actions]\nSize=16\nContext=Actions\nType=Fixed\n\n"
+                "[24x24/actions]\nSize=24\nContext=Actions\nType=Fixed\n",
+                encoding="utf-8",
+            )
+            legacy_theme = Gtk.IconTheme.new()
+            legacy_theme.prepend_search_path(str(prefix / "share/icons"))
+            legacy_theme.set_custom_theme("legacy-dark")
+            for size in sizes:
+                for name, (_shape, check) in legacy.items():
+                    with self.subTest(legacy=name, size=size):
+                        bits, _filename = self._load_symbolic(
+                            legacy_theme, name, size, foreground, legacy_root)
+                        with self.assertRaises(AssertionError):
+                            check(bits, size)
 
     @unittest.skipUnless(shutil.which("kreadconfig6") and shutil.which("kwriteconfig6"), "requires KDE configuration tools")
     def test_migrates_only_the_old_chengyu_cached_icon_default(self):

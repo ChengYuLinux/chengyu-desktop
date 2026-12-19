@@ -37,6 +37,10 @@ def ring(x, y, size, thickness):
     )
 
 
+def slab(x, y, width, height):
+    return ink(f"M{x:g} {y:g}H{x + width:g}V{y + height:g}H{x:g}Z")
+
+
 def bar(x1, y1, x2, y2, width):
     dx, dy = x2 - x1, y2 - y1
     length = math.hypot(dx, dy)
@@ -195,12 +199,14 @@ DOWNLOAD = stroke("M32 10V40M21 30L32 41L43 30M12 43V52H52V43", 5)
 UPLOAD = stroke("M32 44V14M21 23L32 13L43 23M12 43V52H52V43", 5)
 MOVE = stroke("M32 9V55M9 32H55M26 15L32 9L38 15M26 49L32 55L38 49M15 26L9 32L15 38M49 26L55 32L49 38", 4)
 MAXIMIZE = stroke("M11 11H53V53H11Z", 5)
-# These four names are the glyphs Electron's Linux window-controls overlay
-# loads through gtk_icon_info_load_symbolic. Stroke geometry disappears for
-# the dash and the X, and the closed square stroke comes back solid.
+# view-restore stays the 850a6675 stroke. Only the window-* names go through
+# gtk_icon_info_load_symbolic. Two full restore rings cross inside the front
+# hole and leave a 2px gap at 16px, so the back frame is just the rim the
+# front frame does not cover.
+RESTORE = stroke("M13 22H42V51H13ZM23 22V13H51V41H42", 4.6)
 WINDOW_MINIMIZE = block(14, 29, 36, 6, 3)
 WINDOW_MAXIMIZE = ring(11, 11, 42, 5)
-WINDOW_RESTORE = ring(22, 13, 29, 4.6) + ring(13, 22, 29, 4.6)
+WINDOW_RESTORE = slab(16, 8, 40, 8) + slab(48, 8, 8, 40) + ring(8, 16, 40, 8)
 WINDOW_CLOSE = bar(18, 18, 46, 46, 6) + bar(46, 18, 18, 46, 6)
 MUSIC = stroke("M27 46V17L50 12V40M27 46C27 39 13 40 13 46C13 52 27 52 27 46ZM50 40C50 33 36 34 36 40C36 46 50 46 50 40Z", 4.8)
 VIDEO = stroke("M9 16H55V48H9ZM14 16V48M50 16V48", 4.5) + ink("M27 23V41L42 32Z")
@@ -372,7 +378,8 @@ ICONS = [
     action("window-new window-new-symbolic tab-new tab-new-symbolic", MAXIMIZE + '<g transform="translate(18 18) scale(.44)">' + PLUS + '</g>'),
     action("window-maximize window-maximize-symbolic", WINDOW_MAXIMIZE),
     action("view-fullscreen view-fullscreen-symbolic", MAXIMIZE),
-    action("window-restore window-restore-symbolic view-restore", WINDOW_RESTORE),
+    action("window-restore window-restore-symbolic", WINDOW_RESTORE),
+    action("view-restore", RESTORE),
     action("window-minimize window-minimize-symbolic", WINDOW_MINIMIZE),
     action("transform-move transform-move-symbolic", MOVE),
     action("transform-scale transform-scale-symbolic", CAPTURE),
