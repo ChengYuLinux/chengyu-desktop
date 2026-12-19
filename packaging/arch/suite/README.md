@@ -1,6 +1,6 @@
 # 澄屿运行库与应用套件
 
-套件包含桌面、运行库和九个澄屿应用包。本版的 `chengyu-runtime 6.8.3-32` 依赖 `chengyu-desktop 1.2.6-1`。运行库使用锁定版本的 Arch 签名包以及[从源码构建的 KDE 回移组件](runtime-overlays.md)。本版更新文件管理器以修复玻璃背景下的图标重命名叠字问题，其余应用包沿用上一发行版的产物，保留对应上游包的许可证、资源和系统集成数据。各包沿用二进制、插件和桌面文件的系统路径，供现有应用调用。
+套件包含桌面、运行库和九个澄屿应用包。本版的 `chengyu-runtime 6.8.3-33` 依赖 `chengyu-desktop 1.2.7-1`。运行库使用锁定版本的 Arch 签名包以及[从源码构建的 KDE 回移组件](runtime-overlays.md)。本版更新桌面以修复玻璃弹窗及补全列表的透字叠影（保持已有文件管理器修复），并基于系统 Poppler 26.12.0 重建文档查看器（含 `libpoppler.so=167-64` 直接 SONAME 依赖），其余应用包沿用上一发行版的产物，保留对应上游包的许可证、资源和系统集成数据。各包沿用二进制、插件和桌面文件的系统路径，供现有应用调用。
 
 pacman 在同一次事务中用等价的包版本替换被套件接管的发行版包。套件仍使用系统提供的 Qt、图形驱动、音频服务和其他通用依赖。后续更新运行库时，需要更新锁定清单、重新生成包并复验桌面会话。完整构建来源记录在 `/usr/share/chengyu/suite/`。
 
@@ -26,7 +26,7 @@ pacman 在同一次事务中用等价的包版本替换被套件接管的发行�
 
 ## 升级已有套件
 
-已启用 `[chengyu]` 仓库的用户执行 `sudo pacman -Syu`。手动升级时，请按[安装指南](../../../docs/install.md#升级已有套件)验证签名并成对升级桌面与运行库。若已安装 `chengyu-suite`，将经过独立签名验证的 `chengyu-suite-1.2.6-1-any.pkg.tar.zst` 加入同一笔事务。
+已启用 `[chengyu]` 仓库的用户执行 `sudo pacman -Syu`。手动升级时，请按[安装指南](../../../docs/install.md#升级已有套件)验证签名并成对升级桌面与运行库。若已安装 `chengyu-suite`，将经过独立签名验证的 `chengyu-suite-1.2.7-1-any.pkg.tar.zst` 加入同一笔事务。
 
 ## 重新打包
 
@@ -63,4 +63,11 @@ Okular 需要 `kdegraphics-mobipocket` 的开发文件来构建 Mobipocket 插�
 python3 packaging/arch/suite/build.py \
     --inputs inputs --stages stages --apps /path/to/ChengYuLinux \
     --output build/standalone-suite/release
+```
+
+仅重建受影响的运行库或单个应用时，可追加 `--only runtime --only okular`；打包脚本也会读取 `packages.lock.json` 中的 `extra_depends`（如 Okular 对 `libpoppler.so=167-64` 的直接 SONAME 约束）。生成候选包后，可运行以下命令核对完整 13 包的必需依赖、可选提供者（不强装可选项）、ELF 基线和 RPATH：
+
+```bash
+python3 packaging/arch/suite/check-candidate-deps.py \
+    --repo-dir build/standalone-suite/release --require-suite
 ```
