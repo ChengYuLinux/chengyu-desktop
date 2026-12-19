@@ -10,10 +10,12 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path, PurePosixPath
+import platform
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 
 
 DEFAULT_LOCK = Path(__file__).with_name("packages.lock.json")
@@ -29,9 +31,22 @@ CORE_APPS = (
     "spectacle",
 )
 OPTIONAL_PLUGIN_PREFIXES = (
-    "usr/lib/qt6/plugins/",
     "usr/lib/kf6/kpackagehandlers/",
     "usr/lib/python",
+    "usr/lib/qt6/plugins/crypto/",
+    "usr/lib/qt6/plugins/imageformats/",
+    "usr/lib/qt6/plugins/kf6/kfilemetadata/",
+    "usr/lib/qt6/plugins/kf6/kio/kio_ghelp.so",
+    "usr/lib/qt6/plugins/kf6/kio/kio_help.so",
+    "usr/lib/qt6/plugins/kf6/sonnet/",
+    "usr/lib/qt6/plugins/kf6/thumbcreator/",
+    "usr/lib/qt6/plugins/plasma/network/vpn/",
+    "usr/lib/qt6/plugins/plasma5support/geolocationprovider/",
+)
+REQUIRED_PLUGIN_PATHS = (
+    "usr/lib/qt6/plugins/okular_generators/okularGenerator_poppler.so",
+    "usr/lib/qt6/plugins/kf6/parts/",
+    "opt/chengyu-desktop/lib/",
 )
 OPTIONAL_SONAME_PROVIDERS = {
     "libKF6DocTools.so": ("kdoctools",),
@@ -69,14 +84,26 @@ RUNTIME_BACKPORT_ELF_PREFIXES = (
 
 
 @dataclass
+class InstalledPackage:
+    name: str
+    version: str
+    provides: list[str] = field(default_factory=list)
+    replaces: list[str] = field(default_factory=list)
+    conflicts: list[str] = field(default_factory=list)
+
+
+@dataclass
 class PackageArchive:
     path: Path
     root: Path
     pkgname: str
     pkgver: str
+    arch: str
     depends: list[str]
     optdepends: dict[str, list[str]]
     provides: list[str]
+    replaces: list[str] = field(default_factory=list)
+    conflicts: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
 
 
@@ -95,9 +122,12 @@ def parse_pkginfo(text):
     return {
         "pkgname": fields["pkgname"][0],
         "pkgver": fields["pkgver"][0],
+        "arch": fields["arch"][0] if fields["arch"] else "",
         "depends": fields["depend"],
         "optdepends": dict(optdepends),
         "provides": fields["provides"],
+        "replaces": fields["replaces"],
+        "conflicts": fields["conflict"],
     }
 
 
@@ -127,16 +157,18 @@ def satisfied_by(requirement, providers):
     return False
 
 
-def load_installed_providers(pacman_local):
-    providers = defaultdict(list)
+def load_installed_packages(pacman_local):
+    installed = []
     if not pacman_local.is_dir():
-        return providers
-    for desc in pacman_local.glob("*/desc"):
+        return installed
+    for desc in sorted(pacman_local.glob("*/desc")):
         lines = desc.read_text(encoding="utf-8", errors="replace").splitlines()
         section = None
         name = None
         version = None
         pkg_provides = []
+        pkg_replaces = []
+        pkg_conflicts = []
         for line in lines:
             if line.startswith("%") and line.endswith("%"):
                 section = line
@@ -149,12 +181,55 @@ def load_installed_providers(pacman_local):
                 version = line
             elif section == "%PROVIDES%":
                 pkg_provides.append(line)
+            elif section == "%REPLACES%":
+                pkg_replaces.append(line)
+            elif section == "%CONFLICTS%":
+                pkg_conflicts.append(line)
         if name:
-            providers[name].append(version or "")
-        for item in pkg_provides:
+            installed.append(
+                InstalledPackage(
+                    name=name,
+                    version=version or "",
+                    provides=pkg_provides,
+                    replaces=pkg_replaces,
+                    conflicts=pkg_conflicts,
+                )
+            )
+    return installed
+
+
+def providers_from_installed(installed_packages):
+    providers = defaultdict(list)
+    for pkg in installed_packages:
+        providers[pkg.name].append(pkg.version)
+        for item in pkg.provides:
             prov_name, _, prov_ver = item.partition("=")
             providers[prov_name].append(prov_ver)
     return providers
+
+
+def package_matches_requirement(requirement, inst):
+    """Return True when an installed package name or virtual provide satisfies requirement."""
+    local_map = defaultdict(list)
+    local_map[inst.name].append(inst.version)
+    for item in inst.provides:
+        pname, _, pver = item.partition("=")
+        local_map[pname].append(pver)
+    return satisfied_by(requirement, local_map)
+
+
+def is_replaced_by_candidates(inst, candidate_packages):
+    for cand in candidate_packages:
+        if cand.pkgname == inst.name:
+            return True
+        for req in (*cand.replaces, *cand.conflicts):
+            if package_matches_requirement(req, inst):
+                return True
+    return False
+
+
+def load_installed_providers(pacman_local):
+    return providers_from_installed(load_installed_packages(pacman_local))
 
 
 def extract_package(archive_path, destination):
@@ -176,9 +251,12 @@ def extract_package(archive_path, destination):
         root=destination,
         pkgname=info["pkgname"],
         pkgver=info["pkgver"],
+        arch=info["arch"],
         depends=info["depends"],
         optdepends=info["optdepends"],
         provides=info["provides"],
+        replaces=info["replaces"],
+        conflicts=info["conflicts"],
         files=files,
     )
 
@@ -195,16 +273,61 @@ def matching_optional_providers(soname, pkg, installed_providers):
 
 
 def is_optional_plugin_path(rel_path):
+    if rel_path.startswith(REQUIRED_PLUGIN_PATHS):
+        return False
     return rel_path.startswith(OPTIONAL_PLUGIN_PREFIXES)
 
 
-def inspect_elf(pkg, rel_path, env, installed_providers):
+def read_verdefs(lib_path, env, cache, lock):
+    with lock:
+        cached = cache.get(lib_path)
+    if cached is not None:
+        return cached
+    out = subprocess.check_output(
+        ["readelf", "-V", "-W", str(lib_path)],
+        text=True,
+        env=env,
+        stderr=subprocess.DEVNULL,
+    )
+    defs = set()
+    in_verdef = False
+    for line in out.splitlines():
+        if line.startswith("Version definition section"):
+            in_verdef = True
+            continue
+        if line.startswith("Version ") and not line.startswith("Version definition section"):
+            in_verdef = False
+        if in_verdef:
+            match = re.search(r"\bName:\s+(\S+)", line)
+            if match:
+                defs.add(match.group(1))
+    with lock:
+        cache[lib_path] = defs
+    return defs
+
+
+def inspect_elf(pkg, rel_path, env, installed_providers, target_arch, verdef_cache, verdef_lock):
     path = pkg.root / rel_path
     if path.is_symlink() or not path.is_file():
         return None
     with path.open("rb") as handle:
         if handle.read(4) != b"\x7fELF":
             return None
+
+    arch_errors = []
+    header = subprocess.check_output(["readelf", "-h", str(path)], text=True, env=env)
+    class_match = re.search(r"^\s*Class:\s*(\S+)", header, re.M)
+    machine_match = re.search(r"^\s*Machine:\s*(.+?)\s*$", header, re.M)
+    elf_class = class_match.group(1) if class_match else ""
+    elf_machine = machine_match.group(1) if machine_match else ""
+    elf_bits = {"ELF64": "64", "ELF32": "32"}.get(elf_class, "")
+    if target_arch == "x86_64":
+        if pkg.arch == "any":
+            arch_errors.append(f"{pkg.pkgname}: {rel_path}: arch=any package must not contain ELF binary")
+        elif elf_class != "ELF64" or elf_machine != "Advanced Micro Devices X86-64":
+            arch_errors.append(
+                f"{pkg.pkgname}: {rel_path}: incompatible ELF ({elf_class or '?'} / {elf_machine or '?'}) for {target_arch}"
+            )
 
     notes = subprocess.check_output(["readelf", "-n", str(path)], text=True, env=env)
     isa_violations = re.findall(r"x86 ISA needed:.*x86-64-v[234]", notes)
@@ -232,24 +355,44 @@ def inspect_elf(pkg, rel_path, env, installed_providers):
     missing_required = []
     missing_optional = []
     soname_pin_errors = []
+    symbol_version_errors = []
     if needed:
         if pkg.pkgname == "chengyu-okular" and rel_path.endswith("okularGenerator_poppler.so"):
             for req_soname in needed:
                 match = re.fullmatch(r"(libpoppler\.so)\.(\d+)", req_soname)
                 if match:
-                    expected_prefix = f"{match.group(1)}={match.group(2)}"
-                    if not any(
-                        dep == expected_prefix or dep.startswith(f"{expected_prefix}-")
-                        for dep in pkg.depends
-                    ):
+                    if not elf_bits:
                         soname_pin_errors.append(
-                            f"{pkg.pkgname}: {rel_path} needs {req_soname} without {expected_prefix} in .PKGINFO depend"
+                            f"{pkg.pkgname}: {rel_path}: cannot determine ELF bitness for {req_soname} pin"
                         )
+                    else:
+                        expected_dep = f"{match.group(1)}={match.group(2)}-{elf_bits}"
+                        poppler_deps = [dep for dep in pkg.depends if dep.startswith(f"{match.group(1)}=")]
+                        if expected_dep not in poppler_deps or any(dep != expected_dep for dep in poppler_deps):
+                            soname_pin_errors.append(
+                                f"{pkg.pkgname}: {rel_path} needs {req_soname} ({elf_class}), requires exact {expected_dep} in .PKGINFO depend"
+                            )
         ldd = subprocess.run(["ldd", str(path)], text=True, capture_output=True, env=env)
         not_found = []
-        for line in (ldd.stdout + ldd.stderr).splitlines():
+        resolved = {}
+        for line in ldd.stdout.splitlines():
+            if "=>" not in line:
+                continue
+            left, right = line.split("=>", 1)
+            soname = left.strip()
+            right = right.strip()
+            if right.startswith("not found"):
+                not_found.append(soname)
+            else:
+                target = right.split(" (0x", 1)[0].strip()
+                if target:
+                    resolved[soname] = target
+        for line in (ldd.stdout + "\n" + ldd.stderr).splitlines():
             if "=> not found" in line:
                 not_found.append(line.strip().split()[0])
+            elif "version `" in line and "not found" in line:
+                symbol_version_errors.append(f"{pkg.pkgname}: {rel_path}: {line.strip()}")
+
         for soname in sorted(set(not_found)):
             providers = (
                 matching_optional_providers(soname, pkg, installed_providers)
@@ -272,12 +415,44 @@ def inspect_elf(pkg, rel_path, env, installed_providers):
                     "direct": soname in needed,
                 })
 
+        ver_out = subprocess.check_output(
+            ["readelf", "-V", "-W", str(path)],
+            text=True,
+            env=env,
+            stderr=subprocess.DEVNULL,
+        )
+        in_verneed = False
+        cur_file = None
+        seen_ver_errs = set(symbol_version_errors)
+        for line in ver_out.splitlines():
+            if line.startswith("Version needs section"):
+                in_verneed = True
+                continue
+            if line.startswith("Version ") and not line.startswith("Version needs section"):
+                in_verneed = False
+            if in_verneed:
+                fmatch = re.search(r"\bFile:\s+(\S+)", line)
+                if fmatch:
+                    cur_file = fmatch.group(1)
+                nmatch = re.search(r"\bName:\s+(\S+).*Flags:\s+([^\s]+)", line)
+                if nmatch and cur_file and cur_file in resolved:
+                    ver_name, flags = nmatch.group(1), nmatch.group(2)
+                    if "WEAK" not in flags.upper():
+                        defs = read_verdefs(resolved[cur_file], env, verdef_cache, verdef_lock)
+                        if ver_name not in defs:
+                            msg = f"{pkg.pkgname}: {rel_path}: {cur_file} ({resolved[cur_file]}) missing symbol version {ver_name}"
+                            if msg not in seen_ver_errs:
+                                seen_ver_errs.add(msg)
+                                symbol_version_errors.append(msg)
+
     return {
+        "arch_errors": arch_errors,
         "isa_violations": [f"{rel_path}: {item.strip()}" for item in isa_violations],
         "rpath_errors": [f"{rel_path}: {item}" for item in rpath_errors],
         "missing_required": missing_required,
         "missing_optional": missing_optional,
         "soname_pin_errors": soname_pin_errors,
+        "symbol_version_errors": symbol_version_errors,
     }
 
 
@@ -301,11 +476,14 @@ def check_packages(
     require_suite=False,
     pacman_local=Path("/var/lib/pacman/local"),
     extra_lib_dirs=(),
+    target_arch=None,
 ):
     if not archives:
         raise ValueError("no candidate package archives found")
+    if target_arch is None:
+        target_arch = platform.machine() or "x86_64"
 
-    installed_providers = load_installed_providers(pacman_local)
+    installed_packages = load_installed_packages(pacman_local)
     with tempfile.TemporaryDirectory(prefix="chengyu-depcheck-") as tmp:
         tmp_path = Path(tmp)
         packages = []
@@ -314,31 +492,37 @@ def check_packages(
 
         by_name = {}
         duplicate_packages = []
+        arch_errors = []
         for pkg in packages:
             if pkg.pkgname in by_name:
                 duplicate_packages.append(pkg.pkgname)
             by_name[pkg.pkgname] = pkg
+            if pkg.arch not in {target_arch, "any"}:
+                arch_errors.append(f"{pkg.pkgname}: unsupported package arch '{pkg.arch}' for {target_arch}")
 
-        # Build combined provider map (candidate suite + installed host packages).
-        combined_providers = defaultdict(list, installed_providers)
-        candidate_lib_dirs = list(extra_lib_dirs)
+        # Simulate post-transaction installed set: drop replaced/upgraded installed packages and their old provides.
+        surviving_installed = [
+            inst for inst in installed_packages if not is_replaced_by_candidates(inst, packages)
+        ]
+        installed_providers = providers_from_installed(surviving_installed)
+        combined_providers = defaultdict(list)
+        for name, vers in installed_providers.items():
+            combined_providers[name].extend(vers)
+
+        # Resolve shared libraries using actual startup search paths (/usr/lib), never globally injecting /opt/chengyu-desktop/lib.
+        candidate_lib_dirs = [str(d) for d in extra_lib_dirs]
         for pkg in packages:
             combined_providers[pkg.pkgname].append(pkg.pkgver)
             for prov in pkg.provides:
                 pname, _, pver = prov.partition("=")
                 combined_providers[pname].append(pver)
-            for subdir in ("usr/lib", "opt/chengyu-desktop/lib"):
-                candidate_dir = pkg.root / subdir
-                if candidate_dir.is_dir():
-                    candidate_lib_dirs.append(str(candidate_dir))
+            candidate_dir = pkg.root / "usr/lib"
+            if candidate_dir.is_dir():
+                candidate_lib_dirs.append(str(candidate_dir))
 
-        env = {**os.environ, "LC_ALL": "C"}
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LC_ALL": "C"}
         if candidate_lib_dirs:
-            existing_ld = os.environ.get("LD_LIBRARY_PATH", "")
-            ld_parts = list(candidate_lib_dirs)
-            if existing_ld:
-                ld_parts.append(existing_ld)
-            env["LD_LIBRARY_PATH"] = ":".join(ld_parts)
+            env["LD_LIBRARY_PATH"] = ":".join(candidate_lib_dirs)
 
         suite_errors = list(f"duplicate package in candidate set: {name}" for name in duplicate_packages)
         if lock_path is not None:
@@ -373,17 +557,27 @@ def check_packages(
         missing_required = []
         missing_optional = []
         soname_pin_errors = []
+        symbol_version_errors = []
+        verdef_cache = {}
+        verdef_lock = threading.Lock()
 
         jobs = [(pkg, rel) for pkg in packages for rel in pkg.files]
         with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
-            for result in pool.map(lambda item: inspect_elf(item[0], item[1], env, installed_providers), jobs):
+            for result in pool.map(
+                lambda item: inspect_elf(
+                    item[0], item[1], env, installed_providers, target_arch, verdef_cache, verdef_lock
+                ),
+                jobs,
+            ):
                 if result is None:
                     continue
+                arch_errors.extend(result["arch_errors"])
                 isa_errors.extend(result["isa_violations"])
                 rpath_errors.extend(result["rpath_errors"])
                 missing_required.extend(result["missing_required"])
                 missing_optional.extend(result["missing_optional"])
                 soname_pin_errors.extend(result["soname_pin_errors"])
+                symbol_version_errors.extend(result["symbol_version_errors"])
 
         # Also enforce file-ownership uniqueness across the candidate set.
         owners = {}
@@ -396,22 +590,26 @@ def check_packages(
 
         ok = not (
             suite_errors
+            or arch_errors
             or unsatisfied_depends
             or isa_errors
             or rpath_errors
             or missing_required
             or soname_pin_errors
+            or symbol_version_errors
             or file_conflicts
         )
         return {
             "ok": ok,
             "packages": {pkg.pkgname: pkg.pkgver for pkg in packages},
             "suite_errors": suite_errors,
+            "arch_errors": arch_errors,
             "unsatisfied_depends": unsatisfied_depends,
             "isa_errors": isa_errors,
             "rpath_errors": rpath_errors,
             "file_conflicts": file_conflicts,
             "soname_pin_errors": soname_pin_errors,
+            "symbol_version_errors": symbol_version_errors,
             "missing_required": missing_required,
             "missing_optional": missing_optional,
         }
@@ -433,6 +631,7 @@ def main():
     parser.add_argument("--lock", type=Path, help="packages.lock.json to validate suite coverage and versions")
     parser.add_argument("--require-suite", action="store_true", help="require all 13 suite packages")
     parser.add_argument("--pacman-local", type=Path, default=Path("/var/lib/pacman/local"))
+    parser.add_argument("--target-arch", default=None, help="expected target architecture (default: host uname -m)")
     parser.add_argument("--json", action="store_true", help="output JSON report")
     args = parser.parse_args()
 
@@ -445,6 +644,7 @@ def main():
         lock_path=lock_path,
         require_suite=args.require_suite,
         pacman_local=args.pacman_local,
+        target_arch=args.target_arch,
     )
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
@@ -455,6 +655,10 @@ def main():
         if report["suite_errors"]:
             print("Suite errors:")
             for err in report["suite_errors"]:
+                print(f"  ERROR: {err}")
+        if report["arch_errors"]:
+            print("Architecture errors:")
+            for err in report["arch_errors"]:
                 print(f"  ERROR: {err}")
         if report["unsatisfied_depends"]:
             print("Unsatisfied package depends:")
@@ -479,6 +683,10 @@ def main():
         if report["soname_pin_errors"]:
             print("Missing direct SONAME package pins:")
             for err in report["soname_pin_errors"]:
+                print(f"  ERROR: {err}")
+        if report["symbol_version_errors"]:
+            print("Missing ELF symbol versions:")
+            for err in report["symbol_version_errors"]:
                 print(f"  ERROR: {err}")
         if report["missing_optional"]:
             providers = sorted({p for item in report["missing_optional"] for p in item["optional_providers"]})

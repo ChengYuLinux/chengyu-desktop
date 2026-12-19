@@ -20,19 +20,21 @@ def load_module():
     return module
 
 
-def make_pkg(dest_dir, pkgname, pkgver, *, depends=(), optdepends=(), provides=(), files=None):
-    stage = dest_dir / f"stage-{pkgname}"
+def make_pkg(dest_dir, pkgname, pkgver, *, arch="x86_64", depends=(), optdepends=(), provides=(), replaces=(), conflicts=(), files=None):
+    stage = dest_dir / f"stage-{pkgname}-{pkgver}"
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True, exist_ok=True)
     pkginfo = [
         f"pkgname = {pkgname}",
         f"pkgver = {pkgver}",
-        "arch = x86_64",
+        f"arch = {arch}",
     ]
     pkginfo.extend(f"depend = {d}" for d in depends)
     pkginfo.extend(f"optdepend = {o}" for o in optdepends)
     pkginfo.extend(f"provides = {p}" for p in provides)
+    pkginfo.extend(f"replaces = {r}" for r in replaces)
+    pkginfo.extend(f"conflict = {c}" for c in conflicts)
     (stage / ".PKGINFO").write_text("\n".join(pkginfo) + "\n", encoding="utf-8")
 
     for rel, content in (files or {}).items():
@@ -43,7 +45,7 @@ def make_pkg(dest_dir, pkgname, pkgver, *, depends=(), optdepends=(), provides=(
         else:
             target.write_bytes(content)
 
-    archive = dest_dir / f"{pkgname}-{pkgver}-x86_64.pkg.tar.zst"
+    archive = dest_dir / f"{pkgname}-{pkgver}-{arch}.pkg.tar.zst"
     entries = sorted(p.relative_to(stage).as_posix() for p in stage.iterdir())
     subprocess.run(
         ["bsdtar", "-cf", str(archive), "--zstd", "-C", str(stage), *entries],
@@ -52,13 +54,16 @@ def make_pkg(dest_dir, pkgname, pkgver, *, depends=(), optdepends=(), provides=(
     return archive
 
 
-def write_installed_pkg(pacman_local, name, version, *, provides=()):
+def write_installed_pkg(pacman_local, name, version, *, arch="x86_64", provides=(), depends=()):
     pdir = pacman_local / f"{name}-{version}"
     pdir.mkdir(parents=True, exist_ok=True)
-    lines = ["%NAME%", name, "", "%VERSION%", version, ""]
+    lines = ["%NAME%", name, "", "%VERSION%", version, "", "%ARCH%", arch, ""]
+    if depends:
+        lines.extend(["%DEPENDS%", *depends, ""])
     if provides:
         lines.extend(["%PROVIDES%", *provides, ""])
     (pdir / "desc").write_text("\n".join(lines), encoding="utf-8")
+    (pdir / "files").write_text("%FILES%\n\n", encoding="utf-8")
 
 
 @unittest.skipUnless(
@@ -314,3 +319,267 @@ class CandidateDepsTest(unittest.TestCase):
             [pinned], pacman_local=self.pacman_local, extra_lib_dirs=[str(lib_dir)]
         )
         self.assertTrue(report_pinned["ok"], report_pinned)
+
+    def _run_cli(self, repo_dir, pacman_local=None):
+        cmd = [
+            "python3",
+            str(SCRIPT),
+            "--repo-dir",
+            str(repo_dir),
+            "--pacman-local",
+            str(pacman_local or self.pacman_local),
+            "--json",
+        ]
+        res = subprocess.run(cmd, text=True, capture_output=True)
+        return res.returncode, json.loads(res.stdout)
+
+    def test_rejects_same_soname_with_missing_symbol_version_cli(self):
+        v1_dir = self.build / "sym-v1"
+        v2_dir = self.build / "sym-v2"
+        v1_dir.mkdir()
+        v2_dir.mkdir()
+        v1_map = self.build / "v1.map"
+        v2_map = self.build / "v2.map"
+        v1_map.write_text("FOO_1.0 { global: sym1; local: *; };\n", encoding="utf-8")
+        v2_map.write_text("FOO_1.0 { global: sym1; };\nFOO_2.0 { global: sym2; } FOO_1.0;\n", encoding="utf-8")
+        lib1_c = self.build / "lib1.c"
+        lib2_c = self.build / "lib2.c"
+        lib1_c.write_text("int sym1(void) { return 1; }\n", encoding="utf-8")
+        lib2_c.write_text("int sym1(void) { return 1; }\nint sym2(void) { return 2; }\n", encoding="utf-8")
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,-soname,libver.so.1", f"-Wl,--version-script={v1_map}", str(lib1_c), "-o", str(v1_dir / "libver.so.1")],
+            check=True,
+        )
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,-soname,libver.so.1", f"-Wl,--version-script={v2_map}", str(lib2_c), "-o", str(v2_dir / "libver.so.1")],
+            check=True,
+        )
+        (v2_dir / "libver.so").symlink_to("libver.so.1")
+        app_bin = self.build / "ver-app"
+        app_c = self.build / "ver-app.c"
+        app_c.write_text("extern int sym2(void); int main(void) { return sym2() - 2; }\n", encoding="utf-8")
+        subprocess.run(["cc", "-march=x86-64", str(app_c), f"-L{v2_dir}", "-lver", "-o", str(app_bin)], check=True)
+
+        repo_dir = self.tmp / "repo-ver"
+        repo_dir.mkdir()
+        make_pkg(repo_dir, "chengyu-libver", "1.0-1", files={"usr/lib/libver.so.1": v1_dir / "libver.so.1"})
+        make_pkg(repo_dir, "chengyu-app", "1.0-1", depends=("chengyu-libver",), files={"usr/bin/ver-app": app_bin})
+
+        rc, data = self._run_cli(repo_dir)
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(data["ok"])
+        self.assertTrue(any("FOO_2.0" in err for err in data["symbol_version_errors"]), data)
+
+    def test_rejects_library_only_found_via_opt_chengyu_lib_cli(self):
+        lib_dir = self.build / "optlib"
+        lib_dir.mkdir()
+        opt_so = lib_dir / "libprivate.so.1"
+        self.compile_shared_lib("libprivate.so.1", opt_so)
+        (lib_dir / "libprivate.so").symlink_to("libprivate.so.1")
+        bin_file = self.build / "opt-consumer"
+        self.compile_elf_needing(bin_file, lib_dir, "private", shared=False)
+
+        repo_dir = self.tmp / "repo-optlib"
+        repo_dir.mkdir()
+        make_pkg(
+            repo_dir,
+            "chengyu-desktop",
+            "1.2.7-1",
+            files={
+                "opt/chengyu-desktop/lib/libprivate.so.1": opt_so,
+                "opt/chengyu-desktop/bin/opt-consumer": bin_file,
+            },
+        )
+        rc, data = self._run_cli(repo_dir)
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["missing_required"][0]["soname"], "libprivate.so.1")
+
+    def test_drops_replaced_package_old_provides_cli(self):
+        write_installed_pkg(
+            self.pacman_local,
+            "chengyu-provider",
+            "1.0-1",
+            provides=("liboldprov.so=1-64", "legacy-cap=1"),
+        )
+        write_installed_pkg(
+            self.pacman_local,
+            "legacy-conflicted",
+            "1.0-1",
+            provides=("gone-virt=1",),
+        )
+        repo_dir = self.tmp / "repo-replaces"
+        repo_dir.mkdir()
+        # Upgraded package drops liboldprov.so; replacer conflicts with legacy-conflicted so gone-virt is dropped.
+        make_pkg(repo_dir, "chengyu-provider", "2.0-1", provides=("libnewprov.so=2-64",))
+        make_pkg(repo_dir, "chengyu-replacer", "1.0-1", conflicts=("legacy-conflicted",))
+        make_pkg(repo_dir, "chengyu-consumer-a", "1.0-1", depends=("liboldprov.so=1-64",))
+        make_pkg(repo_dir, "chengyu-consumer-b", "1.0-1", depends=("gone-virt",))
+
+        rc, data = self._run_cli(repo_dir)
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(data["ok"])
+        unsat = {(item["package"], item["depend"]) for item in data["unsatisfied_depends"]}
+        self.assertIn(("chengyu-consumer-a", "liboldprov.so=1-64"), unsat)
+        self.assertIn(("chengyu-consumer-b", "gone-virt"), unsat)
+
+    def test_rejects_aarch64_package_under_x86_64_cli(self):
+        repo_dir = self.tmp / "repo-arch"
+        repo_dir.mkdir()
+        make_pkg(repo_dir, "chengyu-foreign", "1.0-1", arch="aarch64", files={"usr/share/doc/foreign": b"hi"})
+        rc, data = self._run_cli(repo_dir)
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(data["ok"])
+        self.assertTrue(any("aarch64" in err for err in data["arch_errors"]), data)
+
+    def test_rejects_wrong_bitness_32bit_poppler_pin_for_elf64_cli(self):
+        lib_dir = self.build / "libs-pop32"
+        lib_dir.mkdir()
+        pop_so = lib_dir / "libpoppler.so.167"
+        self.compile_shared_lib("libpoppler.so.167", pop_so)
+        (lib_dir / "libpoppler.so").symlink_to("libpoppler.so.167")
+        gen_so = self.build / "okularGenerator_poppler_32.so"
+        self.compile_elf_needing(gen_so, lib_dir, "poppler", shared=True)
+
+        write_installed_pkg(self.pacman_local, "poppler", "26.12.0-1.1", provides=("libpoppler.so=167-32", "libpoppler.so=167-64"))
+        write_installed_pkg(self.pacman_local, "poppler-qt6", "26.12.0-1.1")
+        repo_dir = self.tmp / "repo-pop32"
+        repo_dir.mkdir()
+        make_pkg(
+            repo_dir,
+            "chengyu-okular",
+            "26.08.3-4",
+            depends=("poppler-qt6", "libpoppler.so=167-32"),
+            files={
+                "usr/lib/libpoppler.so.167": pop_so,
+                "usr/lib/qt6/plugins/okular_generators/okularGenerator_poppler.so": gen_so,
+            },
+        )
+        rc, data = self._run_cli(repo_dir)
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(data["ok"])
+        self.assertTrue(any("167-64" in err for err in data["soname_pin_errors"]), data)
+
+    def test_rejects_missing_direct_dep_on_primary_pdf_generator_cli(self):
+        lib_dir = self.build / "libs-pdfgen"
+        lib_dir.mkdir()
+        # Even if a missing lib matches OPTIONAL_SONAME_PROVIDERS and optdepends, primary PDF generator MUST fail as required!
+        opt_so = lib_dir / "libbotan-3.so.14"
+        self.compile_shared_lib("libbotan-3.so.14", opt_so)
+        (lib_dir / "libbotan-3.so").symlink_to("libbotan-3.so.14")
+        gen_so = self.build / "okularGenerator_poppler_req.so"
+        self.compile_elf_needing(gen_so, lib_dir, "botan-3", shared=True)
+
+        write_installed_pkg(self.pacman_local, "poppler-qt6", "26.12.0-1.1")
+        repo_dir = self.tmp / "repo-pdfgen"
+        repo_dir.mkdir()
+        make_pkg(
+            repo_dir,
+            "chengyu-okular",
+            "26.08.3-4",
+            depends=("poppler-qt6",),
+            optdepends=("botan: optional crypto",),
+            files={"usr/lib/qt6/plugins/okular_generators/okularGenerator_poppler.so": gen_so},
+        )
+        rc, data = self._run_cli(repo_dir)
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["missing_optional"], [])
+        self.assertEqual(data["missing_required"][0]["soname"], "libbotan-3.so.14")
+
+    @unittest.skipUnless(shutil.which("pacman") and shutil.which("vercmp"), "requires pacman and vercmp")
+    def test_pacman_minimal_upgrade_preserves_newer_custom_systemmonitor(self):
+        # Build minimal synthetic archives mirroring v1.2.7 upgrade + older reusable systemmonitor 6.8.3-3.
+        pkg_dir = self.tmp / "tx-pkgs"
+        pkg_dir.mkdir()
+        p_desktop = make_pkg(pkg_dir, "chengyu-desktop", "1.2.7-1")
+        p_runtime = make_pkg(pkg_dir, "chengyu-runtime", "6.8.3-33", depends=("chengyu-desktop=1.2.7-1",))
+        p_okular = make_pkg(pkg_dir, "chengyu-okular", "26.08.3-4", depends=("chengyu-runtime=6.8.3",))
+        p_sysmon_old = make_pkg(pkg_dir, "chengyu-plasma-systemmonitor", "6.8.3-3", depends=("chengyu-runtime=6.8.3",))
+        p_suite = make_pkg(
+            pkg_dir,
+            "chengyu-suite",
+            "1.2.7-1",
+            arch="any",
+            depends=(
+                "chengyu-desktop=1.2.7-1",
+                "chengyu-runtime=6.8.3-33",
+                "chengyu-okular>=26.08.3-4",
+                "chengyu-plasma-systemmonitor>=6.8.3-3",
+            ),
+        )
+
+        pconf = self.tmp / "pacman.conf"
+        pconf.write_text("[options]\nArchitecture = x86_64\nSigLevel = Never\n", encoding="utf-8")
+
+        def run_tx(db_path, archives):
+            return subprocess.run(
+                [
+                    "pacman",
+                    "--config",
+                    str(pconf),
+                    "--dbpath",
+                    str(db_path),
+                    "-U",
+                    "--noconfirm",
+                    "--print",
+                    "--print-format",
+                    "%n %v",
+                    *(str(a) for a in archives),
+                ],
+                text=True,
+                capture_output=True,
+            )
+
+        # 1. Host DB without chengyu-suite, with custom chengyu-plasma-systemmonitor 6.8.3-4:
+        db_no_suite = self.tmp / "db-no-suite"
+        local_no_suite = db_no_suite / "local"
+        local_no_suite.mkdir(parents=True)
+        (local_no_suite / "ALPM_DB_VERSION").write_text("9\n", encoding="utf-8")
+        write_installed_pkg(local_no_suite, "chengyu-desktop", "1.2.6-1")
+        write_installed_pkg(local_no_suite, "chengyu-runtime", "6.8.3-32", depends=("chengyu-desktop=1.2.6-1",))
+        write_installed_pkg(local_no_suite, "chengyu-okular", "26.08.3-3", depends=("chengyu-runtime=6.8.3",))
+        write_installed_pkg(local_no_suite, "chengyu-plasma-systemmonitor", "6.8.3-4", depends=("chengyu-runtime=6.8.3",))
+
+        # 3-pkg minimal upgrade preserves 6.8.3-4 (not in transaction output).
+        res_3pkg = run_tx(db_no_suite, [p_desktop, p_runtime, p_okular])
+        self.assertEqual(res_3pkg.returncode, 0, res_3pkg.stderr)
+        self.assertNotIn("chengyu-plasma-systemmonitor", res_3pkg.stdout)
+
+        # Passing full set including chengyu-plasma-systemmonitor 6.8.3-3 triggers downgrade target 6.8.3-3!
+        res_full_host = run_tx(db_no_suite, [p_desktop, p_runtime, p_okular, p_sysmon_old])
+        self.assertEqual(res_full_host.returncode, 0, res_full_host.stderr)
+        self.assertIn("chengyu-plasma-systemmonitor 6.8.3-3", res_full_host.stdout)
+
+        # 2. Host DB WITH old chengyu-suite 1.2.6-1 and custom systemmonitor 6.8.3-4:
+        db_with_suite = self.tmp / "db-with-suite"
+        shutil.copytree(db_no_suite, db_with_suite)
+        write_installed_pkg(
+            db_with_suite / "local",
+            "chengyu-suite",
+            "1.2.6-1",
+            arch="any",
+            depends=(
+                "chengyu-desktop=1.2.6-1",
+                "chengyu-runtime=6.8.3-32",
+                "chengyu-okular>=26.08.3-3",
+                "chengyu-plasma-systemmonitor>=6.8.3-3",
+            ),
+        )
+        # 3-pkg alone must fail when old chengyu-suite is installed.
+        res_missing_suite = run_tx(db_with_suite, [p_desktop, p_runtime, p_okular])
+        self.assertNotEqual(res_missing_suite.returncode, 0)
+
+        # 4-pkg (+ chengyu-suite 1.2.7-1) succeeds and still preserves custom systemmonitor 6.8.3-4!
+        res_4pkg = run_tx(db_with_suite, [p_desktop, p_runtime, p_okular, p_suite])
+        self.assertEqual(res_4pkg.returncode, 0, res_4pkg.stderr)
+        self.assertIn("chengyu-suite 1.2.7-1", res_4pkg.stdout)
+        self.assertNotIn("chengyu-plasma-systemmonitor", res_4pkg.stdout)
+
+        # 3. Clean fresh install DB accepts full suite cleanly.
+        db_clean = self.tmp / "db-clean"
+        (db_clean / "local").mkdir(parents=True)
+        (db_clean / "local/ALPM_DB_VERSION").write_text("9\n", encoding="utf-8")
+        res_fresh = run_tx(db_clean, [p_desktop, p_runtime, p_okular, p_sysmon_old, p_suite])
+        self.assertEqual(res_fresh.returncode, 0, res_fresh.stderr)
+        self.assertIn("chengyu-plasma-systemmonitor 6.8.3-3", res_fresh.stdout)

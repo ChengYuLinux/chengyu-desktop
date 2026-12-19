@@ -26,7 +26,7 @@ pacman 在同一次事务中用等价的包版本替换被套件接管的发行�
 
 ## 升级已有套件
 
-已启用 `[chengyu]` 仓库的用户执行 `sudo pacman -Syu`。手动升级时，请按[安装指南](../../../docs/install.md#升级已有套件)验证签名并成对升级桌面与运行库。若已安装 `chengyu-suite`，将经过独立签名验证的 `chengyu-suite-1.2.7-1-any.pkg.tar.zst` 加入同一笔事务。
+已启用 `[chengyu]` 仓库的用户执行 `sudo pacman -Syu`。手动升级请区分全新安装与保版最小升级：若直接传入全部 `./chengyu-*.pkg.tar.zst`，pacman 会将本机较新或定制包（如 `chengyu-plasma-systemmonitor 6.8.3-4`）降级为套件锁定版；保版最小升级时仅按[安装指南](../../../docs/install.md#升级已有套件保版最小升级)验证并成对传入本轮变更包（`chengyu-desktop 1.2.7-1`、`chengyu-runtime 6.8.3-33`、`chengyu-okular 26.08.3-4`），若已安装 `chengyu-suite` 必须将经过独立签名验证的 `chengyu-suite-1.2.7-1-any.pkg.tar.zst` 加入同一笔事务。
 
 ## 重新打包
 
