@@ -115,6 +115,49 @@ class InkIconThemeTest(unittest.TestCase):
             self.assertFalse(fallback.is_symlink())
             self.assertEqual(fallback.read_bytes(), (share / "icons/chengyu-ink/16x16/apps/chengyu-launcher-symbolic.svg").read_bytes())
 
+    def test_window_control_symbols_survive_gtk_symbolic_recolor(self):
+        try:
+            import gi
+            gi.require_version("Gdk", "3.0")
+            gi.require_version("Gtk", "3.0")
+            from gi.repository import Gdk, Gtk
+        except (ImportError, ValueError):
+            self.skipTest("requires Gtk 3")
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory)
+            subprocess.run(["python3", ROOT / "scripts/install-ink-icons.py", prefix], check=True)
+            theme = Gtk.IconTheme.new()
+            theme.prepend_search_path(str(prefix / "share/icons"))
+            theme.set_custom_theme("chengyu-ink")
+            foreground = Gdk.RGBA()
+            foreground.parse("#161616")
+            for name in ("window-minimize-symbolic", "window-maximize-symbolic",
+                         "window-restore-symbolic", "window-close-symbolic"):
+                with self.subTest(name=name):
+                    info = theme.lookup_icon(name, 16, Gtk.IconLookupFlags.FORCE_SYMBOLIC)
+                    self.assertIsNotNone(info)
+                    self.assertIn(f"{prefix}/share/icons/chengyu-ink/", info.get_filename())
+                    pixbuf, _was_symbolic = info.load_symbolic(foreground, None, None, None)
+                    raw = bytes(pixbuf.get_pixels())
+                    channels = pixbuf.get_n_channels()
+                    stride = pixbuf.get_rowstride()
+                    opaque = 0
+                    for y in range(pixbuf.get_height()):
+                        for x in range(pixbuf.get_width()):
+                            if raw[y * stride + x * channels + 3] > 40:
+                                opaque += 1
+                    self.assertGreaterEqual(opaque, 8)
+            icons = prefix / "share/icons/chengyu-ink/16x16/actions"
+            minimize = (icons / "window-minimize-symbolic.svg").read_text()
+            self.assertIn('fill="currentColor"', minimize)
+            self.assertNotIn('fill="none"', minimize)
+            # Shared action glyphs keep the ink stroke. Only the overlay names change.
+            self.assertIn('fill="none"', (icons / "dialog-close.svg").read_text())
+            self.assertIn('fill="none"', (icons / "list-remove-symbolic.svg").read_text())
+            dark = (prefix / "share/icons/chengyu-ink-dark/16x16/actions/window-close-symbolic.svg").read_text()
+            self.assertIn('fill="currentColor"', dark)
+            self.assertIn(".ColorScheme-Text { color: #f1e8d8; }", dark)
+
     @unittest.skipUnless(shutil.which("kreadconfig6") and shutil.which("kwriteconfig6"), "requires KDE configuration tools")
     def test_migrates_only_the_old_chengyu_cached_icon_default(self):
         with tempfile.TemporaryDirectory() as directory:
