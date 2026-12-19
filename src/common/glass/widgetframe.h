@@ -123,7 +123,7 @@ inline void drawGlassControl(QPainter &painter,
     painter.restore();
 }
 
-inline void drawPopupSurface(QPainter &painter, const QRect &rect, const QColor &surface)
+inline void drawPopupSurface(QPainter &painter, const QRect &rect, const QColor &surface, const QPointF &origin = QPointF())
 {
     const auto shape = glassPopupOutline(rect);
     const qreal inset = 0.5 / painter.device()->devicePixelRatioF();
@@ -131,6 +131,9 @@ inline void drawPopupSurface(QPainter &painter, const QRect &rect, const QColor 
 
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
+    // Child surfaces of a translucent popup are cleared before they paint.
+    // Replay the same window outline in the child's coordinates.
+    painter.translate(-origin);
     painter.fillPath(shape, surface);
     painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
     painter.strokePath(outline, QPen(surfaceEdge(surface), 0));

@@ -39,4 +39,21 @@ if(BUILD_TESTING)
     target_link_libraries(chengyu-sidebar-test PRIVATE Qt6::Widgets KF6::ConfigCore)
     add_dependencies(chengyu-sidebar-test chengyuappearance)
     add_test(NAME chengyu-sidebar COMMAND chengyu-sidebar-test "$<TARGET_FILE:chengyuappearance>")
+
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(chengyu-popup-overlap-test autotests/popupoverlap.cpp)
+    target_link_libraries(chengyu-popup-overlap-test PRIVATE Qt6::Widgets Qt6::Test)
+    add_dependencies(chengyu-popup-overlap-test chengyuappearance)
+    set(popup_themes chengyu-light-glass chengyu-dark-glass chengyu-light chengyu-dark)
+    set(popup_scales 1 1.5 2)
+    foreach(popup_theme IN LISTS popup_themes)
+        foreach(popup_scale IN LISTS popup_scales)
+            set(popup_test_name "chengyu-popup-${popup_theme}-${popup_scale}")
+            add_test(NAME ${popup_test_name}
+                COMMAND chengyu-popup-overlap-test "$<TARGET_FILE:chengyuappearance>" "${popup_theme}"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/../../../defaults/appearance/glass.ini")
+            set_tests_properties(${popup_test_name} PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_ENABLE_HIGHDPI_SCALING=0;QT_SCALE_FACTOR=${popup_scale}")
+        endforeach()
+    endforeach()
 endif()
