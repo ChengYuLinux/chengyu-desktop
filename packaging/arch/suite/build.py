@@ -300,14 +300,26 @@ def main():
     parser.add_argument("--apps", type=Path, required=True, help="ChengYuLinux source checkouts for the staged builds")
     parser.add_argument("--output", type=Path, required=True, help="directory for the package files and build logs")
     parser.add_argument("--source-cache", type=Path, help="cache for locked source archives (default: INPUTS/sources)")
+    parser.add_argument(
+        "--only",
+        action="append",
+        help="build only named targets ('runtime' or an application name from packages.lock.json)",
+    )
     args = parser.parse_args()
     lock = json.loads(LOCK.read_text())
+    valid_targets = {"runtime", *lock["applications"]}
+    selected = set(args.only) if args.only else valid_targets
+    unknown_targets = selected - valid_targets
+    if unknown_targets:
+        parser.error(f"unknown --only target(s): {', '.join(sorted(unknown_targets))}")
+    selected_apps = [app for app in lock["applications"] if app in selected]
     inputs, stages, output = (path.resolve() for path in (args.inputs, args.stages, args.output))
     source_cache = args.source_cache.resolve() if args.source_cache else inputs / "sources"
     output.mkdir(parents=True, exist_ok=True)
     claims = {}
     planned = []
-    for app, record in lock["applications"].items():
+    for app in selected_apps:
+        record = lock["applications"][app]
         checkout = args.apps / ("chengyu-" + app)
         commit = subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip()
         if commit != record["commit"] or subprocess.check_output(["git", "-C", str(checkout), "status", "--porcelain"], text=True):
@@ -321,13 +333,14 @@ def main():
             line.upper() for line in (ARCH_KEYRING / "archlinux-revoked").read_text().splitlines()
             if re.fullmatch(r"[a-fA-F0-9]{8,64}", line)
         ]
-        backports = lock.get("runtime_backports")
+        backports = lock.get("runtime_backports") if "runtime" in selected else None
         external_records = backports["external_inputs"] if backports else []
-        records = lock["runtime"] + list(lock["applications"].values()) + external_records
+        app_records = [lock["applications"][app] for app in selected_apps]
+        records = lock["runtime"] + app_records + external_records
         with ThreadPoolExecutor(max_workers=6) as pool:
             components = list(pool.map(lambda record: read_component(inputs, record, keyring, revoked), records))
         n_runtime = len(lock["runtime"])
-        n_bundled = n_runtime + len(lock["applications"])
+        n_bundled = n_runtime + len(app_records)
         runtime = components[:n_runtime]
         external = components[n_bundled:]
         for component in runtime:
@@ -335,31 +348,32 @@ def main():
                 if name in claims:
                     raise ValueError(f"{name}: claimed by {claims[name]} and {component.origin['name']}")
                 claims[name] = component.origin["name"]
-        runtime_release = f'{lock["runtime_version"]}-{lock["runtime_pkgrel"]}'
-        runtime_stage = None
-        runtime_excluded = set()
-        runtime_requires = [lock["desktop"]]
-        if backports:
-            external_versions = {item.origin["name"]: [item.origin["version"]] for item in external}
-            if external_versions.keys() & {item.origin["name"] for item in components[:n_bundled]}:
-                raise ValueError("external runtime inputs must be unbundled Arch packages")
-            for requirement in backports["depends"]:
-                if not satisfied_by(requirement, external_versions):
-                    raise ValueError(f"no locked external runtime input satisfies {requirement}")
-            runtime_stage, installed, runtime_excluded = stage_runtime_backports(
-                backports, source_cache, work, claims, external,
-            )
-            for path in runtime_excluded:
-                del claims[path]
-            claims.update(dict.fromkeys(installed, "chengyu-runtime"))
-            runtime_requires.extend(backports["depends"])
-            dropped_dependencies = {record["name"]: set(record.get("drop_depends", [])) for record in backports["components"]}
-            for component in runtime:
-                dropped = dropped_dependencies.get(component.origin["name"], set())
-                component.metadata["depend"] = [
-                    requirement for requirement in component.metadata["depend"] if dependency_name(requirement) not in dropped
-                ]
-        planned.append(("chengyu-runtime", runtime_release, runtime, runtime_stage, runtime_excluded, runtime_requires))
+        if "runtime" in selected:
+            runtime_release = f'{lock["runtime_version"]}-{lock["runtime_pkgrel"]}'
+            runtime_stage = None
+            runtime_excluded = set()
+            runtime_requires = [lock["desktop"]]
+            if backports:
+                external_versions = {item.origin["name"]: [item.origin["version"]] for item in external}
+                if external_versions.keys() & {item.origin["name"] for item in components[:n_bundled]}:
+                    raise ValueError("external runtime inputs must be unbundled Arch packages")
+                for requirement in backports["depends"]:
+                    if not satisfied_by(requirement, external_versions):
+                        raise ValueError(f"no locked external runtime input satisfies {requirement}")
+                runtime_stage, installed, runtime_excluded = stage_runtime_backports(
+                    backports, source_cache, work, claims, external,
+                )
+                for path in runtime_excluded:
+                    del claims[path]
+                claims.update(dict.fromkeys(installed, "chengyu-runtime"))
+                runtime_requires.extend(backports["depends"])
+                dropped_dependencies = {record["name"]: set(record.get("drop_depends", [])) for record in backports["components"]}
+                for component in runtime:
+                    dropped = dropped_dependencies.get(component.origin["name"], set())
+                    component.metadata["depend"] = [
+                        requirement for requirement in component.metadata["depend"] if dependency_name(requirement) not in dropped
+                    ]
+            planned.append(("chengyu-runtime", runtime_release, runtime, runtime_stage, runtime_excluded, runtime_requires))
         for component in components[n_runtime:n_bundled]:
             app = component.origin["name"]
             stage = work / ("stage-" + app)
@@ -378,8 +392,8 @@ def main():
                 claims[name] = app
             upstream_version = component.origin["version"].rsplit("-", 1)[0]
             package_version = f"{upstream_version}-{component.origin['pkgrel']}"
-            planned.append(("chengyu-" + app, package_version, [component], stage, excluded,
-                            ["chengyu-runtime=" + lock["runtime_version"]]))
+            app_requires = ["chengyu-runtime=" + lock["runtime_version"], *component.origin.get("extra_depends", ())]
+            planned.append(("chengyu-" + app, package_version, [component], stage, excluded, app_requires))
 
         for component in external:
             conflicts = component.files & claims.keys()
