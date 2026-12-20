@@ -22,9 +22,9 @@ pacman -Q qt6-base qt6-declarative qt6-wayland
 
 ## 下载并核对发布包
 
-以下步骤用于下载完整套件。已有澄屿套件的用户可按[升级步骤](#升级已有套件)选择仓库升级或手动升级。
+以下步骤用于下载完整套件。已有澄屿套件的用户可按[升级步骤](#升级已有套件保版最小升级)选择仓库升级或手动升级。
 
-1. 打开稳定版 Release 的 **Assets**。将桌面、运行库、九款应用、可选的 `fcitx5-chengyu-xcb` 及各自的 `.sig` 下载到空目录。再下载 `SHA256SUMS`、`SHA256SUMS.sig`、`SOURCE-COMMIT`、`SOURCE-COMMIT.sig` 和 `chengyu-release.asc`。校验完整清单时也需要可选包及其签名。页面的 **Source code** 压缩包用于查看源码。
+1. 打开稳定版 Release 的 **Assets**。将 12 个核心 `chengyu-*` 包（桌面、运行库、九款应用和 `chengyu-suite` 元包）及其 `.sig` 下载到空目录；若需要第 13 个可选包 `fcitx5-chengyu-xcb` 及其 `.sig` 也一并下载。再下载 `SHA256SUMS`、`SHA256SUMS.sig`、`SOURCE-COMMIT`、`SOURCE-COMMIT.sig` 和 `chengyu-release.asc`。页面的 **Source code** 压缩包用于查看源码。
 2. 命令行用户也可以使用 GitHub CLI，把这些文件下载到新目录。若下载较旧版本，在 `release download` 后加上相应标签，例如 `v1.0.1`。
 
 ```bash
@@ -36,7 +36,7 @@ gh release download --repo ChengYuLinux/chengyu-desktop \
   --pattern SOURCE-COMMIT --pattern SOURCE-COMMIT.sig --pattern chengyu-release.asc
 ```
 
-在下载目录中运行哈希校验。所有包和签名应显示 `OK`。
+下载全部 13 包（含 `fcitx5-chengyu-xcb`）时，可在下载目录中运行 `sha256sum -c SHA256SUMS` 校验完整清单；仅单独下载 12 个核心 `chengyu-*` 包时，直接按下方[首次安装](#首次安装全新环境)命令校验清单签名、来源与选中包，无需补下可选项。
 
 ```bash
 sha256sum -c SHA256SUMS
@@ -59,15 +59,30 @@ sudo pacman-key --add ./chengyu-release.asc &&
   sudo pacman-key --lsign-key 6AB7BB655F508437C068AF7E992F7F2CBA940AD8
 ```
 
-信任发行密钥后，在下载目录中验证签名并安装套件。`./chengyu-*.pkg.tar.zst` 会选中桌面、运行库、九款应用和 `chengyu-suite` 元包共 12 个包；若目录中一并下载了第 13 个可选包 `fcitx5-chengyu-xcb-*.pkg.tar.zst`，下列命令也会校验其 `.sig` 并在同一笔事务中安装。[独立桌面包说明](../packaging/arch/README.md)列出了使用系统提供的依赖时的安装方法。
+信任发行密钥后，在下载目录中先核验 `SHA256SUMS.sig` 与 `SOURCE-COMMIT.sig`，再确认选中的 12 个核心包（或全量 13 包）及其 `.sig` 完整、唯一匹配 `SHA256SUMS` 且未被篡改或缺失，最后验签并安装。[独立桌面包说明](../packaging/arch/README.md)列出了使用系统提供的依赖时的安装方法。
 
 ```bash
 (
+  shopt -s nullglob
   sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
-  sha256sum -c SHA256SUMS || exit 1
-  packages=(./chengyu-*.pkg.tar.zst)
-  if compgen -G './fcitx5-chengyu-xcb-*.pkg.tar.zst' >/dev/null; then
-    packages+=(./fcitx5-chengyu-xcb-*.pkg.tar.zst)
+  sudo pacman-key --verify SOURCE-COMMIT.sig SOURCE-COMMIT || exit 1
+  core=(./chengyu-*.pkg.tar.zst)
+  optional=(./fcitx5-chengyu-xcb-*.pkg.tar.zst)
+  [[ ${#core[@]} -eq 12 && ${#optional[@]} -le 1 ]] || exit 1
+  packages=("${core[@]}" "${optional[@]}")
+  manifest_names=$(awk '{print $2}' SHA256SUMS) || exit 1
+  for package in "${packages[@]}"; do
+    base=${package#./}
+    for obj in "$base" "$base.sig"; do
+      [[ -f ./$obj ]] || exit 1
+      [[ $(grep -Fxc -- "$obj" <<<"$manifest_names") -eq 1 ]] || exit 1
+      awk -v f="$obj" '$2 == f' SHA256SUMS | sha256sum -c - || exit 1
+    done
+  done
+  if [[ ${#optional[@]} -eq 0 ]]; then
+    grep -vE '^[0-9a-f]{64}[[:space:]]+\*?fcitx5-chengyu-xcb-.*\.pkg\.tar\.zst(\.sig)?$' SHA256SUMS | sha256sum -c - || exit 1
+  else
+    sha256sum -c SHA256SUMS || exit 1
   fi
   for package in "${packages[@]}"; do
     sudo pacman-key --verify "$package.sig" "$package" || exit 1

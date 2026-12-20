@@ -22,9 +22,9 @@ Select the Chengyu Desktop Wayland session from a display manager that supports 
 
 ## Download and verify the release
 
-These steps download the complete suite. For an existing Chengyu suite, follow the [upgrade instructions](#upgrade-an-existing-suite) to choose a repository or manual upgrade.
+These steps download the suite. For an existing Chengyu suite, follow the [upgrade instructions](#upgrade-an-existing-suite-minimal-preserve-versions) to choose a repository or manual upgrade.
 
-In the release's **Assets** section, download the desktop, runtime, nine app packages, and the optional `fcitx5-chengyu-xcb` package with their corresponding `.sig` files. Also download `SHA256SUMS`, `SHA256SUMS.sig`, `SOURCE-COMMIT`, `SOURCE-COMMIT.sig`, and `chengyu-release.asc` into the same empty directory. Checking the complete manifest requires the optional package and its signature. The **Source code** archives are for browsing or building the source.
+In the release's **Assets** section, download the 12 core `chengyu-*` packages (desktop, runtime, 9 apps, and the `chengyu-suite` metapackage) with their corresponding `.sig` files, plus the optional 13th package `fcitx5-chengyu-xcb` and its `.sig` if needed. Also download `SHA256SUMS`, `SHA256SUMS.sig`, `SOURCE-COMMIT`, `SOURCE-COMMIT.sig`, and `chengyu-release.asc` into the same empty directory. The **Source code** archives are for browsing or building the source.
 
 If you have GitHub CLI, you can download the same assets this way. To select an older release, pass its tag after `release download`.
 
@@ -38,7 +38,7 @@ gh release download --repo ChengYuLinux/chengyu-desktop \
 sha256sum -c SHA256SUMS
 ```
 
-If you downloaded the files through the browser, run `sha256sum -c SHA256SUMS` in the download directory. Every package and signature should report `OK`.
+If you downloaded all 13 packages (including `fcitx5-chengyu-xcb`), run `sha256sum -c SHA256SUMS` in the download directory so every package and signature reports `OK`. If you downloaded only the 12 core `chengyu-*` packages, use the manifest-and-signature verification command in [First install](#first-install-clean-system) directly so the omitted optional package does not cause a false failure while every selected package and signature is strictly checked.
 
 ## First install (clean system)
 
@@ -57,15 +57,30 @@ sudo pacman-key --add ./chengyu-release.asc &&
   sudo pacman-key --lsign-key 6AB7BB655F508437C068AF7E992F7F2CBA940AD8
 ```
 
-After trusting the release key, verify the signatures and install the suite from your download directory. The `./chengyu-*.pkg.tar.zst` glob selects all 12 core packages (desktop, runtime, 9 apps, and the `chengyu-suite` metapackage); if the optional 13th package `fcitx5-chengyu-xcb-*.pkg.tar.zst` is also in the directory, the commands below verify its signature and install it in the same transaction. See the [standalone packaging notes](../packaging/arch/README.md) if you are using system-provided dependencies.
+After trusting the release key, verify `SHA256SUMS.sig` and `SOURCE-COMMIT.sig` first, confirm the selected 12 core packages (or all 13 packages when `fcitx5-chengyu-xcb` is present) and their `.sig` files match `SHA256SUMS` uniquely without missing, tampered, or unlisted files, and then verify each package signature and install in one transaction. See the [standalone packaging notes](../packaging/arch/README.md) if you are using system-provided dependencies.
 
 ```bash
 (
+  shopt -s nullglob
   sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
-  sha256sum -c SHA256SUMS || exit 1
-  packages=(./chengyu-*.pkg.tar.zst)
-  if compgen -G './fcitx5-chengyu-xcb-*.pkg.tar.zst' >/dev/null; then
-    packages+=(./fcitx5-chengyu-xcb-*.pkg.tar.zst)
+  sudo pacman-key --verify SOURCE-COMMIT.sig SOURCE-COMMIT || exit 1
+  core=(./chengyu-*.pkg.tar.zst)
+  optional=(./fcitx5-chengyu-xcb-*.pkg.tar.zst)
+  [[ ${#core[@]} -eq 12 && ${#optional[@]} -le 1 ]] || exit 1
+  packages=("${core[@]}" "${optional[@]}")
+  manifest_names=$(awk '{print $2}' SHA256SUMS) || exit 1
+  for package in "${packages[@]}"; do
+    base=${package#./}
+    for obj in "$base" "$base.sig"; do
+      [[ -f ./$obj ]] || exit 1
+      [[ $(grep -Fxc -- "$obj" <<<"$manifest_names") -eq 1 ]] || exit 1
+      awk -v f="$obj" '$2 == f' SHA256SUMS | sha256sum -c - || exit 1
+    done
+  done
+  if [[ ${#optional[@]} -eq 0 ]]; then
+    grep -vE '^[0-9a-f]{64}[[:space:]]+\*?fcitx5-chengyu-xcb-.*\.pkg\.tar\.zst(\.sig)?$' SHA256SUMS | sha256sum -c - || exit 1
+  else
+    sha256sum -c SHA256SUMS || exit 1
   fi
   for package in "${packages[@]}"; do
     sudo pacman-key --verify "$package.sig" "$package" || exit 1

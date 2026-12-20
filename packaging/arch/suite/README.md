@@ -10,15 +10,30 @@ pacman 在同一次事务中用等价的包版本替换被套件接管的发行�
 
 [下载与安装指南](../../../docs/install.md)包括浏览器下载、首次信任发行密钥、用虚拟机试用和已有套件升级。
 
-在兼容的 x86-64 Arch/CachyOS 虚拟机中解开测试套件。已安装首版至第三版澄屿 Beta 的环境通常已经信任澄屿发行密钥。初次使用的环境应核对公钥指纹 `6AB7 BB65 5F50 8437 C068 AF7E 992F 7F2C BA94 0AD8`，再导入并本地签名。
+在兼容的 x86-64 Arch/CachyOS 虚拟机中解开测试套件。先校验清单签名 `SHA256SUMS.sig` 与来源 `SOURCE-COMMIT.sig`，再确认 12 个核心 `chengyu-*` 包（含 `chengyu-suite`）单独下载或连同第 13 个可选包 `fcitx5-chengyu-xcb` 全下载均唯一、完整匹配 `SHA256SUMS` 并完成各包签名核验（拒绝缺失、篡改或未列入包）。已安装首版至第三版澄屿 Beta 的环境通常已经信任澄屿发行密钥。初次使用的环境应核对公钥指纹 `6AB7 BB65 5F50 8437 C068 AF7E 992F 7F2C BA94 0AD8`，再导入并本地签名。
 
 ```bash
 (
+    shopt -s nullglob
     sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
-    sha256sum -c SHA256SUMS || exit 1
-    packages=(./chengyu-*.pkg.tar.zst)
-    if compgen -G './fcitx5-chengyu-xcb-*.pkg.tar.zst' >/dev/null; then
-        packages+=(./fcitx5-chengyu-xcb-*.pkg.tar.zst)
+    sudo pacman-key --verify SOURCE-COMMIT.sig SOURCE-COMMIT || exit 1
+    core=(./chengyu-*.pkg.tar.zst)
+    optional=(./fcitx5-chengyu-xcb-*.pkg.tar.zst)
+    [[ ${#core[@]} -eq 12 && ${#optional[@]} -le 1 ]] || exit 1
+    packages=("${core[@]}" "${optional[@]}")
+    manifest_names=$(awk '{print $2}' SHA256SUMS) || exit 1
+    for package in "${packages[@]}"; do
+        base=${package#./}
+        for obj in "$base" "$base.sig"; do
+            [[ -f ./$obj ]] || exit 1
+            [[ $(grep -Fxc -- "$obj" <<<"$manifest_names") -eq 1 ]] || exit 1
+            awk -v f="$obj" '$2 == f' SHA256SUMS | sha256sum -c - || exit 1
+        done
+    done
+    if [[ ${#optional[@]} -eq 0 ]]; then
+        grep -vE '^[0-9a-f]{64}[[:space:]]+\*?fcitx5-chengyu-xcb-.*\.pkg\.tar\.zst(\.sig)?$' SHA256SUMS | sha256sum -c - || exit 1
+    else
+        sha256sum -c SHA256SUMS || exit 1
     fi
     for package in "${packages[@]}"; do
         sudo pacman-key --verify "$package.sig" "$package" || exit 1

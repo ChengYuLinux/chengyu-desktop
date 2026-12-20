@@ -353,6 +353,7 @@ def read_elf_versions_and_syms(path, env, meta_cache, lock):
         ["readelf", "-V", "-W", str(path)], text=True, env=env, stderr=subprocess.DEVNULL
     )
     verdefs = set()
+    verdef_indices = {}
     verneeds = []
     in_verdef = False
     in_verneed = False
@@ -371,9 +372,15 @@ def read_elf_versions_and_syms(path, env, meta_cache, lock):
             in_verneed = False
             continue
         if in_verdef:
-            match = re.search(r"\bName:\s+(\S+)", line)
+            match = re.search(r"\bIndex:\s+(\d+)\b.*\bName:\s+(\S+)", line)
             if match:
-                verdefs.add(match.group(1))
+                idx_num, ver_name = int(match.group(1)), match.group(2)
+                verdefs.add(ver_name)
+                verdef_indices[ver_name] = idx_num
+            else:
+                nmatch = re.search(r"\bName:\s+(\S+)", line)
+                if nmatch:
+                    verdefs.add(nmatch.group(1))
         elif in_verneed:
             fmatch = re.search(r"\bFile:\s+(\S+)", line)
             if fmatch:
@@ -388,7 +395,7 @@ def read_elf_versions_and_syms(path, env, meta_cache, lock):
         ["readelf", "-W", "--dyn-syms", str(path)], text=True, env=env, stderr=subprocess.DEVNULL
     )
     exports = set()
-    export_names = set()
+    unversioned_export_names = set()
     imports = []
     for line in sym_out.splitlines():
         match = SYM_LINE_RE.match(line)
@@ -397,17 +404,21 @@ def read_elf_versions_and_syms(path, env, meta_cache, lock):
         bind, _vis, ndx, sym = match.groups()
         if "@@" in sym:
             base, ver = sym.split("@@", 1)
+            sym_kind = "default"
         elif "@" in sym:
             base, ver = sym.split("@", 1)
+            sym_kind = "compat_idx2" if verdef_indices.get(ver) == 2 else "nondefault"
         else:
             base, ver = sym, None
+            sym_kind = "unversioned"
         if ndx == "UND":
             imports.append((bind, base, ver))
         elif bind != "LOCAL":
             exports.add((base, ver))
-            export_names.add(base)
+            if sym_kind in {"unversioned", "default", "compat_idx2"}:
+                unversioned_export_names.add(base)
 
-    result = (verdefs, verneeds, exports, export_names, imports)
+    result = (verdefs, verneeds, exports, unversioned_export_names, imports)
     with lock:
         meta_cache[path] = result
     return result
@@ -437,8 +448,12 @@ def elf_identity(path, id_cache, lock):
     return ident
 
 
-def resolve_soname_path(soname, owner_rpath, owner_runpath, root_rpaths, search_dirs, expected_ident, id_cache, lock):
-    for directory in (*owner_rpath, *root_rpaths, *search_dirs, *owner_runpath):
+def resolve_soname_path(soname, owner_rpaths, owner_runpaths, ancestor_rpaths, search_dirs, expected_ident, id_cache, lock):
+    if owner_runpaths:
+        ordered_dirs = (*owner_runpaths, *search_dirs)
+    else:
+        ordered_dirs = (*owner_rpaths, *ancestor_rpaths, *search_dirs)
+    for directory in ordered_dirs:
         cand = Path(directory) / soname
         if not cand.exists():
             continue
@@ -449,19 +464,37 @@ def resolve_soname_path(soname, owner_rpath, owner_runpath, root_rpaths, search_
     return None
 
 
-def python_host_context_libs(rel_path, search_dirs):
-    if not rel_path.startswith("usr/lib/python"):
-        return []
+def python_host_context_libs(pkg, rel_path, search_dirs, expected_ident, id_cache, lock):
+    dir_match = re.match(r"^usr/lib/python(3\.\d+)/", rel_path)
+    if not dir_match:
+        return [], None
+    py_ver = dir_match.group(1)
+    filename = PurePosixPath(rel_path).name
+    abi_match = re.search(r"\.cpython-(3)(\d+)", filename)
+    if abi_match:
+        abi_ver = f"{abi_match.group(1)}.{abi_match.group(2)}"
+        if abi_ver != py_ver:
+            return [], (
+                f"{pkg.pkgname}: {rel_path}: Python extension ABI cpython-{abi_match.group(1)}{abi_match.group(2)} "
+                f"mismatches target directory python{py_ver}"
+            )
     libs = []
+    lib_prefix = f"libpython{py_ver}.so"
     for directory in search_dirs:
         pdir = Path(directory)
         if not pdir.is_dir():
             continue
-        for cand in sorted(pdir.glob("libpython3.*.so*")):
-            if cand.is_file():
-                libs.append(cand.resolve())
-                return libs
-    return libs
+        for cand in sorted(pdir.glob(f"{lib_prefix}*")):
+            if cand.name != lib_prefix and not cand.name.startswith(f"{lib_prefix}."):
+                continue
+            if not cand.is_file():
+                continue
+            resolved = cand.resolve()
+            if expected_ident is not None and elf_identity(resolved, id_cache, lock) != expected_ident:
+                continue
+            libs.append(resolved)
+            return libs, None
+    return libs, None
 
 
 def inspect_elf(pkg, rel_path, env, installed_providers, target_arch, search_dirs, dyn_cache, meta_cache, id_cache, lock):
@@ -528,26 +561,26 @@ def inspect_elf(pkg, rel_path, env, installed_providers, target_arch, search_dir
                                 f"{pkg.pkgname}: {rel_path} needs {req_soname} ({elf_class}), requires exact {expected_dep} in .PKGINFO depend"
                             )
 
-    root_rpaths = [] if runpaths0 else rpaths0
     expected_ident = elf_identity(path, id_cache, lock)
-    queue = [(so, rpaths0, runpaths0) for so in needed]
+    queue = [(so, rpaths0, runpaths0, ()) for so in needed]
     resolved = {}
     not_found = []
     while queue:
-        soname, owner_rp, owner_runp = queue.pop(0)
+        soname, owner_rp, owner_runp, ancestor_rps = queue.pop(0)
         if soname == "linux-vdso.so.1" or soname in resolved or soname in not_found:
             continue
         target = resolve_soname_path(
-            soname, owner_rp, owner_runp, root_rpaths, search_dirs, expected_ident, id_cache, lock
+            soname, owner_rp, owner_runp, ancestor_rps, search_dirs, expected_ident, id_cache, lock
         )
         if target is None:
             not_found.append(soname)
             continue
         resolved[soname] = target
         sub_needed, _sub_lines, sub_rp, sub_runp = read_elf_dynamic(target, env, dyn_cache, lock)
+        next_ancestors = () if owner_runp else tuple(dict.fromkeys((*owner_rp, *ancestor_rps)))
         for dep_so in sub_needed:
             if dep_so not in resolved and dep_so not in not_found:
-                queue.append((dep_so, sub_rp, sub_runp))
+                queue.append((dep_so, sub_rp, sub_runp, next_ancestors))
 
     for soname in sorted(set(not_found)):
         providers = (
@@ -582,7 +615,10 @@ def inspect_elf(pkg, rel_path, env, installed_providers, target_arch, search_dir
         all_dep_verdefs |= vd
         all_dep_exports |= ex
         all_dep_export_names |= exn
-    for host_lib in python_host_context_libs(rel_path, search_dirs):
+    py_libs, py_abi_err = python_host_context_libs(pkg, rel_path, search_dirs, expected_ident, id_cache, lock)
+    if py_abi_err:
+        arch_errors.append(py_abi_err)
+    for host_lib in py_libs:
         vd, _vn, ex, exn, _imp = read_elf_versions_and_syms(host_lib, env, meta_cache, lock)
         all_dep_verdefs |= vd
         all_dep_exports |= ex
@@ -724,8 +760,9 @@ def check_packages(
                 if not satisfied_by(dep, combined_providers):
                     unsatisfied_depends.append({"package": pkg.pkgname, "depend": dep})
 
-        # Verify reverse dependencies on surviving installed packages touching replaced or candidate packages/provides,
-        # without flagging pre-existing unrelated host defects.
+        # Verify reverse dependencies on surviving installed packages comparing pre- vs post-transaction
+        # satisfaction for affected packages/provides, so pre-existing defects are not reported.
+        pre_providers = providers_from_installed(installed_packages)
         affected_dep_names = {inst.name for inst in replaced_installed}
         for inst in replaced_installed:
             for prov in inst.provides:
@@ -740,7 +777,7 @@ def check_packages(
             for dep in inst.depends:
                 if dependency_name(dep) not in affected_dep_names:
                     continue
-                if not satisfied_by(dep, combined_providers):
+                if satisfied_by(dep, pre_providers) and not satisfied_by(dep, combined_providers):
                     reverse_depends_errors.append({
                         "installed_package": inst.name,
                         "installed_version": inst.version,

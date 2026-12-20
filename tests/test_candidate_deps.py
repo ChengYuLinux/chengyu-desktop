@@ -778,3 +778,486 @@ class CandidateDepsTest(unittest.TestCase):
         self.assertEqual(rc_ok, 0, data_ok)
         self.assertTrue(data_ok["ok"], data_ok)
         self.assertEqual(data_ok["unresolved_symbol_errors"], [])
+
+    def test_symbol_export_version_kinds_and_index2_compat_with_ldso_control(self):
+        # Compare static export resolution (unversioned, default @@, non-default @, index-2 compat)
+        # directly against real glibc ld.so behavior on trusted local fixtures.
+        d_unver = self.build / "symkind_unver"
+        d_def = self.build / "symkind_def"
+        d_nondef = self.build / "symkind_nondef"
+        d_idx2 = self.build / "symkind_idx2"
+        for d in (d_unver, d_def, d_nondef, d_idx2):
+            d.mkdir()
+
+        (self.build / "sk_unver.c").write_text("int entry(void) { return 42; }\n", encoding="utf-8")
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,-soname,libfix.so.1", str(self.build / "sk_unver.c"), "-o", str(d_unver / "libfix.so.1")],
+            check=True,
+        )
+        (d_unver / "libfix.so").symlink_to("libfix.so.1")
+
+        # FIX_1 (Index 2) + FIX_2 (Index 3): default entry@@FIX_2
+        map_def = self.build / "sk_def.map"
+        map_def.write_text("FIX_1 { global: other_sym; };\nFIX_2 { global: entry; } FIX_1;\n", encoding="utf-8")
+        (self.build / "sk_def.c").write_text("int other_sym(void) { return 1; }\nint entry(void) { return 42; }\n", encoding="utf-8")
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,-soname,libfix.so.1", f"-Wl,--version-script={map_def}", str(self.build / "sk_def.c"), "-o", str(d_def / "libfix.so.1")],
+            check=True,
+        )
+        (d_def / "libfix.so").symlink_to("libfix.so.1")
+
+        # FIX_1 (Index 2, other_sym@@FIX_1) + FIX_2 (Index 3, ONLY non-default entry@FIX_2)
+        (self.build / "sk_nondef.c").write_text(
+            "int other_sym(void) { return 1; }\n"
+            'int __attribute__((visibility("default"))) entry_compat(void) { return 42; }\n'
+            '__asm__(".symver entry_compat, entry@FIX_2");\n',
+            encoding="utf-8",
+        )
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,-soname,libfix.so.1", f"-Wl,--version-script={map_def}", str(self.build / "sk_nondef.c"), "-o", str(d_nondef / "libfix.so.1")],
+            check=True,
+        )
+
+        # Index-2 compat: entry@FIX_1 non-default at Index 2 while FIX_2 exists at Index 3
+        map_idx2 = self.build / "sk_idx2.map"
+        map_idx2.write_text("FIX_1 { global: other_sym; entry; };\nFIX_2 { global: later_sym; } FIX_1;\n", encoding="utf-8")
+        (self.build / "sk_idx2.c").write_text(
+            "int other_sym(void) { return 1; }\nint later_sym(void) { return 2; }\n"
+            'int __attribute__((visibility("default"))) entry_v1(void) { return 42; }\n'
+            '__asm__(".symver entry_v1, entry@FIX_1");\n',
+            encoding="utf-8",
+        )
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,-soname,libfix.so.1", f"-Wl,--version-script={map_idx2}", str(self.build / "sk_idx2.c"), "-o", str(d_idx2 / "libfix.so.1")],
+            check=True,
+        )
+
+        # Unversioned consumer shared lib + trusted executable fixture; plus exact entry@FIX_2 shared lib
+        use_unver_c = self.build / "sk_use_unver.c"
+        use_unver_c.write_text("extern int entry(void); int call_entry(void) { return entry() - 42; }\n", encoding="utf-8")
+        use_unver_so = self.build / "libuse_unver.so"
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", str(use_unver_c), f"-L{d_unver}", "-lfix", "-o", str(use_unver_so)],
+            check=True,
+        )
+        runner_unver = self.build / "runner_unver"
+        (self.build / "sk_main.c").write_text("extern int entry(void); int main(void) { return entry() - 42; }\n", encoding="utf-8")
+        subprocess.run(
+            ["cc", "-march=x86-64", str(self.build / "sk_main.c"), f"-L{d_unver}", "-lfix", "-o", str(runner_unver)],
+            check=True,
+        )
+
+        use_exact_c = self.build / "sk_use_exact.c"
+        use_exact_c.write_text("extern int entry(void); int call_exact(void) { return entry() - 42; }\n", encoding="utf-8")
+        use_exact_so = self.build / "libuse_exact.so"
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", str(use_exact_c), f"-L{d_def}", "-lfix", "-o", str(use_exact_so)],
+            check=True,
+        )
+
+        # Real glibc ld.so verification on trusted control fixtures:
+        for label, lib_dir, expect_ok in (
+            ("unversioned", d_unver, True),
+            ("default_@@", d_def, True),
+            ("compat_index2_@", d_idx2, True),
+            ("nondefault_FIX_2_only", d_nondef, False),
+        ):
+            with self.subTest(ldso=label):
+                run = subprocess.run([str(runner_unver)], env={"PATH": "/usr/bin:/bin", "LD_LIBRARY_PATH": str(lib_dir)}, capture_output=True, text=True)
+                if expect_ok:
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                else:
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertIn("undefined symbol: entry", run.stderr)
+
+        # Checker CLI verification must match real ld.so on all 4 unversioned cases + exact versioned control:
+        for label, lib_dir, consumer_so, expect_ok in (
+            ("cli_unversioned", d_unver, use_unver_so, True),
+            ("cli_default_@@", d_def, use_unver_so, True),
+            ("cli_compat_index2_@", d_idx2, use_unver_so, True),
+            ("cli_nondefault_FIX_2_rejected", d_nondef, use_unver_so, False),
+            ("cli_exact_FIX_2_accepted", d_nondef, use_exact_so, True),
+        ):
+            with self.subTest(cli=label):
+                repo = self.tmp / f"repo-{label}"
+                repo.mkdir()
+                make_pkg(repo, "chengyu-libfix", "1.0-1", files={"usr/lib/libfix.so.1": lib_dir / "libfix.so.1"})
+                make_pkg(repo, "chengyu-user", "1.0-1", depends=("chengyu-libfix",), files={"usr/lib/libuse.so": consumer_so})
+                rc, data = self._run_cli(repo)
+                if expect_ok:
+                    self.assertEqual(rc, 0, data)
+                    self.assertTrue(data["ok"], data)
+                    self.assertEqual(data["unresolved_symbol_errors"], [])
+                else:
+                    self.assertNotEqual(rc, 0)
+                    self.assertFalse(data["ok"])
+                    self.assertTrue(
+                        any("unresolved strong symbol entry" in err for err in data["unresolved_symbol_errors"]),
+                        data,
+                    )
+
+    def test_runpath_precedes_global_dir_and_rpath_vs_runpath_scope_cli(self):
+        # 1. Trusted ld.so fixture verification of direct vs indirect scope & RUNPATH vs RPATH:
+        scope_dir = self.build / "scope_ldso"
+        rp_dir = scope_dir / "rp"
+        other_dir = scope_dir / "other"
+        rp_dir.mkdir(parents=True)
+        other_dir.mkdir(parents=True)
+
+        (self.build / "sc_leaf_good.c").write_text("int leaf_val(void) { return 9; }\n", encoding="utf-8")
+        (self.build / "sc_leaf_bad.c").write_text("int unrelated_sym(void) { return 0; }\n", encoding="utf-8")
+        leaf_good = rp_dir / "libleaf.so.1"
+        leaf_bad = other_dir / "libleaf.so.1"
+        subprocess.run(["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,-soname,libleaf.so.1", str(self.build / "sc_leaf_good.c"), "-o", str(leaf_good)], check=True)
+        (rp_dir / "libleaf.so").symlink_to("libleaf.so.1")
+        subprocess.run(["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,-soname,libleaf.so.1", str(self.build / "sc_leaf_bad.c"), "-o", str(leaf_bad)], check=True)
+
+        # Build mid WITHOUT RPATH/RUNPATH, and mid_runpath WITH RUNPATH=$ORIGIN/../../qml/other:
+        (self.build / "sc_mid.c").write_text("extern int leaf_val(void); int mid_val(void) { return leaf_val(); }\n", encoding="utf-8")
+        mid_norp = self.build / "libmid_norp.so.1"
+        mid_runpath = self.build / "libmid_runpath.so.1"
+        subprocess.run(["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,-soname,libmid.so.1", str(self.build / "sc_mid.c"), "-L", str(rp_dir), "-lleaf", "-o", str(mid_norp)], check=True)
+        (self.build / "libmid.so").symlink_to(mid_norp)
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,-soname,libmid.so.1", "-Wl,--enable-new-dtags", "-Wl,-rpath,$ORIGIN/other", str(self.build / "sc_mid.c"), "-L", str(rp_dir), "-lleaf", "-o", str(mid_runpath)],
+            check=True,
+        )
+
+        # Direct executable RUNPATH vs RPATH indirect check in real ld.so:
+        (self.build / "sc_runner.c").write_text("extern int mid_val(void); int main(void) { return mid_val() - 9; }\n", encoding="utf-8")
+        cp_mid_rp = rp_dir / "libmid.so.1"
+        shutil.copy2(mid_norp, cp_mid_rp)
+        runner_rpath = scope_dir / "runner_rpath"
+        runner_runpath = scope_dir / "runner_runpath"
+        subprocess.run(["cc", "-march=x86-64", "-Wl,--disable-new-dtags", "-Wl,-rpath,$ORIGIN/rp", str(self.build / "sc_runner.c"), "-Wl,-rpath-link", str(rp_dir), "-L", str(rp_dir), "-l:libmid.so.1", "-o", str(runner_rpath)], check=True)
+        subprocess.run(["cc", "-march=x86-64", "-Wl,--enable-new-dtags", "-Wl,-rpath,$ORIGIN/rp", str(self.build / "sc_runner.c"), "-Wl,-rpath-link", str(rp_dir), "-L", str(rp_dir), "-l:libmid.so.1", "-o", str(runner_runpath)], check=True)
+        self.assertEqual(subprocess.run([str(runner_rpath)], env={"PATH": "/usr/bin:/bin"}).returncode, 0)
+        self.assertNotEqual(subprocess.run([str(runner_runpath)], env={"PATH": "/usr/bin:/bin"}, capture_output=True).returncode, 0)
+
+        # 2. Candidate CLI check for direct RUNPATH vs global usr/lib swapping (no false pass, no false reject):
+        (self.build / "sc_direct.c").write_text("extern int leaf_val(void); int direct_fn(void) { return leaf_val(); }\n", encoding="utf-8")
+        direct_runpath_so = self.build / "libdirect_runpath.so"
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,--enable-new-dtags", "-Wl,-rpath,$ORIGIN/rp", str(self.build / "sc_direct.c"), "-L", str(rp_dir), "-lleaf", "-o", str(direct_runpath_so)],
+            check=True,
+        )
+
+        # 2a. RUNPATH has bad copy, global usr/lib has good copy -> MUST FAIL (no false pass).
+        repo_bad_rp = self.tmp / "repo-rp-bad"
+        repo_bad_rp.mkdir()
+        make_pkg(
+            repo_bad_rp,
+            "chengyu-runtime",
+            "6.8.3-33",
+            files={
+                "usr/lib/qt6/qml/test/libdirect.so": direct_runpath_so,
+                "usr/lib/qt6/qml/test/rp/libleaf.so.1": leaf_bad,
+                "usr/lib/libleaf.so.1": leaf_good,
+            },
+        )
+        rc_bad_rp, data_bad_rp = self._run_cli(repo_bad_rp)
+        self.assertNotEqual(rc_bad_rp, 0)
+        self.assertFalse(data_bad_rp["ok"])
+        self.assertTrue(any("leaf_val" in err for err in data_bad_rp["unresolved_symbol_errors"]), data_bad_rp)
+
+        # 2b. RUNPATH has good copy, global usr/lib has bad copy -> MUST PASS (no false reject).
+        repo_good_rp = self.tmp / "repo-rp-good"
+        repo_good_rp.mkdir()
+        make_pkg(
+            repo_good_rp,
+            "chengyu-runtime",
+            "6.8.3-33",
+            files={
+                "usr/lib/qt6/qml/test/libdirect.so": direct_runpath_so,
+                "usr/lib/qt6/qml/test/rp/libleaf.so.1": leaf_good,
+                "usr/lib/libleaf.so.1": leaf_bad,
+            },
+        )
+        rc_good_rp, data_good_rp = self._run_cli(repo_good_rp)
+        self.assertEqual(rc_good_rp, 0, data_good_rp)
+        self.assertTrue(data_good_rp["ok"], data_good_rp)
+
+        # 3. Direct vs indirect & RPATH vs RUNPATH scope via CLI:
+        (self.build / "sc_top.c").write_text("extern int mid_val(void); int top_fn(void) { return mid_val(); }\n", encoding="utf-8")
+        top_rpath_so = self.build / "libtop_rpath.so"
+        top_runpath_so = self.build / "libtop_runpath.so"
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,--disable-new-dtags", "-Wl,-rpath,$ORIGIN/rp", str(self.build / "sc_top.c"), "-Wl,-rpath-link", str(rp_dir), "-L", str(rp_dir), "-l:libmid.so.1", "-o", str(top_rpath_so)],
+            check=True,
+        )
+        subprocess.run(
+            ["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,--enable-new-dtags", "-Wl,-rpath,$ORIGIN/rp", str(self.build / "sc_top.c"), "-Wl,-rpath-link", str(rp_dir), "-L", str(rp_dir), "-l:libmid.so.1", "-o", str(top_runpath_so)],
+            check=True,
+        )
+
+        # 3a. Top uses RPATH -> top's indirect load of libmid inherits $ORIGIN/rp and finds libleaf.so.1
+        # (only standalone inspection of usr/lib/libmid.so.1 lacks $ORIGIN/rp, never libtop.so).
+        repo_rpath_ok = self.tmp / "repo-scope-rpath-ok"
+        repo_rpath_ok.mkdir()
+        make_pkg(
+            repo_rpath_ok,
+            "chengyu-runtime",
+            "6.8.3-33",
+            files={
+                "usr/lib/qt6/qml/test/libtop.so": top_rpath_so,
+                "usr/lib/qt6/qml/test/rp/libleaf.so.1": leaf_good,
+                "usr/lib/libmid.so.1": mid_norp,
+            },
+        )
+        rc_rpath_ok, data_rpath_ok = self._run_cli(repo_rpath_ok)
+        missing_by_top_ok = [
+            item for item in data_rpath_ok["missing_required"]
+            if item["file"] == "usr/lib/qt6/qml/test/libtop.so"
+        ]
+        self.assertEqual(missing_by_top_ok, [], data_rpath_ok)
+
+        # 3b. Top uses RUNPATH -> mid (in usr/lib) does NOT inherit $ORIGIN/rp -> libtop.so itself misses indirect libleaf.so.1!
+        repo_runpath_fail = self.tmp / "repo-scope-runpath-fail"
+        repo_runpath_fail.mkdir()
+        make_pkg(
+            repo_runpath_fail,
+            "chengyu-runtime",
+            "6.8.3-33",
+            files={
+                "usr/lib/qt6/qml/test/libtop.so": top_runpath_so,
+                "usr/lib/qt6/qml/test/rp/libleaf.so.1": leaf_good,
+                "usr/lib/libmid.so.1": mid_norp,
+            },
+        )
+        rc_rp_fail, data_rp_fail = self._run_cli(repo_runpath_fail)
+        self.assertNotEqual(rc_rp_fail, 0)
+        missing_by_top_rp = [
+            item for item in data_rp_fail["missing_required"]
+            if item["file"] == "usr/lib/qt6/qml/test/libtop.so"
+        ]
+        self.assertEqual(len(missing_by_top_rp), 1, data_rp_fail)
+        self.assertEqual(missing_by_top_rp[0]["soname"], "libleaf.so.1")
+        self.assertFalse(missing_by_top_rp[0]["direct"])
+
+        # 3c. Top uses RPATH, mid has its own RUNPATH ($ORIGIN/other) -> stops ancestor RPATH -> libtop.so misses indirect libleaf.so.1!
+        repo_mid_stops = self.tmp / "repo-scope-mid-stops"
+        repo_mid_stops.mkdir()
+        make_pkg(
+            repo_mid_stops,
+            "chengyu-runtime",
+            "6.8.3-33",
+            files={
+                "usr/lib/qt6/qml/test/libtop.so": top_rpath_so,
+                "usr/lib/qt6/qml/test/rp/libmid.so.1": mid_runpath,
+                "usr/lib/qt6/qml/test/rp/libleaf.so.1": leaf_good,
+            },
+        )
+        rc_mid_stop, data_mid_stop = self._run_cli(repo_mid_stops)
+        self.assertNotEqual(rc_mid_stop, 0)
+        missing_by_top_stop = [
+            item for item in data_mid_stop["missing_required"]
+            if item["file"] == "usr/lib/qt6/qml/test/libtop.so"
+        ]
+        self.assertEqual(len(missing_by_top_stop), 1, data_mid_stop)
+        self.assertEqual(missing_by_top_stop[0]["soname"], "libleaf.so.1")
+        self.assertFalse(missing_by_top_stop[0]["direct"])
+
+    def test_python_host_extension_binds_exact_version_and_abi_cli(self):
+        py_c = self.build / "py_long.c"
+        py_c.write_text("extern void *PyLong_FromInt64(long long v); void *probe_i64(long long v) { return PyLong_FromInt64(v); }\n", encoding="utf-8")
+        py_so = self.build / "mod_i64.so"
+        subprocess.run(["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,--allow-shlib-undefined", str(py_c), "-o", str(py_so)], check=True)
+
+        # 1. Same version (python3.14 + cpython-314 matching host libpython3.14.so) -> PASS.
+        repo_314 = self.tmp / "repo-py314"
+        repo_314.mkdir()
+        make_pkg(repo_314, "chengyu-py314", "1.0-1", files={"usr/lib/python3.14/site-packages/mod.cpython-314-x86_64-linux-gnu.so": py_so})
+        rc_314, data_314 = self._run_cli(repo_314)
+        self.assertEqual(rc_314, 0, data_314)
+
+        # 2. python3.12 dir MUST NOT borrow PyLong_FromInt64 from host libpython3.14.so -> FAILS!
+        repo_312_missing = self.tmp / "repo-py312-missing"
+        repo_312_missing.mkdir()
+        make_pkg(repo_312_missing, "chengyu-py312", "1.0-1", files={"usr/lib/python3.12/site-packages/mod.cpython-312-x86_64-linux-gnu.so": py_so})
+        rc_312_miss, data_312_miss = self._run_cli(repo_312_missing)
+        self.assertNotEqual(rc_312_miss, 0)
+        self.assertTrue(any("PyLong_FromInt64" in err for err in data_312_miss["unresolved_symbol_errors"]), data_312_miss)
+
+        # 3. ABI mismatch (python3.14 dir vs cpython-312 filename tag) -> FAILS arch_errors!
+        repo_abi_mismatch = self.tmp / "repo-py-mismatch"
+        repo_abi_mismatch.mkdir()
+        make_pkg(repo_abi_mismatch, "chengyu-pybad", "1.0-1", files={"usr/lib/python3.14/site-packages/mod.cpython-312-x86_64-linux-gnu.so": py_so})
+        rc_mis, data_mis = self._run_cli(repo_abi_mismatch)
+        self.assertNotEqual(rc_mis, 0)
+        self.assertTrue(any("mismatches target directory python3.14" in err for err in data_mis["arch_errors"]), data_mis)
+
+        # 4. python3.12 paired with candidate libpython3.12.so.1.0 exporting PyLong_FromInt64 -> PASS!
+        fake_py312_c = self.build / "fake_py312.c"
+        fake_py312_c.write_text("void *PyLong_FromInt64(long long v) { return (void *)(long)v; }\n", encoding="utf-8")
+        fake_py312 = self.build / "libpython3.12.so.1.0"
+        subprocess.run(["cc", "-march=x86-64", "-shared", "-fPIC", "-Wl,-soname,libpython3.12.so.1.0", str(fake_py312_c), "-o", str(fake_py312)], check=True)
+        repo_312_ok = self.tmp / "repo-py312-ok"
+        repo_312_ok.mkdir()
+        make_pkg(
+            repo_312_ok,
+            "chengyu-py312ok",
+            "1.0-1",
+            files={
+                "usr/lib/libpython3.12.so.1.0": fake_py312,
+                "usr/lib/python3.12/site-packages/mod.cpython-312-x86_64-linux-gnu.so": py_so,
+            },
+        )
+        rc_312_ok, data_312_ok = self._run_cli(repo_312_ok)
+        self.assertEqual(rc_312_ok, 0, data_312_ok)
+
+    def test_reverse_depends_pre_vs_post_comparison_for_virt_ge_4_cli(self):
+        # 1. Surviving package requires virt>=4, already missing both before (virt=1) and after (virt=2) -> must NOT report new break!
+        db_pre_broken = self.tmp / "db-virt-prebroken"
+        write_installed_pkg(db_pre_broken, "chengyu-prov", "1.0-1", provides=("virt=1",))
+        write_installed_pkg(db_pre_broken, "surviving-user", "1.0-1", depends=("virt>=4",))
+        repo_up = self.tmp / "repo-virt-up"
+        repo_up.mkdir()
+        make_pkg(repo_up, "chengyu-prov", "2.0-1", provides=("virt=2",))
+        rc_pre, data_pre = self._run_cli(repo_up, db_pre_broken)
+        self.assertEqual(rc_pre, 0, data_pre)
+        self.assertEqual(data_pre["reverse_depends_errors"], [])
+
+        # 2. Surviving package requires virt>=4, satisfied BEFORE (virt=4) and lost AFTER (virt=2) -> MUST FAIL!
+        db_pre_ok = self.tmp / "db-virt-preok"
+        write_installed_pkg(db_pre_ok, "chengyu-prov", "1.0-1", provides=("virt=4",))
+        write_installed_pkg(db_pre_ok, "surviving-user", "1.0-1", depends=("virt>=4",))
+        rc_lost, data_lost = self._run_cli(repo_up, db_pre_ok)
+        self.assertNotEqual(rc_lost, 0)
+        self.assertFalse(data_lost["ok"])
+        self.assertEqual(
+            {(i["installed_package"], i["depend"]) for i in data_lost["reverse_depends_errors"]},
+            {("surviving-user", "virt>=4")},
+        )
+
+    @unittest.skipUnless(shutil.which("gpg") and shutil.which("gpgv"), "requires gpg and gpgv")
+    def test_install_docs_12_and_13_package_manifest_and_sig_verification(self):
+        # Extract the first-install verification bash snippet directly from docs/install.md
+        # and confirm docs/install.en.md + packaging/arch/suite/README.md contain the identical verification logic.
+        import hashlib, os, re
+
+        root = Path(__file__).resolve().parents[1]
+        zh_text = (root / "docs/install.md").read_text(encoding="utf-8")
+        en_text = (root / "docs/install.en.md").read_text(encoding="utf-8")
+        suite_text = (root / "packaging/arch/suite/README.md").read_text(encoding="utf-8")
+
+        def extract_snippet(text):
+            for m in re.finditer(r"```bash\n(.*?)\n```", text, re.S):
+                block = m.group(1)
+                if "SHA256SUMS.sig" in block and "fcitx5-chengyu-xcb" in block:
+                    # Normalize optional 4-space markdown list indent
+                    return "\n".join(line[4:] if line.startswith("    ") else line for line in block.splitlines()) + "\n"
+            raise AssertionError("install manifest snippet not found")
+
+        snippet_zh = extract_snippet(zh_text)
+        snippet_en = extract_snippet(en_text)
+        snippet_suite = extract_snippet(suite_text)
+        norm = lambda s: [line.strip() for line in s.splitlines() if line.strip()]
+        self.assertEqual(norm(snippet_zh), norm(snippet_en))
+        self.assertEqual(norm(snippet_zh), norm(snippet_suite))
+
+        # Create ephemeral GPG signing key + mock sudo/pacman-key/pacman backed by real gpgv!
+        gnupg = self.tmp / "gnupg"
+        gnupg.mkdir(mode=0o700)
+        batch = self.tmp / "gpg-batch"
+        batch.write_text(
+            "%no-protection\nKey-Type: eddsa\nKey-Curve: ed25519\nName-Real: Chengyu Test Key\nName-Email: test@example.invalid\n%commit\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["gpg", "--homedir", str(gnupg), "--batch", "--gen-key", str(batch)], check=True, capture_output=True)
+        keyring = self.tmp / "pub.gpg"
+        keyring.write_bytes(subprocess.check_output(["gpg", "--homedir", str(gnupg), "--export"]))
+
+        mock_bin = self.tmp / "mock-bin"
+        mock_bin.mkdir()
+        (mock_bin / "sudo").write_text("#!/usr/bin/env bash\nexec \"$@\"\n", encoding="utf-8")
+        (mock_bin / "pacman-key").write_text(
+            f'#!/usr/bin/env bash\nset -e\n[[ $1 == "--verify" ]]\nexec gpgv --keyring "{keyring}" "$2" "$3" 2>/dev/null\n',
+            encoding="utf-8",
+        )
+        install_log = self.tmp / "pacman-u.log"
+        (mock_bin / "pacman").write_text(
+            f'#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "{install_log}"\n',
+            encoding="utf-8",
+        )
+        for tool in ("sudo", "pacman-key", "pacman"):
+            (mock_bin / tool).chmod(0o755)
+
+        def sign_file(path):
+            subprocess.run(
+                ["gpg", "--homedir", str(gnupg), "--batch", "--yes", "--detach-sign", "-o", f"{path}.sig", str(path)],
+                check=True,
+                capture_output=True,
+            )
+
+        def build_download_dir(name):
+            d = self.tmp / name
+            d.mkdir()
+            (d / "SOURCE-COMMIT").write_text("deadbeef\n", encoding="utf-8")
+            sign_file(d / "SOURCE-COMMIT")
+            (d / "chengyu-release.asc").write_text("PUBKEY\n", encoding="utf-8")
+            pkg_names = [f"chengyu-core-{i:02d}-1.0-1-x86_64.pkg.tar.zst" for i in range(12)]
+            pkg_names.append("fcitx5-chengyu-xcb-5.1.25-1-x86_64.pkg.tar.zst")
+            sums = []
+            for pname in pkg_names:
+                p = d / pname
+                p.write_bytes(f"pkg-{pname}".encode())
+                sign_file(p)
+                for fn in (pname, f"{pname}.sig"):
+                    sums.append(f"{hashlib.sha256((d / fn).read_bytes()).hexdigest()}  {fn}")
+            for meta in ("SOURCE-COMMIT", "SOURCE-COMMIT.sig", "chengyu-release.asc"):
+                sums.append(f"{hashlib.sha256((d / meta).read_bytes()).hexdigest()}  {meta}")
+            (d / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
+            sign_file(d / "SHA256SUMS")
+            return d
+
+        def run_snippet(work_dir):
+            install_log.unlink(missing_ok=True)
+            env = {**os.environ, "PATH": f"{mock_bin}:{os.environ['PATH']}"}
+            return subprocess.run(["bash", "-c", snippet_zh], cwd=work_dir, env=env, text=True, capture_output=True)
+
+        # Positive 1: full 13 packages pass and install 13.
+        d13 = build_download_dir("dl-13")
+        res13 = run_snippet(d13)
+        self.assertEqual(res13.returncode, 0, res13.stderr)
+        installed13 = [l for l in install_log.read_text(encoding="utf-8").splitlines() if l.endswith(".pkg.tar.zst")]
+        self.assertEqual(len(installed13), 13)
+
+        # Positive 2: standalone 12 core packages (without optional fcitx5-chengyu-xcb) pass and install 12.
+        d12 = build_download_dir("dl-12")
+        (d12 / "fcitx5-chengyu-xcb-5.1.25-1-x86_64.pkg.tar.zst").unlink()
+        (d12 / "fcitx5-chengyu-xcb-5.1.25-1-x86_64.pkg.tar.zst.sig").unlink()
+        res12 = run_snippet(d12)
+        self.assertEqual(res12.returncode, 0, res12.stderr)
+        installed12 = [l for l in install_log.read_text(encoding="utf-8").splitlines() if l.endswith(".pkg.tar.zst")]
+        self.assertEqual(len(installed12), 12)
+
+        # Negative cases across both 12-core and 13-full paths:
+        # a) Missing 1 of 12 core packages -> MUST reject.
+        d_miss_core = build_download_dir("dl-miss-core")
+        (d_miss_core / "chengyu-core-00-1.0-1-x86_64.pkg.tar.zst").unlink()
+        self.assertNotEqual(run_snippet(d_miss_core).returncode, 0)
+
+        # b) Tampered core package in 12-core mode -> MUST reject.
+        d_tamper12 = build_download_dir("dl-tamper-12")
+        (d_tamper12 / "fcitx5-chengyu-xcb-5.1.25-1-x86_64.pkg.tar.zst").unlink()
+        (d_tamper12 / "fcitx5-chengyu-xcb-5.1.25-1-x86_64.pkg.tar.zst.sig").unlink()
+        (d_tamper12 / "chengyu-core-05-1.0-1-x86_64.pkg.tar.zst").write_bytes(b"TAMPERED")
+        self.assertNotEqual(run_snippet(d_tamper12).returncode, 0)
+
+        # c) Missing optional .sig when fcitx5-chengyu-xcb is present (13-full) -> MUST reject.
+        d_miss_optsig = build_download_dir("dl-miss-optsig")
+        (d_miss_optsig / "fcitx5-chengyu-xcb-5.1.25-1-x86_64.pkg.tar.zst.sig").unlink()
+        self.assertNotEqual(run_snippet(d_miss_optsig).returncode, 0)
+
+        # d) Unlisted rogue chengyu package replacing a deleted core pkg -> MUST reject.
+        d_rogue = build_download_dir("dl-rogue")
+        (d_rogue / "chengyu-core-00-1.0-1-x86_64.pkg.tar.zst").unlink()
+        (d_rogue / "chengyu-core-00-1.0-1-x86_64.pkg.tar.zst.sig").unlink()
+        (d_rogue / "chengyu-rogue-1.0-1-x86_64.pkg.tar.zst").write_bytes(b"ROGUE")
+        sign_file(d_rogue / "chengyu-rogue-1.0-1-x86_64.pkg.tar.zst")
+        self.assertNotEqual(run_snippet(d_rogue).returncode, 0)
+
+        # e) Tampered SOURCE-COMMIT -> MUST reject.
+        d_bad_src = build_download_dir("dl-bad-src")
+        (d_bad_src / "SOURCE-COMMIT").write_text("badcommit\n", encoding="utf-8")
+        self.assertNotEqual(run_snippet(d_bad_src).returncode, 0)
