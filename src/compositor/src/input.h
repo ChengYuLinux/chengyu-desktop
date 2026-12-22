@@ -271,6 +271,7 @@ Q_SIGNALS:
      * @param delta The delta of the event.
      */
     void pointerAxisChanged(PointerAxis axis, qreal delta);
+    void pointerFrameSourceFinished(const QObject *source, bool retiring);
     /**
      * @brief Emitted when the modifiers changes.
      *

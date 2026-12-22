@@ -30,13 +30,20 @@ protected:
 
 class RelativePointerV1Interface : public QtWaylandServer::zwp_relative_pointer_v1
 {
+    struct RelativeResource : Resource
+    {
+        bool legacyWarp = false;
+    };
+
 public:
     explicit RelativePointerV1Interface(PointerInterface *pointer);
 
     static RelativePointerV1Interface *get(PointerInterface *pointer);
-    void sendRelativeMotion(const QPointF &delta, const QPointF &deltaNonAccelerated, std::chrono::microseconds time);
+    void addForPointer(wl_resource *manager, uint32_t id, wl_resource *pointerResource);
+    void sendRelativeMotion(const QPointF &delta, const QPointF &deltaNonAccelerated, std::chrono::microseconds time, bool legacyWarp = false);
 
 protected:
+    Resource *zwp_relative_pointer_v1_allocate() override;
     void zwp_relative_pointer_v1_destroy(Resource *resource) override;
 
 private:

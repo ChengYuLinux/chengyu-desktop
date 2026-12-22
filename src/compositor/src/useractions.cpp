@@ -637,7 +637,7 @@ void UserActionsMenu::screenPopupAboutToShow()
             m_window->sendToOutput(output);
         });
         action->setCheckable(true);
-        if (m_window && output == m_window->output()) {
+        if (m_window && output == m_window->outputForUserMove()) {
             action->setChecked(true);
         }
         group->addAction(action);
@@ -1356,42 +1356,42 @@ void Workspace::slotWindowToScreen(LogicalOutput *output)
 void Workspace::slotWindowToLeftScreen()
 {
     if (USABLE_ACTIVE_WINDOW) {
-        m_activeWindow->sendToOutput(findOutput(m_activeWindow->output(), Direction::DirectionWest, true));
+        m_activeWindow->sendToOutput(findOutput(m_activeWindow->outputForUserMove(), Direction::DirectionWest, true));
     }
 }
 
 void Workspace::slotWindowToRightScreen()
 {
     if (USABLE_ACTIVE_WINDOW) {
-        m_activeWindow->sendToOutput(findOutput(m_activeWindow->output(), Direction::DirectionEast, true));
+        m_activeWindow->sendToOutput(findOutput(m_activeWindow->outputForUserMove(), Direction::DirectionEast, true));
     }
 }
 
 void Workspace::slotWindowToAboveScreen()
 {
     if (USABLE_ACTIVE_WINDOW) {
-        m_activeWindow->sendToOutput(findOutput(m_activeWindow->output(), Direction::DirectionNorth, true));
+        m_activeWindow->sendToOutput(findOutput(m_activeWindow->outputForUserMove(), Direction::DirectionNorth, true));
     }
 }
 
 void Workspace::slotWindowToBelowScreen()
 {
     if (USABLE_ACTIVE_WINDOW) {
-        m_activeWindow->sendToOutput(findOutput(m_activeWindow->output(), Direction::DirectionSouth, true));
+        m_activeWindow->sendToOutput(findOutput(m_activeWindow->outputForUserMove(), Direction::DirectionSouth, true));
     }
 }
 
 void Workspace::slotWindowToPrevScreen()
 {
     if (USABLE_ACTIVE_WINDOW) {
-        m_activeWindow->sendToOutput(findOutput(m_activeWindow->output(), Direction::DirectionPrev, true));
+        m_activeWindow->sendToOutput(findOutput(m_activeWindow->outputForUserMove(), Direction::DirectionPrev, true));
     }
 }
 
 void Workspace::slotWindowToNextScreen()
 {
     if (USABLE_ACTIVE_WINDOW) {
-        m_activeWindow->sendToOutput(findOutput(m_activeWindow->output(), Direction::DirectionNext, true));
+        m_activeWindow->sendToOutput(findOutput(m_activeWindow->outputForUserMove(), Direction::DirectionNext, true));
     }
 }
 

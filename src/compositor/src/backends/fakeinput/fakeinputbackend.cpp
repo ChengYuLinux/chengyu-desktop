@@ -105,6 +105,9 @@ void FakeInputBackendPrivate::removeDeviceByIterator(FakeInputDeviceMap::iterato
     for (const auto button : device->pressedButtons) {
         Q_EMIT device->pointerButtonChanged(button, PointerButtonState::Released, currentTime(), device.get());
     }
+    if (!device->pressedButtons.empty()) {
+        Q_EMIT device->pointerFrame(device.get());
+    }
     for (const auto key : device->pressedKeys) {
         Q_EMIT device->keyChanged(key, KeyboardKeyState::Released, currentTime(), device.get());
     }

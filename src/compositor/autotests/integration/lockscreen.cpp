@@ -37,6 +37,7 @@
 #include <KGlobalAccel>
 
 #include <QAction>
+#include <QScopeGuard>
 #include <QSignalSpy>
 
 #include <linux/input.h>
@@ -55,6 +56,7 @@ private Q_SLOTS:
     void cleanup();
     void testStackingOrder();
     void testPointer();
+    void testPointerWarpAndGeometryFrames();
     void testPointerButton();
     void testPointerAxis();
     void testKeyboard();
@@ -289,6 +291,137 @@ void LockScreenTest::testPointer()
     MOTION(window->frameGeometry().center());
     QVERIFY(enteredSpy.wait());
     QCOMPARE(enteredSpy.count(), 3);
+}
+
+void LockScreenTest::testPointerWarpAndGeometryFrames()
+{
+    class PointerProbe : public Test::WlPointer
+    {
+    public:
+        using Test::WlPointer::WlPointer;
+        QStringList events;
+        QPointF warpPosition;
+
+    private:
+        void pointer_warp(wl_fixed_t x, wl_fixed_t y) override
+        {
+            events.append(QStringLiteral("warp"));
+            warpPosition = QPointF(wl_fixed_to_double(x), wl_fixed_to_double(y));
+        }
+        void pointer_frame() override
+        {
+            events.append(QStringLiteral("frame"));
+        }
+        void pointer_axis(uint32_t time, uint32_t axis, wl_fixed_t value) override
+        {
+            events.append(axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL ? QStringLiteral("H") : QStringLiteral("V"));
+        }
+    };
+
+    // Only the private WaylandTestApplication's lock state drives the filter.
+    // The client being measured is a synthetic overlay on that compositor.
+    PointerProbe pointer(Test::kwinSeat()->get_pointer());
+    QVERIFY(wl_pointer_get_version(pointer.object()) >= WL_POINTER_WARP_SINCE_VERSION);
+    QSignalSpy enterSpy(&pointer, &Test::WlPointer::entered);
+    QSignalSpy leftSpy(&pointer, &Test::WlPointer::left);
+    QSignalSpy motionSpy(&pointer, &Test::WlPointer::motion);
+    QSignalSpy buttonSpy(&pointer, &Test::WlPointer::buttonStateChanged);
+    connect(&pointer, &Test::WlPointer::motion, this, [&] {
+        pointer.events.append(QStringLiteral("motion"));
+    });
+
+    auto [window, surface, shell] = showWindow();
+    QVERIFY(window);
+    window->move(QPointF(100, 100));
+    const QPointF origin(135, 125);
+    Test::pointerMotion(origin, 1);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(pointer.enteredSurface(), static_cast<wl_surface *>(*surface));
+    pointer.events.clear();
+    const QPointF unlockedWarp = origin + QPointF(2, 0);
+    input()->pointer()->warp(unlockedWarp);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(pointer.events, (QStringList{QStringLiteral("warp"), QStringLiteral("frame")}));
+    const QPointF unlockedLocal = window->mapToLocal(unlockedWarp);
+    QCOMPARE(pointer.warpPosition, unlockedLocal);
+
+    window->setLockScreenOverlay(true);
+    const auto releaseLock = qScopeGuard([this] {
+        if (waylandServer()->isScreenLocked()) {
+            unlock();
+        }
+    });
+    LOCK;
+    window->updateLayer();
+    Test::pointerMotion(origin, 2);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(pointer.enteredSurface(), static_cast<wl_surface *>(*surface));
+    QCOMPARE(waylandServer()->seat()->focusedPointerSurface(), window->surface());
+    const int enters = enterSpy.count();
+    const int leaves = leftSpy.count();
+    pointer.events.clear();
+    motionSpy.clear();
+
+    auto *device = static_cast<WaylandTestApplication *>(kwinApp())->virtualPointer();
+    const auto axis = [device](PointerAxis orientation) {
+        Q_EMIT device->pointerAxisChanged(orientation, 5, 0, PointerAxisSource::Unknown,
+                                          false, false, std::chrono::milliseconds(3), device);
+    };
+    axis(PointerAxis::Horizontal);
+    QVERIFY(Test::waylandSync());
+    QVERIFY(pointer.events.isEmpty());
+    input()->pointer()->warp(input()->globalPointer());
+    QVERIFY(Test::waylandSync());
+    QVERIFY(pointer.events.isEmpty());
+    QCOMPARE(motionSpy.count(), 0);
+    axis(PointerAxis::Vertical);
+    Q_EMIT device->pointerFrame(device);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(pointer.events, (QStringList{QStringLiteral("H"), QStringLiteral("V"), QStringLiteral("frame")}));
+
+    // Actual motion during an open group uses the input device's boundary too.
+    pointer.events.clear();
+    axis(PointerAxis::Horizontal);
+    const QPointF batchedWarp = origin + QPointF(3, 1);
+    input()->pointer()->warp(batchedWarp);
+    QVERIFY(Test::waylandSync());
+    QVERIFY(pointer.events.isEmpty());
+    QCOMPARE(motionSpy.count(), 0);
+    axis(PointerAxis::Vertical);
+    Q_EMIT device->pointerFrame(device);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(pointer.events, (QStringList{QStringLiteral("H"), QStringLiteral("motion"), QStringLiteral("V"), QStringLiteral("frame")}));
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.first().first().toPointF(), window->mapToLocal(batchedWarp));
+    pointer.events.clear();
+    motionSpy.clear();
+
+    // The focused overlay receives motion through LockScreenFilter, which consumes warp.
+    const QPointF lockedWarp = origin + QPointF(10, 2);
+    input()->pointer()->warp(lockedWarp);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.first().first().toPointF(), window->mapToLocal(lockedWarp));
+    const QStringList warpEvents = pointer.events;
+
+    QSignalSpy bufferSpy(window, &Window::bufferGeometryChanged);
+    shell->xdgSurface()->set_window_geometry(6, 0, 100, 50);
+    Test::render(surface.get(), QSize(106, 50), Qt::cyan);
+    // This suite disconnects Display::flush from the running dispatcher.
+    Test::flushWaylandConnection();
+    QTRY_COMPARE(bufferSpy.count(), 1);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 2);
+    QCOMPARE(motionSpy.last().first().toPointF(), window->mapToLocal(lockedWarp));
+    QCOMPARE(warpEvents, (QStringList{QStringLiteral("motion"), QStringLiteral("frame")}));
+    QCOMPARE(pointer.events, (QStringList{QStringLiteral("motion"), QStringLiteral("frame"), QStringLiteral("motion"), QStringLiteral("frame")}));
+    QCOMPARE(input()->globalPointer(), lockedWarp);
+    QCOMPARE(enterSpy.count(), enters);
+    QCOMPARE(leftSpy.count(), leaves);
+    QCOMPARE(buttonSpy.count(), 0);
+    QCOMPARE(pointer.warpPosition, unlockedLocal);
+    QVERIFY(waylandServer()->isScreenLocked());
+    UNLOCK;
 }
 
 void LockScreenTest::testPointerButton()

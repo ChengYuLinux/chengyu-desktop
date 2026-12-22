@@ -435,6 +435,7 @@ void X11WindowedBackend::handleEvent(xcb_generic_event_t *e)
         }
         const QPointF position = output->mapFromGlobal(QPointF(event->root_x, event->root_y));
         Q_EMIT m_pointerDevice->pointerMotionAbsolute(position, std::chrono::milliseconds(event->time), m_pointerDevice.get());
+        Q_EMIT m_pointerDevice->pointerFrame(m_pointerDevice.get());
     } break;
     case XCB_CLIENT_MESSAGE:
         handleClientMessage(reinterpret_cast<xcb_client_message_event_t *>(e));

@@ -17,6 +17,8 @@
 #include "utils/common.h"
 #include "utils/resource.h"
 
+#include <QScopedValueRollback>
+
 namespace KWin
 {
 
@@ -103,11 +105,27 @@ void PointerInterfacePrivate::pointer_bind_resource(Resource *resource)
     const ClientConnection *focusedClient = focusedSurface ? focusedSurface->client() : nullptr;
 
     if (focusedClient && focusedClient->client() == resource->client()) {
-        const QPointF position = focusedSurface->toSurfaceLocal(lastPosition);
-        send_enter(resource->handle, focusedSerial, focusedSurface->resource(), wl_fixed_from_double(position.x()), wl_fixed_from_double(position.y()));
+        // A late listener starts at the current coordinate, including a
+        // position that older listeners are still waiting to receive. It does
+        // not join their pending axis frame.
+        if (!latestPosition) {
+            latestPosition = rememberPosition(lastPosition);
+        }
+        sendEnter(resource, *latestPosition);
         if (resource->version() >= WL_POINTER_FRAME_SINCE_VERSION) {
             send_frame(resource->handle);
         }
+    }
+}
+
+void PointerInterfacePrivate::pointer_destroy_resource(Resource *resource)
+{
+    pendingFrames.remove(resource);
+    axisFrames.remove(resource);
+    deliveredPositions.remove(resource);
+    if (focusedSurface && focusedSurface->client()->client() == resource->client()
+        && !resourceMap().contains(resource->client())) {
+        latestPosition.reset();
     }
 }
 
@@ -115,24 +133,253 @@ void PointerInterfacePrivate::sendLeave(quint32 serial)
 {
     const QList<Resource *> pointerResources = pointersForClient(focusedSurface->client());
     for (Resource *resource : pointerResources) {
+        sendAxisFrames(resource);
         send_leave(resource->handle, serial, focusedSurface->resource());
+        markFramePending(resource);
+    }
+    latestPosition.reset();
+    deliveredPositions.clear();
+}
+
+QPoint PointerInterfacePrivate::toProtocolPosition(const QPointF &position) const
+{
+    const QPointF local = focusedSurface->toSurfaceLocal(position);
+    return QPoint(wl_fixed_from_double(local.x()), wl_fixed_from_double(local.y()));
+}
+
+void PointerInterfacePrivate::sendEnter(const QPointF &position)
+{
+    ++focusGeneration;
+    const PositionSample sample = rememberPosition(position);
+    const QList<Resource *> pointerResources = pointersForClient(focusedSurface->client());
+    latestPosition = pointerResources.isEmpty() ? std::optional<PositionSample>() : sample;
+    for (Resource *resource : pointerResources) {
+        sendEnter(resource, sample);
+        markFramePending(resource);
     }
 }
 
-void PointerInterfacePrivate::sendEnter(const QPointF &position, quint32 serial)
+void PointerInterfacePrivate::sendEnter(Resource *resource, const PositionSample &position)
 {
-    const QList<Resource *> pointerResources = pointersForClient(focusedSurface->client());
-    for (Resource *resource : pointerResources) {
-        send_enter(resource->handle, serial, focusedSurface->resource(), wl_fixed_from_double(position.x()), wl_fixed_from_double(position.y()));
+    send_enter(resource->handle, focusedSerial, focusedSurface->resource(), position.wire.x(), position.wire.y());
+    deliveredPositions.insert(resource, position);
+}
+
+PointerInterfacePrivate::PositionSample PointerInterfacePrivate::rememberPosition(const QPointF &position)
+{
+    lastPosition = position;
+    return {toProtocolPosition(position), focusGeneration, ++positionSequence};
+}
+
+void PointerInterfacePrivate::sendTrackedMotion(Resource *resource, quint32 time, const PositionSample &position)
+{
+    const auto delivered = deliveredPositions.constFind(resource);
+    if (position.focus != focusGeneration || delivered == deliveredPositions.cend() || delivered->sequence > position.sequence) {
+        return;
+    }
+    send_motion(resource->handle, time, position.wire.x(), position.wire.y());
+    deliveredPositions.insert(resource, position);
+}
+
+void PointerInterfacePrivate::markFramePending(Resource *resource)
+{
+    if (resource->version() >= WL_POINTER_FRAME_SINCE_VERSION) {
+        const QPointer<const QObject> source(frameSource ? frameSource.data() : seat);
+        auto &sources = pendingFrames[resource].sources;
+        if (!sources.contains(source)) {
+            sources.append(source);
+        }
+    }
+}
+
+PointerInterfacePrivate::AxisFrame &PointerInterfacePrivate::queueAxisFrame(Resource *resource)
+{
+    const QPointer<const QObject> source(frameSource ? frameSource.data() : seat);
+    auto &frames = axisFrames[resource];
+    for (auto &frame : frames) {
+        if (frame.source == source) {
+            return frame;
+        }
+    }
+    frames.append(AxisFrame{.source = source});
+    return frames.last();
+}
+
+PointerInterfacePrivate::AxisFrame *PointerInterfacePrivate::axisFrameForMotionOrButton(Resource *resource, bool independent)
+{
+    auto it = axisFrames.find(resource);
+    if (it == axisFrames.end()) {
+        return nullptr;
+    }
+    const auto *source = frameSource ? frameSource.data() : seat;
+    AxisFrame *target = nullptr;
+    for (auto &frame : it.value()) {
+        if (frame.source == source) {
+            target = &frame;
+            break;
+        }
+    }
+    if (!target && independent) {
+        target = &it.value().first();
+    }
+    // Axes wait for their source's frame. Positions and buttons must retain
+    // acceptance order even when another source's axis frame finishes first.
+    // Keep their relative order and close that prefix independently.
+    for (auto &frame : it.value()) {
+        if (&frame != target) {
+            sendPositionedEvents(resource, frame);
+        }
+    }
+    return target;
+}
+
+void PointerInterfacePrivate::sendStationaryPositionBeforePress(Resource *resource)
+{
+    auto axes = axisFrames.find(resource);
+    if (axes != axisFrames.end()) {
+        for (auto &frame : axes.value()) {
+            if (frame.stationaryPosition) {
+                // Publish the coordinate and its frame before the click. Keep
+                // the axes queued until their own source's real boundary.
+                sendPositionedEvents(resource, frame);
+            }
+        }
+    }
+    const auto pending = pendingFrames.find(resource);
+    if (pending != pendingFrames.end() && pending->stationaryPosition) {
+        send_frame(resource->handle);
+        pendingFrames.erase(pending);
+    }
+}
+
+void PointerInterfacePrivate::sendPositionedEvents(Resource *resource, AxisFrame &frame)
+{
+    bool sent = false;
+    frame.events.removeIf([&](const AxisFrame::Event &event) {
+        if (!event.positioned) {
+            return false;
+        }
+        if (!sent && pendingFrames.remove(resource)) {
+            send_frame(resource->handle);
+        }
+        event.send();
+        sent = true;
+        return true;
+    });
+    if (sent) {
+        frame.lastMotion.reset();
+        frame.stationaryPosition = false;
+        if (resource->version() >= WL_POINTER_FRAME_SINCE_VERSION) {
+            send_frame(resource->handle);
+        }
+    }
+}
+
+void PointerInterfacePrivate::sendAxisFrame(Resource *resource, qsizetype index)
+{
+    auto it = axisFrames.find(resource);
+    AxisFrame frame = it.value().takeAt(index);
+    if (it.value().isEmpty()) {
+        axisFrames.erase(it);
+    }
+    const auto pending = pendingFrames.constFind(resource);
+    if (pending != pendingFrames.cend()
+        && (pending->sources.size() != 1 || !pending->sources.contains(frame.source))) {
+        send_frame(resource->handle);
+        pendingFrames.remove(resource);
+    }
+    const QScopedValueRollback source(frameSource, frame.source);
+    for (const auto &event : std::as_const(frame.events)) {
+        event.send();
+    }
+    if (resource->version() >= WL_POINTER_FRAME_SINCE_VERSION) {
+        send_frame(resource->handle);
+    }
+    pendingFrames.remove(resource);
+}
+
+void PointerInterfacePrivate::sendAxisFrames(Resource *resource)
+{
+    while (axisFrames.contains(resource)) {
+        sendAxisFrame(resource, 0);
+    }
+}
+
+void PointerInterfacePrivate::sendAxisFramesForSource(const QObject *source)
+{
+    const auto resources = axisFrames.keys();
+    for (Resource *resource : resources) {
+        const auto it = axisFrames.constFind(resource);
+        const auto &frames = it.value();
+        for (qsizetype i = 0; i < frames.size(); ++i) {
+            if (frames.at(i).source == source) {
+                sendAxisFrame(resource, i);
+                break;
+            }
+        }
+    }
+}
+
+void PointerInterfacePrivate::sendAxisSource(Resource *resource, axis_source source)
+{
+    auto &pending = pendingFrames[resource];
+    const QPointer<const QObject> device(frameSource ? frameSource.data() : seat);
+    const bool otherDevice = !pending.sources.isEmpty() && !pending.sources.contains(device);
+    const bool differentSource = pending.axisSource && pending.axisSource != source;
+    if (otherDevice || differentSource) {
+        // Source metadata describes all axes in this wire frame. Keep a new
+        // device's labelled axes apart from axes already on the wire.
+        send_frame(resource->handle);
+        pending = {};
+    }
+    if (!pending.axisSource) {
+        send_axis_source(resource->handle, source);
+        pending.axisSource = source;
     }
 }
 
 void PointerInterfacePrivate::sendFrame()
 {
-    const QList<Resource *> pointerResources = pointersForClient(focusedSurface->client());
-    for (Resource *resource : pointerResources) {
-        if (resource->version() >= WL_POINTER_FRAME_SINCE_VERSION) {
-            send_frame(resource->handle);
+    const auto resources = axisFrames.keys();
+    for (Resource *resource : resources) {
+        sendAxisFrames(resource);
+    }
+    for (auto it = pendingFrames.cbegin(); it != pendingFrames.cend(); ++it) {
+        send_frame(it.key()->handle);
+    }
+    pendingFrames.clear();
+}
+
+void PointerInterfacePrivate::sendFrameForSource(bool retiring)
+{
+    if (!frameSource) {
+        if (!retiring) {
+            sendFrame();
+        }
+        return;
+    }
+
+    // An axis frame is serialized only at its own source boundary. A completed
+    // B frame can reach the client while A still waits for another axis.
+    sendAxisFramesForSource(frameSource.data());
+    for (auto it = pendingFrames.begin(); it != pendingFrames.end();) {
+        auto &sources = it.value().sources;
+        if (!sources.contains(frameSource)) {
+            ++it;
+            continue;
+        }
+        if (retiring) {
+            sources.removeIf([this](const QPointer<const QObject> &source) {
+                return !source || source == frameSource;
+            });
+        }
+        if (!retiring || sources.isEmpty()) {
+            // A real boundary ends the resource's wire group. Retirement
+            // only balances the departing source and leaves other inputs open.
+            send_frame(it.key()->handle);
+            it = pendingFrames.erase(it);
+        } else {
+            ++it;
         }
     }
 }
@@ -189,9 +436,8 @@ void PointerInterface::sendEnter(SurfaceInterface *surface, const QPointF &posit
         Q_EMIT focusedSurfaceChanged();
     });
 
-    d->sendEnter(d->focusedSurface->toSurfaceLocal(position), serial);
+    d->sendEnter(position);
     d->sendFrame();
-    d->lastPosition = position;
 
     Q_EMIT focusedSurfaceChanged();
 }
@@ -231,8 +477,21 @@ void PointerInterface::sendButton(quint32 button, PointerButtonState state, quin
 
     const auto pointerResources = d->pointersForClient(d->focusedSurface->client());
     const quint32 waylandState = pointerButtonStateToWaylandState(state);
+    const auto time = d->seat->timestamp().count();
+    if (state == PointerButtonState::Pressed) {
+        for (PointerInterfacePrivate::Resource *resource : pointerResources) {
+            d->sendStationaryPositionBeforePress(resource);
+        }
+    }
     for (PointerInterfacePrivate::Resource *resource : pointerResources) {
-        d->send_button(resource->handle, serial, d->seat->timestamp().count(), button, waylandState);
+        if (auto *frame = d->axisFrameForMotionOrButton(resource, false)) {
+            frame->events.append({[this, resource, serial, time, button, waylandState] {
+                d->send_button(resource->handle, serial, time, button, waylandState);
+            }, true});
+            continue;
+        }
+        d->send_button(resource->handle, serial, time, button, waylandState);
+        d->markFramePending(resource);
     }
 }
 
@@ -305,115 +564,170 @@ void PointerInterface::sendAxis(Qt::Orientation orientation, qreal delta, qint32
             continue;
         }
 
-        if (source != PointerAxisSource::Unknown && version >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION) {
-            PointerInterfacePrivate::axis_source wlSource;
-            switch (source) {
-            case PointerAxisSource::Wheel:
-                wlSource = PointerInterfacePrivate::axis_source_wheel;
-                break;
-            case PointerAxisSource::Finger:
-                wlSource = PointerInterfacePrivate::axis_source_finger;
-                break;
-            case PointerAxisSource::Continuous:
-                wlSource = PointerInterfacePrivate::axis_source_continuous;
-                break;
-            case PointerAxisSource::WheelTilt:
-                wlSource = PointerInterfacePrivate::axis_source_wheel_tilt;
-                break;
-            default:
-                Q_UNREACHABLE();
-                break;
-            }
-            d->send_axis_source(resource->handle, wlSource);
+        if (!delta && version < WL_POINTER_AXIS_STOP_SINCE_VERSION) {
+            continue;
         }
-
-        const auto wlOrientation =
-            (orientation == Qt::Vertical) ? PointerInterfacePrivate::axis_vertical_scroll : PointerInterfacePrivate::axis_horizontal_scroll;
-
-        if (delta) {
-            if (version >= WL_POINTER_AXIS_RELATIVE_DIRECTION_SINCE_VERSION) {
-                auto wlRelativeDirection = inverted ? PointerInterfacePrivate::axis_relative_direction_inverted : PointerInterfacePrivate::axis_relative_direction_identical;
-
-                d->send_axis_relative_direction(resource->handle, wlOrientation, wlRelativeDirection);
-            }
-            if (deltaV120) {
-                if (version >= WL_POINTER_AXIS_VALUE120_SINCE_VERSION) {
-                    // Send high resolution scroll events if client supports them
-                    d->send_axis_value120(resource->handle, wlOrientation, deltaV120);
-                    d->send_axis(resource->handle, d->seat->timestamp().count(), wlOrientation,
-                                 wl_fixed_from_double(delta));
-                } else {
-                    if (version >= WL_POINTER_AXIS_DISCRETE_SINCE_VERSION && valueDiscrete) {
-                        // Send discrete scroll events if client supports them.
-                        d->send_axis_discrete(resource->handle, wlOrientation,
-                                              valueDiscrete);
-                    }
-                    // Send accumulated axis values
-                    d->send_axis(resource->handle, d->seat->timestamp().count(), wlOrientation,
-                                 wl_fixed_from_double(valueAxisLowRes));
+        const auto time = d->seat->timestamp().count();
+        auto &frame = d->queueAxisFrame(resource);
+        frame.events.append({[this, resource, time, version, orientation, delta, deltaV120, source, inverted, valueDiscrete, valueAxisLowRes] {
+            if (source != PointerAxisSource::Unknown && version >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION) {
+                PointerInterfacePrivate::axis_source wlSource;
+                switch (source) {
+                case PointerAxisSource::Wheel:
+                    wlSource = PointerInterfacePrivate::axis_source_wheel;
+                    break;
+                case PointerAxisSource::Finger:
+                    wlSource = PointerInterfacePrivate::axis_source_finger;
+                    break;
+                case PointerAxisSource::Continuous:
+                    wlSource = PointerInterfacePrivate::axis_source_continuous;
+                    break;
+                case PointerAxisSource::WheelTilt:
+                    wlSource = PointerInterfacePrivate::axis_source_wheel_tilt;
+                    break;
+                default:
+                    Q_UNREACHABLE();
+                    break;
                 }
-            } else {
-                // Finger or continuous scroll
-                d->send_axis(resource->handle, d->seat->timestamp().count(), wlOrientation,
-                             wl_fixed_from_double(delta));
+                d->sendAxisSource(resource, wlSource);
             }
-        } else if (version >= WL_POINTER_AXIS_STOP_SINCE_VERSION) {
-            d->send_axis_stop(resource->handle, d->seat->timestamp().count(), wlOrientation);
-        }
+
+            const auto wlOrientation =
+                (orientation == Qt::Vertical) ? PointerInterfacePrivate::axis_vertical_scroll : PointerInterfacePrivate::axis_horizontal_scroll;
+
+            if (delta) {
+                if (version >= WL_POINTER_AXIS_RELATIVE_DIRECTION_SINCE_VERSION) {
+                    auto wlRelativeDirection = inverted ? PointerInterfacePrivate::axis_relative_direction_inverted : PointerInterfacePrivate::axis_relative_direction_identical;
+
+                    d->send_axis_relative_direction(resource->handle, wlOrientation, wlRelativeDirection);
+                }
+                if (deltaV120) {
+                    if (version >= WL_POINTER_AXIS_VALUE120_SINCE_VERSION) {
+                        // Send high resolution scroll events if client supports them
+                        d->send_axis_value120(resource->handle, wlOrientation, deltaV120);
+                        d->send_axis(resource->handle, time, wlOrientation,
+                                     wl_fixed_from_double(delta));
+                    } else {
+                        if (version >= WL_POINTER_AXIS_DISCRETE_SINCE_VERSION && valueDiscrete) {
+                            // Send discrete scroll events if client supports them.
+                            d->send_axis_discrete(resource->handle, wlOrientation,
+                                                  valueDiscrete);
+                        }
+                        // Send accumulated axis values
+                        d->send_axis(resource->handle, time, wlOrientation,
+                                     wl_fixed_from_double(valueAxisLowRes));
+                    }
+                } else {
+                    // Finger or continuous scroll
+                    d->send_axis(resource->handle, time, wlOrientation,
+                                 wl_fixed_from_double(delta));
+                }
+            } else if (version >= WL_POINTER_AXIS_STOP_SINCE_VERSION) {
+                d->send_axis_stop(resource->handle, time, wlOrientation);
+            }
+        }});
     }
 }
 
-void PointerInterface::sendMotion(const QPointF &position)
+void PointerInterface::sendMotion(const QPointF &position, bool standalone)
 {
-    d->lastPosition = position;
-
-    if (!d->focusedSurface) {
-        return;
+    if (d->focusedSurface) {
+        d->sendMotion(position, standalone ? PointerInterfacePrivate::MotionFrame::Standalone : PointerInterfacePrivate::MotionFrame::Input);
     }
+}
 
-    const QPointF localPos = d->focusedSurface->toSurfaceLocal(position);
+std::optional<QPoint> PointerInterfacePrivate::lastMotionFor(Resource *resource) const
+{
+    const auto axes = axisFrames.constFind(resource);
+    if (axes != axisFrames.cend()) {
+        // The ordering rules keep queued positions in at most one axis frame
+        // per resource, regardless of how many axis sources are open.
+        for (const auto &frame : axes.value()) {
+            if (frame.lastMotion) {
+                return frame.lastMotion;
+            }
+        }
+    }
+    const auto delivered = deliveredPositions.constFind(resource);
+    if (delivered != deliveredPositions.cend()) {
+        return delivered->wire;
+    }
+    return std::nullopt;
+}
 
-    const auto pointerResources = d->pointersForClient(d->focusedSurface->client());
-    for (PointerInterfacePrivate::Resource *resource : pointerResources) {
-        d->send_motion(resource->handle, d->seat->timestamp().count(), wl_fixed_from_double(localPos.x()), wl_fixed_from_double(localPos.y()));
+void PointerInterfacePrivate::sendMotion(const QPointF &position, MotionFrame frame)
+{
+    const PositionSample sample = rememberPosition(position);
+    const auto time = seat->timestamp().count();
+    const auto pointerResources = pointersForClient(focusedSurface->client());
+    latestPosition = pointerResources.isEmpty() ? std::optional<PositionSample>() : sample;
+    for (Resource *resource : pointerResources) {
+        const bool stationary = frame == MotionFrame::Stationary;
+        if (stationary && lastMotionFor(resource) == sample.wire) {
+            // Deduplicate before choosing a batch: choosing one can publish
+            // another device's queued positions even when nothing changed.
+            continue;
+        }
+        auto *axisFrame = axisFrameForMotionOrButton(resource, frame != MotionFrame::Input);
+        if (axisFrame) {
+            axisFrame->lastMotion = sample.wire;
+            axisFrame->stationaryPosition |= stationary;
+            axisFrame->events.append({[this, resource, time, sample] {
+                sendTrackedMotion(resource, time, sample);
+            }, true});
+            continue;
+        }
+        sendTrackedMotion(resource, time, sample);
+        if (frame == MotionFrame::Input) {
+            markFramePending(resource);
+        } else if (resource->version() >= WL_POINTER_FRAME_SINCE_VERSION) {
+            auto pending = pendingFrames.find(resource);
+            if (pending == pendingFrames.end()) {
+                // An independent motion joins an existing batch or closes its own frame.
+                send_frame(resource->handle);
+            } else {
+                pending->stationaryPosition |= stationary;
+            }
+        }
     }
 }
 
 void PointerInterface::sendWarp(const QPointF &position)
 {
-    d->lastPosition = position;
-
     if (!d->focusedSurface) {
         return;
     }
 
-    const QPointF localPos = d->focusedSurface->toSurfaceLocal(position);
+    // Native warp cannot share a frame with enter or motion.
+    d->sendFrame();
+    const auto sample = d->rememberPosition(position);
+    const QPoint wirePosition = sample.wire;
 
     const auto pointerResources = d->pointersForClient(d->focusedSurface->client());
+    d->latestPosition = pointerResources.isEmpty() ? std::optional<PointerInterfacePrivate::PositionSample>() : sample;
+    bool legacyWarp = false;
+    const std::chrono::milliseconds timestampMs = d->seat->timestamp();
     for (PointerInterfacePrivate::Resource *resource : pointerResources) {
         if (resource->version() >= WL_POINTER_WARP_SINCE_VERSION) {
-            d->send_warp(resource->handle, wl_fixed_from_double(localPos.x()), wl_fixed_from_double(localPos.y()));
+            d->send_warp(resource->handle, wirePosition.x(), wirePosition.y());
         } else {
-            // Warps don't generate relative motion, and synthesizing relative motion from a warp can confuse games,
-            // so send a relative motion event with a zero delta to signal the warp instead.
-            const std::chrono::milliseconds timestampMs = d->seat->timestamp();
-            d->send_motion(resource->handle, timestampMs.count(), wl_fixed_from_double(localPos.x()), wl_fixed_from_double(localPos.y()));
-
-            auto relativePointer = RelativePointerV1Interface::get(this);
-            if (relativePointer) {
-                const std::chrono::microseconds timestampUs = std::chrono::duration_cast<std::chrono::microseconds>(timestampMs);
-                relativePointer->sendRelativeMotion(QPointF(0, 0), QPointF(0, 0), timestampUs);
-            }
+            d->send_motion(resource->handle, timestampMs.count(), wirePosition.x(), wirePosition.y());
+            legacyWarp = true;
         }
-        // TODO: Make PointerInputRedirection send a frame event instead.
-        d->sendFrame();
+        d->deliveredPositions.insert(resource, sample);
+        d->markFramePending(resource);
     }
+    if (legacyWarp) {
+        // The legacy absolute motion is accompanied by a zero relative delta.
+        d->relativePointersV1->sendRelativeMotion(QPointF(), QPointF(), timestampMs, true);
+    }
+    d->sendFrame();
 }
 
 void PointerInterface::sendFrame()
 {
     if (d->focusedSurface) {
-        d->sendFrame();
+        d->sendFrameForSource();
     }
 }
 

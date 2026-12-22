@@ -43,11 +43,17 @@
 #include <KLocalizedString>
 
 #include <QHoverEvent>
+#include <QScopedValueRollback>
 #include <QWindow>
 
 #include <linux/input.h>
 
 #include <cmath>
+
+namespace
+{
+bool s_dispatchingPointerMotion = false;
+}
 
 namespace KWin
 {
@@ -190,6 +196,25 @@ void PointerInputRedirection::updateToReset()
     }
 }
 
+class PointerFrameSourceScope
+{
+public:
+    explicit PointerFrameSourceScope(InputDevice *device)
+        : m_seat(waylandServer()->seat())
+        , m_previous(m_seat->setPointerFrameSource(device ? device->pointerFrameSource() : m_seat))
+    {
+    }
+
+    ~PointerFrameSourceScope()
+    {
+        m_seat->setPointerFrameSource(m_previous.data());
+    }
+
+private:
+    SeatInterface *m_seat;
+    QPointer<const QObject> m_previous;
+};
+
 class PositionUpdateBlocker
 {
 public:
@@ -269,6 +294,7 @@ void PointerInputRedirection::processMotionInternal(const QPointF &pos, const QP
     }
 
     PositionUpdateBlocker blocker(this);
+    const QScopedValueRollback motionDispatch(s_dispatchingPointerMotion, true);
     updatePosition(pos, delta, time);
 
     PointerMotionEvent event{
@@ -284,8 +310,14 @@ void PointerInputRedirection::processMotionInternal(const QPointF &pos, const QP
     };
 
     update();
+    const PointerFrameSourceScope frameSource(device);
     input()->processSpies(&InputEventSpy::pointerMotion, &event);
     input()->processFilters(&InputEventFilter::pointerMotion, &event);
+    // Device batches have a separate frame signal. Device-less emulation and
+    // deferred motion dispatch have no later frame, and warp closes its own.
+    if (!device && type == MotionType::Motion) {
+        processFrame();
+    }
 }
 
 void PointerInputRedirection::processButton(uint32_t button, PointerButtonState state, std::chrono::microseconds time, InputDevice *device)
@@ -313,6 +345,7 @@ void PointerInputRedirection::processButton(uint32_t button, PointerButtonState 
         .timestamp = time,
     };
 
+    const PointerFrameSourceScope frameSource(device);
     input()->processSpies(&InputEventSpy::pointerButton, &event);
     input()->processFilters(&InputEventFilter::pointerButton, &event);
     if (state == PointerButtonState::Pressed) {
@@ -327,6 +360,9 @@ void PointerInputRedirection::processButton(uint32_t button, PointerButtonState 
 
     if (state == PointerButtonState::Released) {
         update();
+    }
+    if (!device) {
+        processFrame();
     }
 }
 
@@ -362,8 +398,12 @@ void PointerInputRedirection::processAxis(PointerAxis axis, qreal delta, qint32 
         m_cursor->updateScrollCursor(axis, delta);
     }
 
+    const PointerFrameSourceScope frameSource(device);
     input()->processSpies(&InputEventSpy::pointerAxis, &event);
     input()->processFilters(&InputEventFilter::pointerAxis, &event);
+    if (!device) {
+        processFrame();
+    }
 }
 
 void PointerInputRedirection::processSwipeGestureBegin(int fingerCount, std::chrono::microseconds time, KWin::InputDevice *device)
@@ -552,7 +592,21 @@ void PointerInputRedirection::processFrame(KWin::InputDevice *device)
         return;
     }
 
-    input()->processFilters(&InputEventFilter::pointerFrame);
+    const PointerFrameSourceScope frameSource(device);
+    auto *seat = waylandServer()->seat();
+    const QPointer<const QObject> deliverySource(device ? device->pointerFrameSource() : input());
+    const bool retiring = device && device->isFinishingPointerFrameSource();
+    // A source can retire after the active filter has changed. Only consumers
+    // that already received events from it should see that synthetic boundary.
+    if (!retiring) {
+        input()->processFilters(&InputEventFilter::pointerFrame);
+    }
+    // A filter can consume a real boundary after input was already forwarded.
+    // Settle any outstanding Wayland contribution from this source as well.
+    if (deliverySource) {
+        seat->completePointerFrameSource(retiring);
+        Q_EMIT input()->pointerFrameSourceFinished(deliverySource.data(), retiring);
+    }
 }
 
 bool PointerInputRedirection::areButtonsPressed() const
@@ -654,7 +708,41 @@ void PointerInputRedirection::focusUpdate(Window *focusOld, Window *focusNow)
     seat->notifyPointerEnter(focusNow->surface(), m_pos, focusNow->inputTransformation());
 
     m_focusGeometryConnection = connect(focusNow, &Window::inputTransformationChanged, this, [this]() {
-        waylandServer()->seat()->setFocusedPointerSurfaceTransformation(focus()->inputTransformation());
+        if (!focus() || !focus()->surface()) {
+            return;
+        }
+        auto *seat = waylandServer()->seat();
+        const QMatrix4x4 transformation = focus()->inputTransformation();
+        // Drag, touch and window selection keep their own target rules. A motion
+        // event that is already on the stack delivers the single pointer event.
+        const bool frozen = seat->isDragPointer() || seat->isTouchSequence() || input()->isSelectingWindow();
+        if (s_dispatchingPointerMotion || frozen) {
+            seat->setFocusedPointerSurfaceTransformation(transformation, false);
+            return;
+        }
+
+        static bool revalidating = false;
+        if (revalidating) {
+            seat->setFocusedPointerSurfaceTransformation(transformation, false);
+            return;
+        }
+        const QScopedValueRollback revalidation(revalidating, true);
+        const Window *previous = focus();
+        if (!areButtonsPressed()) {
+            update();
+        }
+        if (focus() != previous || seat->focusedPointerSurface() != focus()->surface()) {
+            return;
+        }
+
+        // The surface state for this commit is already applied. Resolve constraints
+        // with the new buffer geometry before exposing the refreshed coordinate.
+        SurfaceInterface *surface = focus()->surface();
+        seat->setFocusedPointerSurfaceTransformation(focus()->inputTransformation(), false);
+        updatePointerConstraints();
+        if (focus() == previous && focus()->surface() == surface && seat->focusedPointerSurface() == surface) {
+            seat->setFocusedPointerSurfaceTransformation(focus()->inputTransformation());
+        }
     });
 
     m_constraintsActivatedConnection = connect(workspace(), &Workspace::windowActivated,

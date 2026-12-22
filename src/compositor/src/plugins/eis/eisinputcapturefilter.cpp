@@ -37,6 +37,40 @@ void EisInputCaptureFilter::clearTouches()
     m_touches.clear();
 }
 
+void EisInputCaptureFilter::markPointerFrame(InputDevice *device)
+{
+    const QPointer<const QObject> source(device ? device->pointerFrameSource() : input());
+    if (!m_pointerFrameSources.contains(source)) {
+        m_pointerFrameSources.append(source);
+    }
+}
+
+void EisInputCaptureFilter::clearPointerFrame()
+{
+    m_pointerFrameSources.clear();
+}
+
+void EisInputCaptureFilter::finishPointerFrameSource(const QObject *source, bool retiring)
+{
+    if (!m_pointerFrameSources.contains(QPointer<const QObject>(source))) {
+        return;
+    }
+    if (retiring) {
+        m_pointerFrameSources.removeIf([source](const QPointer<const QObject> &pending) {
+            return !pending || pending == source;
+        });
+        if (!m_pointerFrameSources.isEmpty()) {
+            return;
+        }
+    }
+    if (auto *capture = m_manager->activeCapture()) {
+        if (const auto pointer = capture->pointer()) {
+            eis_device_frame(pointer, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        }
+    }
+    clearPointerFrame();
+}
+
 bool EisInputCaptureFilter::pointerMotion(PointerMotionEvent *event)
 {
     if (!m_manager->activeCapture()) {
@@ -44,6 +78,7 @@ bool EisInputCaptureFilter::pointerMotion(PointerMotionEvent *event)
     }
     if (const auto pointer = m_manager->activeCapture()->pointer()) {
         eis_device_pointer_motion(pointer, event->delta.x(), event->delta.y());
+        markPointerFrame(event->device);
     }
     return true;
 }
@@ -55,19 +90,14 @@ bool EisInputCaptureFilter::pointerButton(PointerButtonEvent *event)
     }
     if (const auto pointer = m_manager->activeCapture()->pointer()) {
         eis_device_button_button(pointer, event->nativeButton, event->state == PointerButtonState::Pressed);
+        markPointerFrame(event->device);
     }
     return true;
 }
 
 bool EisInputCaptureFilter::pointerFrame()
 {
-    if (!m_manager->activeCapture()) {
-        return false;
-    }
-    if (const auto pointer = m_manager->activeCapture()->pointer()) {
-        eis_device_frame(pointer, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-    }
-    return true;
+    return m_manager->activeCapture() != nullptr;
 }
 
 bool EisInputCaptureFilter::pointerAxis(PointerAxisEvent *event)
@@ -97,6 +127,7 @@ bool EisInputCaptureFilter::pointerAxis(PointerAxisEvent *event)
                 eis_device_scroll_stop(pointer, false, true);
             }
         }
+        markPointerFrame(event->device);
     }
     return true;
 }

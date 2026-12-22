@@ -317,7 +317,9 @@ public:
         if (pointerSurfaceAllowed()) {
             // TODO: should the pointer position always stay in sync, i.e. not do the check?
             seat->setTimestamp(event->timestamp);
-            seat->notifyPointerMotion(event->position);
+            // This is ordinary motion on the wire, with no device frame to
+            // follow when the compositor itself requested the warp.
+            seat->notifyPointerMotion(event->position, event->warp && !event->device);
         }
         return true;
     }

@@ -40,7 +40,7 @@ protected:
     std::unique_ptr<WindowItem> createItem(Item *parentItem) override;
 
     void cleanGrouping();
-    void updateGeometry(const RectF &rect);
+    void updateGeometry(const RectF &rect, LogicalOutput *output = nullptr);
     void markAsMapped();
 
 private:

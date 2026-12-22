@@ -39,10 +39,19 @@ public:
     void uninhibit();
 
 private:
-    struct WindowData
+    struct WindowPlacement
     {
         QString outputUuid;
         RectF geometry;
+        RectF placementArea;
+        bool fromPendingFit;
+        bool fromOutputMove;
+        quint64 selectionRevision;
+    };
+
+    struct WindowData
+    {
+        WindowPlacement placement;
         MaximizeMode maximize;
         QuickTileMode quickTile;
         RectF geometryRestore;
@@ -58,6 +67,7 @@ private:
     void saveFullscreen(Window *window);
     void saveMaximizeGeometryRestore(Window *window);
     void saveFullscreenGeometryRestore(Window *window);
+    WindowPlacement placementForWindow(const Window *window) const;
     WindowData dataForWindow(Window *window) const;
 
     QList<Window *> m_savedWindows;

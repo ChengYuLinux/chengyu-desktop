@@ -11,6 +11,8 @@
 #include "window.h"
 #include "workspace.h"
 
+#include <algorithm>
+
 namespace KWin
 {
 
@@ -19,11 +21,23 @@ PlacementTracker::PlacementTracker(Workspace *workspace)
 {
 }
 
+PlacementTracker::WindowPlacement PlacementTracker::placementForWindow(const Window *window) const
+{
+    const auto source = window->pendingWorkspaceFitSource();
+    return WindowPlacement{
+        .outputUuid = window->moveResizeOutput()->uuid(),
+        .geometry = source.value_or(window->moveResizeGeometry()),
+        .placementArea = m_workspace->clientArea(PlacementArea, window->moveResizeOutput()),
+        .fromPendingFit = source.has_value(),
+        .fromOutputMove = window->explicitMoveOutput() != nullptr,
+        .selectionRevision = window->outputSelection().revision,
+    };
+}
+
 PlacementTracker::WindowData PlacementTracker::dataForWindow(Window *window) const
 {
     return WindowData{
-        .outputUuid = window->moveResizeOutput()->uuid(),
-        .geometry = window->moveResizeGeometry(),
+        .placement = placementForWindow(window),
         .maximize = window->requestedMaximizeMode(),
         .quickTile = window->requestedQuickTileMode(),
         .geometryRestore = window->geometryRestore(),
@@ -39,6 +53,14 @@ void PlacementTracker::add(Window *window)
         return;
     }
     connect(window, &Window::frameGeometryChanged, this, [this, window]() {
+        saveGeometry(window);
+    });
+    connect(window, &Window::workspaceFitCommitted, this, [this, window]() {
+        saveGeometry(window);
+    });
+    connect(window, &Window::outputSelectionChanged, this, [this, window]() {
+        // Choosing the current output can change the revision without moving
+        // the frame. Save it before the next layout transition.
         saveGeometry(window);
     });
     connect(window, &Window::maximizedChanged, this, [this, window]() {
@@ -112,22 +134,47 @@ void PlacementTracker::restore(const QString &key)
                         && window->requestedMaximizeMode() == it->maximize
                         && checkQuickTileMode(it->quickTile)
                         && window->isFullScreen() == it->fullscreen
-                        && window->moveResizeOutput()->uuid() == it->outputUuid;
+                        && window->moveResizeOutput()->uuid() == it->placement.outputUuid;
                 }
             }
             if (!restore) {
                 // restore anyways if the output the window was on got removed
                 if (const auto oldData = oldDataMap.find(window); oldData != oldDataMap.end()) {
                     restore = std::none_of(outputs.begin(), outputs.end(), [&oldData](const auto output) {
-                        return output->uuid() == oldData->outputUuid;
+                        return output->uuid() == oldData->placement.outputUuid;
                     });
                 }
             }
-            if (restore) {
-                window->setQuickTileMode(newData.quickTile, newData.geometry.center());
-                window->setMaximize(newData.maximize & MaximizeMode::MaximizeVertical, newData.maximize & MaximizeMode::MaximizeHorizontal);
-                window->setFullScreen(newData.fullscreen);
-                window->moveResize(newData.geometry);
+            const bool leavingSpecialState = (window->isFullScreen() && !window->isRequestedFullScreen())
+                || (window->maximizeMode() != MaximizeRestore && window->requestedMaximizeMode() == MaximizeRestore)
+                || (window->tile() && !window->requestedTile());
+            const auto &placement = newData.placement;
+            if (restore && !leavingSpecialState && !window->hasPendingUserOutputMove()
+                && placement.selectionRevision == window->outputSelection().revision
+                && !window->isInteractiveMove() && !window->isInteractiveResize()) {
+                const auto output = std::ranges::find(outputs, placement.outputUuid, &LogicalOutput::uuid);
+                if (placement.fromOutputMove) {
+                    if (output == outputs.end() || !window->restoreOutputMove(placement.geometry, *output)) {
+                        continue;
+                    }
+                } else {
+                    window->setQuickTileMode(newData.quickTile, placement.geometry.center());
+                    window->setMaximize(newData.maximize & MaximizeMode::MaximizeVertical, newData.maximize & MaximizeMode::MaximizeHorizontal);
+                    window->setFullScreen(newData.fullscreen);
+                    const bool fitHistory = output != outputs.end()
+                        && (placement.fromPendingFit
+                            || placement.placementArea != m_workspace->clientArea(PlacementArea, *output)
+                            || (window->hasPendingWorkspaceFit() && window->moveResizeOutput() == *output
+                                && window->moveResizeGeometry() == placement.geometry));
+                    const bool crossedOutputs = fitHistory && !placement.fromPendingFit
+                        && std::ranges::any_of(outputs, [&](const auto other) {
+                               return other != *output && placement.geometry.intersects(other->geometry());
+                           });
+                    if (!fitHistory || crossedOutputs
+                        || !window->fitWorkspaceGeometry(*output, placement.geometry, Window::WorkspaceFitReason::HistoryRestore)) {
+                        window->moveResize(placement.geometry);
+                    }
+                }
                 window->setGeometryRestore(newData.geometryRestore);
                 window->setFullscreenGeometryRestore(newData.fullscreenGeometryRestore);
                 m_lastRestoreData[window] = dataForWindow(window);
@@ -148,9 +195,7 @@ void PlacementTracker::init(const QString &key)
 void PlacementTracker::saveGeometry(Window *window)
 {
     if (m_inhibitCount == 0) {
-        auto &data = m_data[m_currentKey][window];
-        data.geometry = window->moveResizeGeometry();
-        data.outputUuid = window->moveResizeOutput()->uuid();
+        m_data[m_currentKey][window].placement = placementForWindow(window);
     }
 }
 

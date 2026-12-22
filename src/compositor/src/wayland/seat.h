@@ -202,7 +202,7 @@ public:
      *
      * Sends a pointer motion event to the focused pointer surface.
      */
-    void notifyPointerMotion(const QPointF &pos);
+    void notifyPointerMotion(const QPointF &pos, bool standalone = false);
     /**
      * Updates the global pointer @p pos.
      *
@@ -298,11 +298,22 @@ public:
      * The default transformation gets generated from the surface position and reset whenever
      * the surface position changes.
      *
+     * When @p refreshMotion is true, the current effective
+     * pointer focus receives one wl_pointer.motion for the current global cursor if that
+     * focus is still the entered surface and the protocol coordinate changed. A new enter
+     * already carries the coordinate, so it is not followed by another motion. The cursor
+     * is not moved and no button event is sent. A button event has no position, so without
+     * this refresh a client keeps the surface-local coordinate from before the buffer origin
+     * moved (for example when an xdg window-geometry inset is removed).
+     *
+     * Pass @p refreshMotion false to store the matrix only. A synchronous pointer motion
+     * samples the stored matrix and delivers the single motion itself.
+     *
      * @see focusedPointerSurfaceTransformation
      * @see focusedPointerSurfacePosition
      * @see setFocusedPointerSurfacePosition
      */
-    void setFocusedPointerSurfaceTransformation(const QMatrix4x4 &transformation);
+    void setFocusedPointerSurfaceTransformation(const QMatrix4x4 &transformation, bool refreshMotion = true);
     /**
      * @returns The transformation applied to pointer position to go from global to local coordinates.
      * @see setFocusedPointerSurfaceTransformation
@@ -317,6 +328,8 @@ public:
      */
     void notifyPointerButton(Qt::MouseButton button, PointerButtonState state);
     void notifyPointerFrame();
+    void completePointerFrameSource(bool retiring = false);
+    QPointer<const QObject> setPointerFrameSource(const QObject *source);
     /**
      * @returns whether the @p button is pressed
      */

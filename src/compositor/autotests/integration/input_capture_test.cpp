@@ -8,6 +8,7 @@
 #include "kwin_wayland_test.h"
 #include "main.h"
 #include "pluginmanager.h"
+#include "pointer_input.h"
 #include "wayland_server.h"
 
 #include <KWayland/Client/pointer.h>
@@ -166,7 +167,7 @@ void TestInputCapture::testInputCapture()
     QSocketNotifier eiNotifier(ei_get_fd(ei), QSocketNotifier::Read);
     QSignalSpy eiReadableSpy(&eiNotifier, &QSocketNotifier::activated);
 
-    const auto drainEi = [&]() {
+    const auto drainEi = [&](QList<ei_event_type> *types = nullptr) {
         auto ping = ei_new_ping(ei);
         auto _ = qScopeGuard([ping]() {
             ei_ping_unref(ping);
@@ -187,6 +188,8 @@ void TestInputCapture::testInputCapture()
                     if (ei_event_pong_get_ping(event) == ping) {
                         quit = true;
                     }
+                } else if (types) {
+                    types->append(ei_event_get_type(event));
                 }
 
                 ei_event_unref(event);
@@ -228,6 +231,21 @@ void TestInputCapture::testInputCapture()
         }
     }
 
+    class RetiringPointer : public Test::VirtualInputDevice
+    {
+    public:
+        using InputDevice::finishPointerFrameSource;
+    } retiring;
+    auto *redirection = input()->pointer();
+    connect(&retiring, &InputDevice::pointerAxisChanged, redirection, &PointerInputRedirection::processAxis);
+    connect(&retiring, &InputDevice::pointerFrame, redirection, &PointerInputRedirection::processFrame);
+    QSignalSpy waylandFrameSpy(pointer.get(), &KWayland::Client::Pointer::frame);
+    Q_EMIT retiring.pointerAxisChanged(PointerAxis::Horizontal, 3, 0, PointerAxisSource::Unknown,
+                                      false, false, std::chrono::milliseconds(++timestamp), &retiring);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(axisSpy.count(), 0);
+    QCOMPARE(waylandFrameSpy.count(), 0);
+
     {
         Test::pointerMotionRelative(delta, ++timestamp);
 
@@ -256,6 +274,35 @@ void TestInputCapture::testInputCapture()
         event = ei_get_event(ei);
         QCOMPARE(ei_event_get_type(event), EI_EVENT_FRAME);
         ei_event_unref(event);
+    }
+
+    {
+        auto *other = static_cast<WaylandTestApplication *>(kwinApp())->virtualPointer();
+        Q_EMIT other->pointerAxisChanged(PointerAxis::Vertical, 5, 0, PointerAxisSource::Unknown,
+                                        false, false, std::chrono::milliseconds(++timestamp), other);
+        retiring.finishPointerFrameSource();
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(axisSpy.count(), 1);
+        QCOMPARE(waylandFrameSpy.count(), 1);
+
+        QList<ei_event_type> capturedEvents;
+        QVERIFY(drainEi(&capturedEvents) >= 0);
+        QVERIFY(!capturedEvents.contains(EI_EVENT_FRAME));
+        Q_EMIT other->pointerFrame(other);
+        QVERIFY(drainEi(&capturedEvents) >= 0);
+        QCOMPARE(capturedEvents, (QList<ei_event_type>{EI_EVENT_SCROLL_DELTA, EI_EVENT_FRAME}));
+
+        capturedEvents.clear();
+        // If the departing source actually sent input to EIS, EIS owns its tail.
+        Q_EMIT retiring.pointerAxisChanged(PointerAxis::Horizontal, 7, 0, PointerAxisSource::Unknown,
+                                          false, false, std::chrono::milliseconds(++timestamp), &retiring);
+        retiring.finishPointerFrameSource();
+        QVERIFY(drainEi(&capturedEvents) >= 0);
+        QCOMPARE(capturedEvents, (QList<ei_event_type>{EI_EVENT_SCROLL_DELTA, EI_EVENT_FRAME}));
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(axisSpy.count(), 1);
+        QCOMPARE(waylandFrameSpy.count(), 1);
+        axisSpy.clear();
     }
 
     {

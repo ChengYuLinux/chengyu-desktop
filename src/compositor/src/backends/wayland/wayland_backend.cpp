@@ -29,6 +29,7 @@
 #include <KWayland/Client/touch.h>
 
 #include <QAbstractEventDispatcher>
+#include <QPointer>
 
 #include <drm_fourcc.h>
 #include <fcntl.h>
@@ -37,6 +38,7 @@
 #include <ranges>
 #include <unistd.h>
 #include <wayland-client-core.h>
+#include <wayland-client-protocol.h>
 
 #include "wayland-linux-dmabuf-v1-client-protocol.h"
 
@@ -83,16 +85,50 @@ WaylandInputDevice::WaylandInputDevice(KWayland::Client::Keyboard *keyboard, Way
     });
 }
 
+WaylandPointerFrames::WaylandPointerFrames(KWayland::Client::Pointer *pointer)
+{
+    if (wl_pointer_get_version(*pointer) < WL_POINTER_FRAME_SINCE_VERSION) {
+        return;
+    }
+
+    const auto begin = [this] {
+        m_open = true;
+    };
+    connect(pointer, &Pointer::entered, this, begin);
+    connect(pointer, &Pointer::left, this, begin);
+    connect(pointer, &Pointer::motion, this, begin);
+    connect(pointer, &Pointer::buttonStateChanged, this, begin);
+    connect(pointer, &Pointer::axisChanged, this, begin);
+    connect(pointer, &Pointer::axisSourceChanged, this, begin);
+    connect(pointer, &Pointer::axisDiscreteChanged, this, begin);
+    connect(pointer, &Pointer::axisStopped, this, begin);
+    connect(pointer, &Pointer::frame, this, &WaylandPointerFrames::close);
+}
+
+void WaylandPointerFrames::close()
+{
+    m_open = false;
+    Q_EMIT frameClosed();
+}
+
 WaylandInputDevice::WaylandInputDevice(KWayland::Client::Pointer *pointer, WaylandSeat *seat)
     : m_seat(seat)
     , m_pointer(pointer)
+    , m_pointerFrames(std::make_unique<WaylandPointerFrames>(pointer))
 {
+    const bool hasFrames = wl_pointer_get_version(*pointer) >= WL_POINTER_FRAME_SINCE_VERSION;
     connect(pointer, &Pointer::entered, this, [this](quint32 serial, const QPointF &relativeToSurface) {
+        if (!m_seat->backend()) {
+            return;
+        }
         WaylandOutput *output = m_seat->backend()->findOutput(m_pointer->enteredSurface());
         Q_ASSERT(output);
         output->cursor()->setPointer(m_pointer.get());
     });
     connect(pointer, &Pointer::left, this, [this]() {
+        if (!m_seat->backend()) {
+            return;
+        }
         // wl_pointer.leave carries the wl_surface, but KWayland::Client::Pointer::left does not.
         const auto outputs = m_seat->backend()->outputs();
         for (BackendOutput *output : outputs) {
@@ -102,7 +138,10 @@ WaylandInputDevice::WaylandInputDevice(KWayland::Client::Pointer *pointer, Wayla
             }
         }
     });
-    connect(pointer, &Pointer::motion, this, [this](const QPointF &relativeToSurface, quint32 time) {
+    connect(pointer, &Pointer::motion, this, [this, hasFrames](const QPointF &relativeToSurface, quint32 time) {
+        if (!m_seat->backend()) {
+            return;
+        }
         WaylandOutput *output = m_seat->backend()->findOutput(m_pointer->enteredSurface());
         Q_ASSERT(output);
         const auto subsurface = m_seat->backend()->findSubSurface(m_pointer->enteredSurface());
@@ -117,8 +156,11 @@ WaylandInputDevice::WaylandInputDevice(KWayland::Client::Pointer *pointer, Wayla
                                        std::round(output->modeSize().height() / output->scale()));
         const QPointF absolutePos = output->position() + output->transform().inverted().map(inPanel, panelSize);
         Q_EMIT pointerMotionAbsolute(absolutePos, std::chrono::milliseconds(time), this);
+        if (!hasFrames) {
+            Q_EMIT pointerFrame(this);
+        }
     });
-    connect(pointer, &Pointer::buttonStateChanged, this, [this](quint32 serial, quint32 time, quint32 button, Pointer::ButtonState nativeState) {
+    connect(pointer, &Pointer::buttonStateChanged, this, [this, hasFrames](quint32 serial, quint32 time, quint32 button, Pointer::ButtonState nativeState) {
         PointerButtonState state;
         switch (nativeState) {
         case Pointer::ButtonState::Pressed:
@@ -131,9 +173,12 @@ WaylandInputDevice::WaylandInputDevice(KWayland::Client::Pointer *pointer, Wayla
             Q_UNREACHABLE();
         }
         Q_EMIT pointerButtonChanged(button, state, std::chrono::milliseconds(time), this);
+        if (!hasFrames) {
+            Q_EMIT pointerFrame(this);
+        }
     });
     // TODO: Send discreteDelta and source as well.
-    connect(pointer, &Pointer::axisChanged, this, [this](quint32 time, Pointer::Axis nativeAxis, qreal delta) {
+    connect(pointer, &Pointer::axisChanged, this, [this, hasFrames](quint32 time, Pointer::Axis nativeAxis, qreal delta) {
         PointerAxis axis;
         switch (nativeAxis) {
         case Pointer::Axis::Horizontal:
@@ -146,13 +191,16 @@ WaylandInputDevice::WaylandInputDevice(KWayland::Client::Pointer *pointer, Wayla
             Q_UNREACHABLE();
         }
         Q_EMIT pointerAxisChanged(axis, delta, 0, PointerAxisSource::Unknown, false, false, std::chrono::milliseconds(time), this);
+        if (!hasFrames) {
+            Q_EMIT pointerFrame(this);
+        }
     });
 
     connect(pointer, &Pointer::frame, this, [this]() {
         Q_EMIT pointerFrame(this);
     });
 
-    KWayland::Client::PointerGestures *pointerGestures = m_seat->backend()->display()->pointerGestures();
+    KWayland::Client::PointerGestures *pointerGestures = m_seat->backend() ? m_seat->backend()->display()->pointerGestures() : nullptr;
     if (pointerGestures) {
         m_pinchGesture.reset(pointerGestures->createPinchGesture(m_pointer.get(), this));
         connect(m_pinchGesture.get(), &PointerPinchGesture::started, this, [this](quint32 serial, quint32 time) {
@@ -184,13 +232,51 @@ WaylandInputDevice::WaylandInputDevice(KWayland::Client::Pointer *pointer, Wayla
     }
 }
 
-WaylandInputDevice::WaylandInputDevice(KWayland::Client::RelativePointer *relativePointer, WaylandSeat *seat)
-    : m_seat(seat)
+WaylandInputDevice::WaylandInputDevice(KWayland::Client::RelativePointer *relativePointer, WaylandPointerFrames *pointerFrames)
+    : m_seat(nullptr)
     , m_relativePointer(relativePointer)
+    , m_upstreamPointerFrames(pointerFrames)
 {
-    connect(relativePointer, &RelativePointer::relativeMotion, this, [this](const QSizeF &delta, const QSizeF &deltaNonAccelerated, quint64 timestamp) {
-        Q_EMIT pointerMotion(sizeToPoint(delta), sizeToPoint(deltaNonAccelerated), std::chrono::microseconds(timestamp), this);
+    connect(pointerFrames, &WaylandPointerFrames::frameClosed, this, [this] {
+        // The absolute device closes the batch shared by the two devices.
+        m_relativeFramePending = false;
     });
+    connect(relativePointer, &RelativePointer::relativeMotion, this, [this](const QSizeF &delta, const QSizeF &deltaNonAccelerated, quint64 timestamp) {
+        const bool first = !m_relativeFramePending;
+        m_relativeFramePending = true;
+        const QPointer<WaylandInputDevice> alive(this);
+        Q_EMIT pointerMotion(sizeToPoint(delta), sizeToPoint(deltaNonAccelerated), std::chrono::microseconds(timestamp), this);
+        if (alive && first && m_relativeFramePending && !m_upstreamPointerFrames->isOpen()) {
+            // Standalone relative events have no corresponding upstream frame.
+            // Allow the current upstream dispatch to deliver a frame or start
+            // an absolute batch before ending a standalone group.
+            QMetaObject::invokeMethod(this, &WaylandInputDevice::finishStandaloneRelativeFrame, Qt::QueuedConnection);
+        }
+    });
+}
+
+void WaylandInputDevice::finishStandaloneRelativeFrame()
+{
+    if (m_relativeFramePending && !m_upstreamPointerFrames->isOpen()) {
+        m_relativeFramePending = false;
+        finishPointerFrameSource();
+    }
+}
+
+void WaylandInputDevice::finishOpenPointerFrame()
+{
+    if (m_pointerFrames->isOpen()) {
+        m_pointerFrames->close();
+        finishPointerFrameSource();
+    }
+}
+
+const QObject *WaylandInputDevice::pointerFrameSource() const
+{
+    if (m_upstreamPointerFrames) {
+        return m_upstreamPointerFrames;
+    }
+    return m_pointerFrames ? static_cast<const QObject *>(m_pointerFrames.get()) : this;
 }
 
 WaylandInputDevice::WaylandInputDevice(KWayland::Client::Touch *touch, WaylandSeat *seat)
@@ -315,10 +401,11 @@ void WaylandInputBackend::initialize()
     connect(seat, &WaylandSeat::deviceRemoved, this, &InputBackend::deviceRemoved);
 }
 
-WaylandSeat::WaylandSeat(KWayland::Client::Seat *nativeSeat, WaylandBackend *backend)
+WaylandSeat::WaylandSeat(KWayland::Client::Seat *nativeSeat, WaylandBackend *backend, KWayland::Client::RelativePointerManager *relativePointerManager)
     : QObject(nullptr)
     , m_seat(nativeSeat)
     , m_backend(backend)
+    , m_relativePointerManager(relativePointerManager)
 {
     auto updateKeyboardDevice = [this](){
         if (m_seat->hasKeyboard()) {
@@ -370,17 +457,19 @@ void WaylandSeat::createPointerDevice()
 void WaylandSeat::destroyPointerDevice()
 {
     if (m_pointerDevice) {
-        Q_EMIT deviceRemoved(m_pointerDevice.get());
+        auto device = std::move(m_pointerDevice);
+        // Capability withdrawal removes the only proxy that can receive the
+        // upstream closing frame. Retire its source before removing either device.
+        device->finishOpenPointerFrame();
         destroyRelativePointer();
-        m_pointerDevice.reset();
+        Q_EMIT deviceRemoved(device.get());
     }
 }
 
 void WaylandSeat::createRelativePointer()
 {
-    KWayland::Client::RelativePointerManager *manager = m_backend->display()->relativePointerManager();
-    if (manager) {
-        m_relativePointerDevice = std::make_unique<WaylandInputDevice>(manager->createRelativePointer(m_pointerDevice->nativePointer()), this);
+    if (m_relativePointerManager && m_pointerDevice && !m_relativePointerDevice) {
+        m_relativePointerDevice = std::make_unique<WaylandInputDevice>(m_relativePointerManager->createRelativePointer(m_pointerDevice->nativePointer()), m_pointerDevice->pointerFrames());
         Q_EMIT deviceAdded(m_relativePointerDevice.get());
     }
 }
@@ -388,8 +477,9 @@ void WaylandSeat::createRelativePointer()
 void WaylandSeat::destroyRelativePointer()
 {
     if (m_relativePointerDevice) {
-        Q_EMIT deviceRemoved(m_relativePointerDevice.get());
-        m_relativePointerDevice.reset();
+        auto device = std::move(m_relativePointerDevice);
+        device->finishStandaloneRelativeFrame();
+        Q_EMIT deviceRemoved(device.get());
     }
 }
 
@@ -451,7 +541,7 @@ bool WaylandBackend::initialize()
 
     createOutputs();
 
-    m_seat = std::make_unique<WaylandSeat>(m_display->seat(), this);
+    m_seat = std::make_unique<WaylandSeat>(m_display->seat(), this, m_display->relativePointerManager());
 
     QAbstractEventDispatcher *dispatcher = QAbstractEventDispatcher::instance();
     QObject::connect(dispatcher, &QAbstractEventDispatcher::aboutToBlock, m_display.get(), &WaylandDisplay::flush);

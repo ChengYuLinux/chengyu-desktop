@@ -40,8 +40,16 @@
 #include <KDecoration3/DecoratedWindow>
 #include <KDecoration3/Decoration>
 
+#include <algorithm>
+#include <iterator>
+
 namespace KWin
 {
+
+static bool logicalSizeDiffers(const QSizeF &left, const QSizeF &right)
+{
+    return qAbs(left.width() - right.width()) >= 1.0 || qAbs(left.height() - right.height()) >= 1.0;
+}
 
 XdgSurfaceWindow::XdgSurfaceWindow(XdgSurfaceInterface *shellSurface)
     : WaylandWindow(shellSurface->surface())
@@ -110,11 +118,12 @@ void XdgSurfaceWindow::handleCommit()
 
     if (m_lastAcknowledgedConfigureSerial.has_value()) {
         const quint32 serial = m_lastAcknowledgedConfigureSerial.value();
-        while (!m_configureEvents.isEmpty()) {
-            if (serial < m_configureEvents.constFirst()->serial) {
-                break;
+        const auto acknowledged = std::ranges::find(m_configureEvents, serial, &XdgSurfaceConfigure::serial);
+        if (acknowledged != m_configureEvents.end()) {
+            const auto count = std::distance(m_configureEvents.begin(), acknowledged) + 1;
+            for (qsizetype i = 0; i < count; ++i) {
+                m_lastAcknowledgedConfigure.reset(m_configureEvents.takeFirst());
             }
-            m_lastAcknowledgedConfigure.reset(m_configureEvents.takeFirst());
         }
     }
 
@@ -137,7 +146,16 @@ void XdgSurfaceWindow::moveResizeInternal(const RectF &rect, MoveResizeMode mode
 {
     Q_EMIT frameGeometryAboutToChange();
 
-    if (mode != MoveResizeMode::Move) {
+    const bool toOutput = mode == MoveResizeMode::MoveToOutput || mode == MoveResizeMode::ReflowToOutput;
+    if (mode == MoveResizeMode::Move || toOutput || (mode == MoveResizeMode::ApplyRules && rect.topLeft() != pos())) {
+        // Old configure serials may still be acknowledged. Preserve the
+        // requested sizes, but discard the positions replaced by this move.
+        for (XdgSurfaceConfigure *configureEvent : std::as_const(m_configureEvents)) {
+            configureEvent->bounds.moveTopLeft(rect.topLeft());
+            configureEvent->gravity = Gravity::BottomRight;
+        }
+    }
+    if (mode != MoveResizeMode::Move && !toOutput) {
         // xdg-shell doesn't support fractional sizes, so the requested
         // and current client sizes have to be rounded to integers
         const QSizeF requestedFrameSize = snapToPixels(rect.size(), nextTargetScale());
@@ -152,12 +170,12 @@ void XdgSurfaceWindow::moveResizeInternal(const RectF &rect, MoveResizeMode mode
             scheduleConfigure();
         }
     } else {
-        // If the window is moved, cancel any queued window position updates.
-        for (XdgSurfaceConfigure *configureEvent : std::as_const(m_configureEvents)) {
-            configureEvent->bounds.moveTopLeft(rect.topLeft());
-            configureEvent->gravity = Gravity::BottomRight;
+        RectF moved(rect.topLeft(), size());
+        LogicalOutput *output = toOutput ? moveResizeOutput() : nullptr;
+        if (output) {
+            moved.moveTopLeft(constrainOutputMovePosition(moved.topLeft(), moved.size(), output));
         }
-        updateGeometry(RectF(rect.topLeft(), size()));
+        updateGeometry(moved, output);
     }
 }
 
@@ -568,6 +586,14 @@ void XdgToplevelWindow::closeWindow()
 
 XdgSurfaceConfigure *XdgToplevelWindow::sendRoleConfigure()
 {
+    if (hasPendingWorkspaceFit() && !hasCurrentWorkspaceFit()) {
+        // Output or strut state can change while the configure timer is pending.
+        if (!fitWorkspaceGeometry(moveResizeOutput(), moveResizeGeometry(), WorkspaceFitReason::WorkspaceChange, false)) {
+            m_workspaceFit.reset();
+            setMoveResizeGeometry(frameGeometry());
+        }
+        m_configureTimer->stop();
+    }
     surface()->setPreferredBufferScale(nextTargetScale());
     surface()->setPreferredBufferTransform(preferredBufferTransform());
     surface()->setPreferredColorDescription(preferredColorDescription());
@@ -603,6 +629,12 @@ XdgSurfaceConfigure *XdgToplevelWindow::sendRoleConfigure()
     configureEvent->tile = m_requestedTile;
     configureEvent->gravity = m_configureGravity;
     configureEvent->scale = m_nextTargetScale;
+    if (hasCurrentWorkspaceFit() && canWorkspaceFit()) {
+        configureEvent->workspacePlacementGeneration = m_workspaceFit->generation;
+    } else if (pendingOutputMove()) {
+        configureEvent->workspacePlacementGeneration = m_moveAfterWorkspaceFit->generation;
+    }
+    configureEvent->movedAfterWorkspaceFit = m_moveAfterWorkspaceFit && m_moveAfterWorkspaceFit->frame == moveResizeGeometry();
 
     if (!isInteractiveMoveResize()) {
         m_configureGravity = preferredConfigureGravity();
@@ -627,8 +659,22 @@ void XdgToplevelWindow::handleRoleCommit()
     const auto oldWindowGeometry = m_windowGeometry;
     m_windowGeometry = snapToPixels(m_shellSurface->xdgSurface()->windowGeometry(), targetScale());
 
+    const auto configureEvent = static_cast<XdgToplevelConfigure *>(lastAcknowledgedConfigure());
+    LogicalOutput *pendingMove = pendingOutputMove();
+    LogicalOutput *moveOutput = pendingMove ? pendingMove : confirmedOutputMove();
+    if (!workspace()->outputs().contains(moveOutput)) {
+        moveOutput = nullptr;
+    }
+    const quint64 generation = configureEvent ? configureEvent->workspacePlacementGeneration : 0;
+    const bool currentFit = generation && hasCurrentWorkspaceFit()
+        && generation == m_workspaceFit->generation && canWorkspaceFit();
+    const bool currentMove = generation && moveOutput && pendingMove
+        && generation == m_moveAfterWorkspaceFit->generation;
+    const bool supersededPlacement = generation && !currentFit && !currentMove;
+    const bool latest = !m_configureTimer->isActive() && m_configureEvents.isEmpty();
+
     bool fullscreen = isFullScreen();
-    if (const auto configureEvent = static_cast<XdgToplevelConfigure *>(lastAcknowledgedConfigure())) {
+    if (configureEvent) {
         fullscreen = configureEvent->states & XdgToplevelInterface::State::FullScreen;
     }
 
@@ -640,14 +686,19 @@ void XdgToplevelWindow::handleRoleCommit()
     } else if (isInteractiveMove()) {
         frameGeometry = nextInteractiveMoveGeometry(frameGeometry);
     } else {
-        if (const XdgSurfaceConfigure *configureEvent = lastAcknowledgedConfigure()) {
+        if (currentFit) {
+            const RectF anchored(m_workspaceFit->frame.topLeft(), frameGeometry.size());
+            frameGeometry.moveTopLeft(rules()->checkPosition(clampFramePosition(anchored, m_workspaceFit->area)));
+        } else if (configureEvent && !supersededPlacement) {
             frameGeometry = configureEvent->gravity.apply(frameGeometry, configureEvent->bounds);
-            if (!m_isUnrestricted) {
+            if (configureEvent->movedAfterWorkspaceFit) {
+                frameGeometry.moveTopLeft(configureEvent->bounds.topLeft());
+            } else if (!m_isUnrestricted) {
                 if (const auto anchor = confineInteractiveMove(frameGeometry)) {
                     frameGeometry.moveTopLeft(*anchor);
                 }
             }
-        } else if (oldWindowGeometry != m_windowGeometry) {
+        } else if (!configureEvent && oldWindowGeometry != m_windowGeometry) {
             frameGeometry = m_spontaneousGravity.apply(frameGeometry, m_frameGeometry);
             if (!m_isUnrestricted) {
                 if (const auto anchor = confineInteractiveMove(frameGeometry)) {
@@ -657,16 +708,248 @@ void XdgToplevelWindow::handleRoleCommit()
         }
     }
 
-    if (!m_configureTimer->isActive() && m_configureEvents.isEmpty()) {
-        setMoveResizeGeometry(frameGeometry);
+    if (moveOutput && !fullscreen) {
+        frameGeometry.moveTopLeft(constrainOutputMovePosition(moveResizeGeometry().topLeft(), frameGeometry.size(), moveOutput));
     }
 
-    updateGeometry(frameGeometry);
+    if (latest && !supersededPlacement) {
+        if (currentMove) {
+            m_confirmedOutputMove = moveOutput;
+        }
+        if (configureEvent && (!pendingMove || currentMove)) {
+            m_moveAfterWorkspaceFit.reset();
+        }
+        LogicalOutput *fitOutput = currentFit ? moveResizeOutput() : nullptr;
+        if (currentFit && m_workspaceFit->constrained) {
+            if (logicalSizeDiffers(frameGeometry.size(), m_workspaceFit->frame.size())) {
+                m_rejectedWorkspaceFit = WorkspaceFitRefusal{
+                    .outputUuid = fitOutput->uuid(),
+                    .area = m_workspaceFit->area,
+                    .size = m_workspaceFit->frame.size(),
+                    .scale = m_workspaceFit->scale,
+                };
+            } else {
+                m_rejectedWorkspaceFit.reset();
+            }
+        }
+        if (configureEvent || !hasPendingWorkspaceFit()) {
+            m_workspaceFit.reset();
+            if (currentFit || frameGeometry != moveResizeGeometry()) {
+                setMoveResizeGeometry(frameGeometry, fitOutput ? fitOutput : moveOutput);
+            }
+        }
+    }
 
-    auto configureEvent = static_cast<XdgToplevelConfigure *>(lastAcknowledgedConfigure());
+    updateGeometry(frameGeometry, fullscreen ? nullptr : moveOutput);
+    if (latest && currentFit) {
+        Q_EMIT workspaceFitCommitted();
+    }
+
     if (configureEvent) {
         handleStatesAcknowledged(configureEvent->states);
         commitTile(configureEvent->tile);
+    }
+}
+
+bool XdgToplevelWindow::canWorkspaceFit() const
+{
+    return isPlaced() && isPlaceable() && isClient()
+        && !isSpecialWindow() && !isAppletPopup() && !isDesktop() && !isDock()
+        && !isRequestedFullScreen() && !isFullScreen()
+        && requestedMaximizeMode() == MaximizeRestore && maximizeMode() == MaximizeRestore
+        && !requestedTile() && !tile() && !isInteractiveMoveResize();
+}
+
+bool XdgToplevelWindow::hasPendingWorkspaceFit() const
+{
+    return !isDeleted() && m_workspaceFit && m_workspaceFit->output
+        && m_workspaceFit->frame == moveResizeGeometry()
+        && m_workspaceFit->output == moveResizeOutput();
+}
+
+std::optional<RectF> XdgToplevelWindow::pendingWorkspaceFitSource() const
+{
+    return hasPendingWorkspaceFit() ? std::optional(m_workspaceFit->unfittedFrame) : std::nullopt;
+}
+
+LogicalOutput *XdgToplevelWindow::pendingOutputMove() const
+{
+    if (isDeleted() || !m_moveAfterWorkspaceFit || !m_moveAfterWorkspaceFit->output || !canWorkspaceFit()
+        || m_moveAfterWorkspaceFit->output != moveResizeOutput()
+        || m_moveAfterWorkspaceFit->frame != moveResizeGeometry()) {
+        return nullptr;
+    }
+    return m_moveAfterWorkspaceFit->output;
+}
+
+LogicalOutput *XdgToplevelWindow::confirmedOutputMove() const
+{
+    if (isDeleted() || !m_confirmedOutputMove || m_confirmedOutputMove != moveResizeOutput() || !canWorkspaceFit()) {
+        return nullptr;
+    }
+    return m_confirmedOutputMove;
+}
+
+Window::OutputSelection XdgToplevelWindow::outputSelection() const
+{
+    return m_outputSelection;
+}
+
+bool XdgToplevelWindow::hasPendingUserOutputMove() const
+{
+    return pendingOutputMove() && m_moveAfterWorkspaceFit->userSelected;
+}
+
+bool XdgToplevelWindow::hasCurrentWorkspaceFit() const
+{
+    return hasPendingWorkspaceFit() && workspace()->outputs().contains(moveResizeOutput())
+        && m_workspaceFit->area == workspace()->clientArea(PlacementArea, moveResizeOutput())
+        && m_workspaceFit->scale == moveResizeOutput()->scale();
+}
+
+bool XdgToplevelWindow::fitWorkspaceGeometry(LogicalOutput *output, const RectF &geometry, WorkspaceFitReason reason, bool keepOnOutput)
+{
+    if (!output || !canWorkspaceFit()) {
+        return false;
+    }
+
+    const RectF area = workspace()->clientArea(PlacementArea, output);
+    if (!area.isValid() || !geometry.isValid()) {
+        return false;
+    }
+
+    const bool reflowPendingFit = reason == WorkspaceFitReason::WorkspaceChange && hasPendingWorkspaceFit()
+        && (!hasCurrentWorkspaceFit() || moveResizeOutput() != output);
+    // A workspace change revises the preceding target. A history restore supplies
+    // a new source rectangle, even if the preceding target is still in flight.
+    const RectF candidate = reflowPendingFit
+        ? m_workspaceFit->unfittedFrame.translated(geometry.topLeft() - m_workspaceFit->frame.topLeft())
+        : geometry;
+    const bool oversized = candidate.width() > area.width() || candidate.height() > area.height();
+    if (!oversized && !keepOnOutput && !reflowPendingFit) {
+        if (reason == WorkspaceFitReason::HistoryRestore && hasCurrentWorkspaceFit()
+            && moveResizeOutput() == output && moveResizeGeometry() == candidate) {
+            m_workspaceFit->unfittedFrame = candidate;
+            m_workspaceFit->constrained = false;
+            return true;
+        }
+        return false;
+    }
+
+    const QSizeF fittedSize = oversized && isResizable()
+        ? constrainFrameSize(candidate.size().boundedTo(area.size()))
+        : candidate.size();
+    RectF fitted(candidate.topLeft(), fittedSize);
+    const QPointF anchor = clampFramePosition(fitted, area);
+    const QPointF ruledPosition = rules()->checkPosition(anchor);
+    if (ruledPosition != anchor && workspace()->outputAt(ruledPosition) != output) {
+        return false;
+    }
+    fitted.moveTopLeft(ruledPosition);
+
+    if (m_rejectedWorkspaceFit
+        && m_rejectedWorkspaceFit->outputUuid == output->uuid()
+        && m_rejectedWorkspaceFit->area == area
+        && m_rejectedWorkspaceFit->scale == output->scale()
+        && !logicalSizeDiffers(m_rejectedWorkspaceFit->size, fittedSize)) {
+        RectF actual(candidate.topLeft(), frameGeometry().size());
+        actual.moveTopLeft(rules()->checkPosition(clampFramePosition(actual, area)));
+        const bool supersedes = m_workspaceFit.has_value();
+        m_workspaceFit.reset();
+        setMoveResizeGeometry(actual, output);
+        if (actual.topLeft() != frameGeometry().topLeft()) {
+            XdgSurfaceWindow::moveResizeInternal(actual, MoveResizeMode::Move);
+        }
+        if (supersedes) {
+            scheduleConfigure();
+        }
+        return true;
+    }
+
+    if (hasCurrentWorkspaceFit() && moveResizeOutput() == output && moveResizeGeometry() == fitted) {
+        // Equal configure geometry does not imply equal input for a later reflow.
+        m_workspaceFit->unfittedFrame = candidate;
+        m_workspaceFit->constrained = oversized || keepOnOutput;
+        return true;
+    }
+
+    const bool changesSize = logicalSizeDiffers(fittedSize, frameGeometry().size());
+    // An old buffer may already have the fitted size. If the intended size
+    // differs, this fit still needs its own confirmation and history source.
+    if (!changesSize && !m_workspaceFit && !logicalSizeDiffers(fittedSize, candidate.size())) {
+        setMoveResizeGeometry(fitted, output);
+        XdgSurfaceWindow::moveResizeInternal(fitted, MoveResizeMode::MoveResize);
+        return true;
+    }
+
+    // Even a same-size release supersedes the previously sent size. Keep its
+    // generation until acknowledged so a later rearrangement can supersede it.
+    m_moveAfterWorkspaceFit.reset();
+    m_workspaceFit = WorkspaceFit{
+        .frame = fitted,
+        .unfittedFrame = candidate,
+        .area = area,
+        .output = output,
+        .scale = output->scale(),
+        .generation = ++m_workspacePlacementGeneration,
+        .constrained = oversized || keepOnOutput,
+    };
+    setMoveResizeGeometry(fitted, output);
+    if (reason == WorkspaceFitReason::InitialPlacement) {
+        // Place the real frame immediately. Only its size waits for the client.
+        RectF actual(fitted.topLeft(), frameGeometry().size());
+        actual.moveTopLeft(rules()->checkPosition(clampFramePosition(actual, area)));
+        XdgSurfaceWindow::moveResizeInternal(actual, MoveResizeMode::Move);
+        setOutput(output);
+    } else if (!changesSize) {
+        XdgSurfaceWindow::moveResizeInternal(fitted, MoveResizeMode::MoveResize);
+    }
+    scheduleConfigure();
+    return true;
+}
+
+void XdgToplevelWindow::moveResizeInternal(const RectF &rect, MoveResizeMode mode)
+{
+    const bool userSelected = mode == MoveResizeMode::MoveToOutput;
+    const bool toOutput = userSelected || mode == MoveResizeMode::ReflowToOutput;
+    const bool moving = mode == MoveResizeMode::Move || toOutput;
+    const bool replacesOutputMove = (m_moveAfterWorkspaceFit && m_moveAfterWorkspaceFit->generation) || m_confirmedOutputMove;
+    // A rule or topology change can replace a configure without choosing an
+    // output on the user's behalf.
+    const bool updatesSelection = userSelected || (!toOutput && mode != MoveResizeMode::ApplyRules && replacesOutputMove);
+    if (updatesSelection) {
+        m_outputSelection = {
+            .outputUuid = userSelected ? moveResizeOutput()->uuid() : QString(),
+            .revision = ++m_workspacePlacementGeneration,
+        };
+    }
+    const bool continuesUserMove = toOutput && m_moveAfterWorkspaceFit && m_moveAfterWorkspaceFit->userSelected
+        && m_moveAfterWorkspaceFit->output == moveResizeOutput();
+    m_confirmedOutputMove.clear();
+    if (moving && (toOutput || replacesOutputMove || m_workspaceFit || m_moveAfterWorkspaceFit)) {
+        m_moveAfterWorkspaceFit = MoveAfterWorkspaceFit{
+            .frame = rect,
+            .output = toOutput ? moveResizeOutput() : nullptr,
+            .generation = toOutput ? ++m_workspacePlacementGeneration : 0,
+            .userSelected = userSelected || continuesUserMove,
+        };
+    } else {
+        m_moveAfterWorkspaceFit.reset();
+    }
+    const bool replacesFit = m_workspaceFit && (moving || !hasPendingWorkspaceFit() || !canWorkspaceFit());
+    if (replacesFit) {
+        m_workspaceFit.reset();
+    }
+    if (toOutput || replacesOutputMove || replacesFit) {
+        // A replacement needs its own configure even if the size is unchanged.
+        scheduleConfigure();
+    }
+    if (moving) {
+        m_rejectedWorkspaceFit.reset();
+    }
+    XdgSurfaceWindow::moveResizeInternal(rect, mode);
+    if (updatesSelection) {
+        Q_EMIT outputSelectionChanged();
     }
 }
 
@@ -693,6 +976,8 @@ void XdgToplevelWindow::doSetActive()
 
 void XdgToplevelWindow::doSetFullScreen()
 {
+    m_workspaceFit.reset();
+    m_confirmedOutputMove.clear();
     if (isRequestedFullScreen()) {
         m_nextStates |= XdgToplevelInterface::State::FullScreen;
     } else {
@@ -704,6 +989,8 @@ void XdgToplevelWindow::doSetFullScreen()
 
 void XdgToplevelWindow::doSetMaximized()
 {
+    m_workspaceFit.reset();
+    m_confirmedOutputMove.clear();
     if (requestedMaximizeMode() & MaximizeHorizontal) {
         m_nextStates |= XdgToplevelInterface::State::MaximizedHorizontal;
     } else {
@@ -721,6 +1008,8 @@ void XdgToplevelWindow::doSetMaximized()
 
 void XdgToplevelWindow::doSetQuickTileMode()
 {
+    m_workspaceFit.reset();
+    m_confirmedOutputMove.clear();
     const Qt::Edges anchors = requestedTile() ? requestedTile()->anchors() : Qt::Edges();
 
     if (anchors & Qt::LeftEdge) {
@@ -752,6 +1041,20 @@ void XdgToplevelWindow::doSetQuickTileMode()
 
 bool XdgToplevelWindow::doStartInteractiveMoveResize()
 {
+    if (m_workspaceFit || explicitMoveOutput()) {
+        const bool hadExplicitOutput = explicitMoveOutput();
+        m_workspaceFit.reset();
+        m_moveAfterWorkspaceFit.reset();
+        m_confirmedOutputMove.clear();
+        setMoveResizeGeometry(frameGeometry());
+        if (hadExplicitOutput) {
+            m_outputSelection = {.outputUuid = {}, .revision = ++m_workspacePlacementGeneration};
+            setOutput(moveResizeOutput());
+            Q_EMIT outputSelectionChanged();
+        }
+        scheduleConfigure();
+    }
+    m_rejectedWorkspaceFit.reset();
     m_isUnrestricted = isUnrestrictedInteractiveMoveResize();
 
     if (interactiveMoveResizeGravity() != Gravity::Center) {
@@ -1712,7 +2015,7 @@ void XdgToplevelWindow::setFullScreen(bool set)
 
     if (set) {
         const LogicalOutput *output = m_fullScreenRequestedOutput ? m_fullScreenRequestedOutput.data() : moveResizeOutput();
-        setFullscreenGeometryRestore(moveResizeGeometry());
+        setFullscreenGeometryRestore(geometryForUserMoveResize());
         moveResize(workspace()->clientArea(FullScreenArea, this, output));
     } else {
         m_fullScreenRequestedOutput.clear();
@@ -1745,7 +2048,7 @@ void XdgToplevelWindow::maximize(MaximizeMode mode, const RectF &restore)
     const RectF clientArea = isElectricBorderMaximizing() ? workspace()->clientArea(MaximizeArea, this, interactiveMoveResizeAnchor()) : workspace()->clientArea(MaximizeArea, this, moveResizeOutput());
 
     const MaximizeMode oldMode = m_requestedMaximizeMode;
-    const RectF oldGeometry = moveResizeGeometry();
+    const RectF oldGeometry = geometryForUserMoveResize();
 
     mode = rules()->checkMaximize(mode);
     if (m_requestedMaximizeMode == mode) {

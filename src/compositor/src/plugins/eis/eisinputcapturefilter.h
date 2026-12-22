@@ -8,6 +8,8 @@
 
 #include "input.h"
 
+#include <QPointer>
+
 extern "C" {
 struct eis_touch;
 };
@@ -23,6 +25,8 @@ public:
     EisInputCaptureFilter(EisInputCaptureManager *m_manager);
 
     void clearTouches();
+    void clearPointerFrame();
+    void finishPointerFrameSource(const QObject *source, bool retiring);
     void setPendingModifierChange(bool pendingModifierChange);
 
     bool pointerMotion(PointerMotionEvent *event) override;
@@ -53,8 +57,11 @@ public:
     bool holdGestureCancelled(PointerHoldGestureCancelEvent *event) override;
 
 private:
+    void markPointerFrame(InputDevice *device);
+
     EisInputCaptureManager *m_manager;
     QHash<qint32, eis_touch *> m_touches;
+    QList<QPointer<const QObject>> m_pointerFrameSources;
     bool m_hasPendingModifierChange = false;
 };
 
