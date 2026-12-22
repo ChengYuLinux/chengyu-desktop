@@ -1076,7 +1076,7 @@ void Window::finishInteractiveMoveResize(bool cancel)
         }
         finishInteractiveOutputChange(oldOutput);
     } else if (moveResizeOutput()->uuid() != m_interactiveMoveResize.initialOutputId) {
-        sendToOutput(moveResizeOutput()); // checks rule validity
+        sendToOutput(moveResizeOutput(), OutputMoveSource::Rules);
         const RectF oldScreenArea = m_interactiveMoveResize.initialScreenArea;
         const RectF screenArea = workspace()->clientArea(MaximizeArea, this, moveResizeOutput());
         m_electricGeometryRestore = moveToArea(m_electricGeometryRestore, oldScreenArea, screenArea);
@@ -3434,10 +3434,23 @@ RectF Window::moveResizeGeometry() const
     return m_moveResizeGeometry;
 }
 
-void Window::setMoveResizeGeometry(const RectF &geo)
+void Window::setMoveResizeGeometry(const RectF &geo, LogicalOutput *output)
 {
     m_moveResizeGeometry = geo;
-    setMoveResizeOutput(workspace()->outputAt(geo.center()));
+    setMoveResizeOutput(output ? output : workspace()->outputAt(geo.center()));
+}
+
+RectF Window::geometryForUserMoveResize() const
+{
+    return workspacePlacementOutput() ? frameGeometry() : moveResizeGeometry();
+}
+
+LogicalOutput *Window::outputForUserMove() const
+{
+    if (LogicalOutput *target = workspacePlacementOutput()) {
+        return target;
+    }
+    return output();
 }
 
 LogicalOutput *Window::moveResizeOutput() const
@@ -3475,7 +3488,13 @@ void Window::move(const QPointF &point)
         return;
     }
 
-    const RectF rect = RectF(point, m_moveResizeGeometry.size());
+    // A position-only action with no displacement leaves the chosen
+    // output intact, including after the move has been acknowledged.
+    if (explicitMoveOutput() && point == frameGeometry().topLeft()) {
+        return;
+    }
+
+    const RectF rect = RectF(point, geometryForUserMoveResize().size());
 
     setMoveResizeGeometry(rect);
     moveResizeInternal(rect, MoveResizeMode::Move);
@@ -3483,11 +3502,11 @@ void Window::move(const QPointF &point)
 
 void Window::resize(const QSizeF &size)
 {
-    if (isDeleted()) {
+    if (isDeleted() || (explicitMoveOutput() && size == frameGeometry().size())) {
         return;
     }
 
-    const RectF rect = RectF(m_moveResizeGeometry.topLeft(), size);
+    const RectF rect(geometryForUserMoveResize().topLeft(), size);
 
     setMoveResizeGeometry(rect);
     moveResizeInternal(rect, MoveResizeMode::Resize);
@@ -3495,7 +3514,7 @@ void Window::resize(const QSizeF &size)
 
 void Window::moveResize(const RectF &rect)
 {
-    if (isDeleted()) {
+    if (isDeleted() || (explicitMoveOutput() && rect == frameGeometry())) {
         return;
     }
 
@@ -3508,16 +3527,83 @@ bool Window::isPlaced() const
     return m_placed;
 }
 
-void Window::place(const PlacementCommand &placement)
+void Window::place(const PlacementCommand &placement, LogicalOutput *placementOutput)
 {
-    if (auto position = std::get_if<QPointF>(&placement)) {
-        move(*position);
-    } else if (auto rect = std::get_if<RectF>(&placement)) {
-        moveResize(*rect);
-    } else if (auto maximizeMode = std::get_if<MaximizeMode>(&placement)) {
+    if (placementOutput) {
+        markAsPlaced();
+    }
+    const auto placeAt = [this](const QPointF &point, LogicalOutput *output) {
+        const RectF geometry(point, moveResizeGeometry().size());
+        if (!output || !fitWorkspaceGeometry(output, geometry, WorkspaceFitReason::InitialPlacement)) {
+            move(point);
+        }
+    };
+    if (const auto position = std::get_if<QPointF>(&placement)) {
+        placeAt(*position, placementOutput);
+    } else if (const auto position = std::get_if<PlacementPosition>(&placement)) {
+        placeAt(position->position, placementOutput ? position->output : nullptr);
+    } else if (const auto rect = std::get_if<RectF>(&placement)) {
+        if (!placementOutput || !fitWorkspaceGeometry(placementOutput, *rect, WorkspaceFitReason::InitialPlacement)) {
+            moveResize(*rect);
+        }
+    } else if (const auto maximizeMode = std::get_if<MaximizeMode>(&placement)) {
         maximize(*maximizeMode);
     }
     markAsPlaced();
+}
+
+bool Window::fitWorkspaceGeometry(LogicalOutput *, const RectF &, WorkspaceFitReason, bool)
+{
+    return false;
+}
+
+bool Window::hasPendingWorkspaceFit() const
+{
+    return false;
+}
+
+LogicalOutput *Window::pendingOutputMove() const
+{
+    return nullptr;
+}
+
+LogicalOutput *Window::confirmedOutputMove() const
+{
+    return nullptr;
+}
+
+LogicalOutput *Window::explicitMoveOutput() const
+{
+    if (LogicalOutput *pending = pendingOutputMove()) {
+        return pending;
+    }
+    return confirmedOutputMove();
+}
+
+LogicalOutput *Window::workspacePlacementOutput() const
+{
+    LogicalOutput *target = explicitMoveOutput();
+    if (!target && hasPendingWorkspaceFit()) {
+        target = moveResizeOutput();
+    }
+    // A pending request can outlive a topology change. Only a connected
+    // output can own the frame independently of its center.
+    return workspace()->outputs().contains(target) ? target : nullptr;
+}
+
+Window::OutputSelection Window::outputSelection() const
+{
+    return {};
+}
+
+bool Window::hasPendingUserOutputMove() const
+{
+    return pendingOutputMove() != nullptr;
+}
+
+std::optional<RectF> Window::pendingWorkspaceFitSource() const
+{
+    return std::nullopt;
 }
 
 void Window::markAsPlaced()
@@ -3597,7 +3683,7 @@ RectF Window::quickTileGeometryRestore() const
     if (isElectricBorderMaximizing()) {
         return m_electricGeometryRestore;
     } else {
-        return moveResizeGeometry();
+        return geometryForUserMoveResize();
     }
 }
 
@@ -3879,7 +3965,28 @@ void Window::doSetHiddenByShowDesktop()
 {
 }
 
-RectF Window::moveToArea(const RectF &geometry, const RectF &oldArea, const RectF &newArea)
+static QPointF clampFrameTopLeft(const QPointF &position, const QSizeF &size, const RectF &area)
+{
+    return QPointF(std::clamp(position.x(), area.left(), std::max(area.left(), area.right() - size.width())),
+                   std::clamp(position.y(), area.top(), std::max(area.top(), area.bottom() - size.height())));
+}
+
+QPointF Window::clampFramePosition(const RectF &geometry, const RectF &area)
+{
+    return clampFrameTopLeft(geometry.topLeft(), geometry.size(), area);
+}
+
+QPointF Window::constrainOutputMovePosition(const QPointF &position, const QSizeF &size, LogicalOutput *output) const
+{
+    const RectF area = workspace()->clientArea(MaximizeArea, this, output);
+    const QPointF anchor = clampFrameTopLeft(position, size, area);
+    const QPointF ruledPosition = rules()->checkPosition(anchor);
+    // A forced position can outlive its output. Keep the frame visible on
+    // the selected output until its original placement can be restored.
+    return output->geometryF().contains(ruledPosition) ? ruledPosition : anchor;
+}
+
+RectF Window::moveToArea(const RectF &geometry, const RectF &oldArea, const RectF &newArea, bool preserveSize)
 {
     RectF ret = geometry;
     // move the window to have the same relative position to the center of the screen
@@ -3891,7 +3998,7 @@ RectF Window::moveToArea(const RectF &geometry, const RectF &oldArea, const Rect
     ret.moveCenter(center);
 
     // If the window was inside the old screen area, explicitly make sure its inside also the new screen area
-    if (oldArea.contains(geometry)) {
+    if (!preserveSize && oldArea.contains(geometry)) {
         ret = keepInArea(ret, newArea);
     }
     return ret;
@@ -3920,9 +4027,10 @@ RectF Window::ensureSpecialStateGeometry(const RectF &geometry)
     }
 }
 
-void Window::sendToOutput(LogicalOutput *newOutput)
+void Window::sendToOutput(LogicalOutput *requestedOutput, OutputMoveSource source)
 {
-    newOutput = rules()->checkOutput(newOutput);
+    LogicalOutput *newOutput = rules()->checkOutput(requestedOutput);
+    const bool userSelected = source == OutputMoveSource::User && newOutput == requestedOutput;
     if (isActive()) {
         workspace()->setActiveOutput(newOutput);
         // might impact the layer of a fullscreen window
@@ -3934,11 +4042,16 @@ void Window::sendToOutput(LogicalOutput *newOutput)
         }
     }
     if (moveResizeOutput() == newOutput) {
+        // A user can select the temporary output explicitly after hotplug.
+        if (userSelected && newOutput && explicitMoveOutput() == newOutput && outputSelection().outputUuid != newOutput->uuid()) {
+            moveResizeInternal(moveResizeGeometry(), MoveResizeMode::MoveToOutput);
+        }
         return;
     }
 
-    LogicalOutput *oldOutput = m_output;
-    const RectF oldGeom = moveResizeGeometry();
+    LogicalOutput *oldOutput = outputForUserMove();
+    const bool preserveSize = workspacePlacementOutput();
+    const RectF oldGeom = geometryForUserMoveResize();
     const RectF oldScreenArea = workspace()->clientArea(MaximizeArea, this, moveResizeOutput());
     const RectF screenArea = workspace()->clientArea(MaximizeArea, this, newOutput);
 
@@ -3951,9 +4064,16 @@ void Window::sendToOutput(LogicalOutput *newOutput)
         }
     }
 
-    RectF newGeom = moveToArea(oldGeom, oldScreenArea, screenArea);
-    newGeom = ensureSpecialStateGeometry(newGeom);
-    moveResize(newGeom);
+    RectF newGeom = moveToArea(oldGeom, oldScreenArea, screenArea, preserveSize);
+    if (preserveSize) {
+        // Map only the origin. Translating both floating-point edges can
+        // change the size by a rounding residue before it is clamped.
+        newGeom = RectF(constrainOutputMovePosition(newGeom.topLeft(), oldGeom.size(), newOutput), oldGeom.size());
+        setMoveResizeGeometry(newGeom, newOutput);
+        moveResizeInternal(newGeom, userSelected ? MoveResizeMode::MoveToOutput : MoveResizeMode::ReflowToOutput);
+    } else {
+        moveResize(ensureSpecialStateGeometry(newGeom));
+    }
 
     // move geometry restores to the new output as well
     setFullscreenGeometryRestore(moveToArea(m_fullscreenGeometryRestore, oldScreenArea, screenArea));
@@ -3961,12 +4081,30 @@ void Window::sendToOutput(LogicalOutput *newOutput)
 
     auto tso = workspace()->ensureStackingOrder(transients());
     for (auto it = tso.constBegin(), end = tso.constEnd(); it != end; ++it) {
-        (*it)->sendToOutput(newOutput);
+        (*it)->sendToOutput(newOutput, OutputMoveSource::Automatic);
     }
     finishInteractiveOutputChange(oldOutput);
 }
 
-void Window::checkWorkspacePosition(RectF oldGeometry, LogicalOutput *oldOutput)
+bool Window::restoreOutputMove(const RectF &geometry, LogicalOutput *output)
+{
+    if (!output || rules()->checkOutput(output) != output) {
+        return false;
+    }
+    const RectF area = workspace()->clientArea(MaximizeArea, this, output);
+    const QPointF anchor = clampFrameTopLeft(geometry.topLeft(), geometry.size(), area);
+    const RectF restored = rules()->checkGeometry(RectF(anchor, geometry.size()));
+    if (restored.topLeft() != anchor && !output->geometryF().contains(restored.topLeft())) {
+        return false;
+    }
+    if (explicitMoveOutput() != output || moveResizeGeometry() != restored) {
+        setMoveResizeGeometry(restored, output);
+        moveResizeInternal(restored, MoveResizeMode::ReflowToOutput);
+    }
+    return true;
+}
+
+void Window::checkWorkspacePosition(RectF oldGeometry, LogicalOutput *oldOutput, bool fitChangedArea)
 {
     if (isDeleted()) {
         qCWarning(KWIN_CORE) << "Window::checkWorkspacePosition: called for a closed window. Consider this a bug";
@@ -3981,24 +4119,28 @@ void Window::checkWorkspacePosition(RectF oldGeometry, LogicalOutput *oldOutput)
     if (!oldGeometry.isValid()) {
         oldGeometry = newGeom;
     }
-    if (!oldOutput) {
+    LogicalOutput *moveTarget = workspace()->inRearrange() ? explicitMoveOutput() : nullptr;
+    if (moveTarget) {
+        oldOutput = moveTarget;
+    } else if (!oldOutput) {
         oldOutput = moveResizeOutput();
     }
 
     RectF oldScreenArea;
     RectF screenArea;
+    LogicalOutput *survivingOutput = nullptr;
     if (workspace()->inRearrange()) {
         // check if the window is on an about to be destroyed output
-        LogicalOutput *newOutput = oldOutput;
-        if (!workspace()->outputs().contains(newOutput)) {
-            newOutput = workspace()->outputAt(newGeom.center());
+        survivingOutput = oldOutput;
+        if (!workspace()->outputs().contains(survivingOutput)) {
+            survivingOutput = workspace()->outputAt(newGeom.center());
         }
         // we need to find the screen area as it was before the change
         oldScreenArea = workspace()->previousScreenSizes().value(oldOutput);
         if (oldScreenArea.isNull()) {
-            oldScreenArea = newOutput->geometry();
+            oldScreenArea = survivingOutput->geometry();
         }
-        screenArea = newOutput->geometry();
+        screenArea = survivingOutput->geometry();
         newGeom.translate(screenArea.topLeft() - oldScreenArea.topLeft());
     } else {
         oldScreenArea = workspace()->clientArea(ScreenArea, workspace()->outputAt(oldGeometry.center()));
@@ -4012,11 +4154,56 @@ void Window::checkWorkspacePosition(RectF oldGeometry, LogicalOutput *oldOutput)
         return;
     }
 
-    checkOffscreenPosition(&newGeom, screenArea);
+    if (workspace()->inRearrange() && oldScreenArea == screenArea
+        && (isFullScreen() || maximizeMode() != MaximizeRestore || tile())) {
+        // The client still has the special-state frame while its restore is pending.
+        return;
+    }
+
+    if (moveTarget) {
+        // Reflow an explicit move on its selected output. If that output has
+        // disappeared, the surviving output replaces the pending destination.
+        const QSizeF size = moveResizeGeometry().size();
+        newGeom = RectF(constrainOutputMovePosition(newGeom.topLeft(), size, survivingOutput), size);
+        if (moveTarget != survivingOutput || newGeom != moveResizeGeometry()) {
+            setMoveResizeGeometry(newGeom, survivingOutput);
+            moveResizeInternal(newGeom, MoveResizeMode::ReflowToOutput);
+        }
+        return;
+    }
+
+    bool crossedOutputs = false;
+    if (fitChangedArea && survivingOutput) {
+        const auto previousScreens = workspace()->previousScreenSizes();
+        for (auto it = previousScreens.cbegin(); it != previousScreens.cend(); ++it) {
+            if (it.key() != oldOutput && oldGeometry.intersects(it.value())) {
+                crossedOutputs = true;
+                break;
+            }
+        }
+    }
+    const bool stillVisibleOnAnotherOutput = crossedOutputs && !hasPendingWorkspaceFit()
+        && std::ranges::any_of(workspace()->outputs(), [&](const LogicalOutput *output) {
+               return output != survivingOutput && newGeom.intersects(output->geometry());
+           });
+    if (!stillVisibleOnAnotherOutput) {
+        checkOffscreenPosition(&newGeom, screenArea);
+    }
     // Obey size hints. TODO: We really should make sure it stays in the right place
     newGeom.setSize(constrainFrameSize(newGeom.size()));
 
-    moveResize(m_rules.checkGeometry(newGeom));
+    newGeom = m_rules.checkGeometry(newGeom);
+    if (fitChangedArea && survivingOutput) {
+        const bool movedOutsideOutput = oldScreenArea.contains(oldGeometry) && !screenArea.contains(newGeom);
+        const bool eligible = hasPendingWorkspaceFit() || (!crossedOutputs && oldGeometry.intersects(oldScreenArea));
+        if (eligible && fitWorkspaceGeometry(survivingOutput, newGeom, WorkspaceFitReason::WorkspaceChange, movedOutsideOutput)) {
+            return;
+        }
+    }
+
+    if (!workspace()->inRearrange() || newGeom != moveResizeGeometry()) {
+        moveResize(newGeom);
+    }
 }
 
 void Window::checkOffscreenPosition(RectF *geom, const RectF &screenArea)
@@ -4288,12 +4475,20 @@ void Window::applyWindowRules()
     const RectF oldGeometry = moveResizeGeometry();
     const RectF geometry = client_rules->checkGeometrySafe(oldGeometry);
     if (geometry != oldGeometry) {
-        moveResize(geometry);
+        LogicalOutput *output = explicitMoveOutput();
+        if (output && client_rules->checkOutput(output) == output
+            && (geometry.topLeft() == oldGeometry.topLeft() || output->geometryF().contains(geometry.topLeft()))) {
+            setMoveResizeGeometry(geometry, output);
+            moveResizeInternal(geometry, MoveResizeMode::ReflowToOutput);
+        } else {
+            setMoveResizeGeometry(geometry);
+            moveResizeInternal(geometry, MoveResizeMode::ApplyRules);
+        }
     }
     // MinSize, MaxSize handled by Geometry
     // IgnoreGeometry
     setDesktops(desktops());
-    sendToOutput(moveResizeOutput());
+    sendToOutput(moveResizeOutput(), OutputMoveSource::Rules);
     setOnActivities(activities());
     // Type
     maximize(requestedMaximizeMode());

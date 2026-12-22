@@ -11,6 +11,7 @@
 #include "kwin_export.h"
 
 #include <QObject>
+#include <QPointer>
 
 namespace KWin
 {
@@ -132,6 +133,32 @@ public:
     virtual QList<InputDeviceTabletPadModeGroup> modeGroups() const;
 
     virtual bool tabletToolIsRelative() const;
+
+    // Devices fed by the same upstream pointer can share its frame boundary.
+    virtual const QObject *pointerFrameSource() const
+    {
+        return this;
+    }
+
+    bool isFinishingPointerFrameSource() const
+    {
+        return m_finishingPointerFrameSource;
+    }
+
+protected:
+    void finishPointerFrameSource()
+    {
+        const QPointer<InputDevice> alive(this);
+        const bool previous = m_finishingPointerFrameSource;
+        m_finishingPointerFrameSource = true;
+        Q_EMIT pointerFrame(this);
+        if (alive) {
+            m_finishingPointerFrameSource = previous;
+        }
+    }
+
+private:
+    bool m_finishingPointerFrameSource = false;
 
 Q_SIGNALS:
     void keyChanged(quint32 key, KeyboardKeyState, std::chrono::microseconds time, InputDevice *device);

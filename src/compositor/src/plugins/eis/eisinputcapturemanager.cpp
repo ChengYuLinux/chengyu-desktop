@@ -99,6 +99,9 @@ EisInputCaptureManager::EisInputCaptureManager()
 {
     qDBusRegisterMetaType<std::tuple<uint, QPoint, QPoint>>();
     qDBusRegisterMetaType<QList<std::tuple<uint, QPoint, QPoint>>>();
+    connect(input(), &InputRedirection::pointerFrameSourceFinished, this, [this](const QObject *source, bool retiring) {
+        m_inputFilter->finishPointerFrameSource(source, retiring);
+    });
 
     const auto keymap = input()->keyboard()->xkb()->keymapContents();
     if (!keymap.isEmpty()) {
@@ -216,6 +219,7 @@ void EisInputCaptureManager::deactivate(const std::optional<QPointF> &releasePos
 {
     m_activeCapture = nullptr;
     m_inputFilter->clearTouches();
+    m_inputFilter->clearPointerFrame();
     m_inputFilter->setPendingModifierChange(false);
     input()->uninstallInputEventFilter(m_inputFilter.get());
     if (releasePosition) {

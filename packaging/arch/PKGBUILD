@@ -1,5 +1,5 @@
 pkgname=chengyu-desktop
-pkgver=1.2.6
+pkgver=1.2.7
 pkgrel=1
 pkgdesc='Chengyu Wayland desktop and session (KWin and Plasma runtime)'
 arch=('x86_64')
@@ -17,7 +17,7 @@ depends=(
     'kmenuedit' 'knewstuff' 'knighttime' 'konsole' 'knotifications' 'knotifyconfig' 'kpackage' 'kparts'
     'kpipewire' 'kquickcharts' 'krunner' 'kscreenlocker' 'kservice' 'kstatusnotifieritem' 'ksvg'
     'ksystemstats' 'ktexteditor' 'ktextwidgets' 'kuserfeedback' 'kwallet' 'kwayland' 'kwidgetsaddons'
-    'kwindowsystem' 'kxmlgui' 'layer-shell-qt=6.8.3' 'lcms2' 'libcanberra' 'libdisplay-info' 'libdrm'
+    'kwindowsystem' 'kxmlgui' 'layer-shell-qt=6.8.3' 'lcms2' 'libcanberra' 'libdisplay-info.so=4-64' 'libdrm'
     'libei' 'libepoxy' 'libevdev' 'libgcc' 'libibus' 'libice' 'libinput' 'libkexiv2' 'libksysguard'
     'libpipewire' 'libplasma=6.8.4' 'libqaccessibilityclient-qt6' 'libqalculate' 'libsm' 'libstdc++' 'libyaml'
     'libwacom' 'libx11' 'libxau' 'libxcb' 'libxcrypt' 'libxcvt' 'libxft' 'libxkbcommon' 'libxkbfile'

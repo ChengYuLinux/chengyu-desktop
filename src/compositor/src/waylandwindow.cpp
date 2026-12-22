@@ -208,7 +208,7 @@ RectF WaylandWindow::frameRectToBufferRect(const RectF &rect) const
     return RectF(rect.topLeft(), snapToPixels(surface()->size(), targetScale()));
 }
 
-void WaylandWindow::updateGeometry(const RectF &rect)
+void WaylandWindow::updateGeometry(const RectF &rect, LogicalOutput *output)
 {
     const RectF oldClientGeometry = m_clientGeometry;
     const RectF oldFrameGeometry = m_frameGeometry;
@@ -231,12 +231,14 @@ void WaylandWindow::updateGeometry(const RectF &rect)
         changedGeometries |= WaylandGeometryBuffer;
     }
 
-    if (!changedGeometries) {
+    if (!changedGeometries && (!output || output == oldOutput)) {
         return;
     }
 
-    m_output = workspace()->outputAt(rect.center());
-    updateWindowRules(Rules::Position | Rules::Size);
+    m_output = output ? output : workspace()->outputAt(rect.center());
+    if (changedGeometries) {
+        updateWindowRules(Rules::Position | Rules::Size);
+    }
 
     if (changedGeometries & WaylandGeometryBuffer) {
         Q_EMIT bufferGeometryChanged(oldBufferGeometry);

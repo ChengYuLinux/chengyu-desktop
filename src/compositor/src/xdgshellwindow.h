@@ -101,6 +101,8 @@ public:
     std::shared_ptr<KDecoration3::DecorationState> decorationState;
     XdgToplevelInterface::States states;
     QPointer<Tile> tile = nullptr;
+    quint64 workspacePlacementGeneration = 0;
+    bool movedAfterWorkspaceFit = false;
 };
 
 class XdgToplevelSessionData
@@ -176,8 +178,16 @@ public:
     void installXdgDecoration(XdgToplevelDecorationV1Interface *decoration);
     void installXdgDialogV1(XdgDialogV1Interface *dialog);
     void installPlasmaShellSurface(PlasmaShellSurfaceInterface *shellSurface);
+    bool fitWorkspaceGeometry(LogicalOutput *output, const RectF &geometry, WorkspaceFitReason reason, bool keepOnOutput) override;
+    bool hasPendingWorkspaceFit() const override;
+    std::optional<RectF> pendingWorkspaceFitSource() const override;
+    LogicalOutput *pendingOutputMove() const override;
+    LogicalOutput *confirmedOutputMove() const override;
+    OutputSelection outputSelection() const override;
+    bool hasPendingUserOutputMove() const override;
 
 protected:
+    void moveResizeInternal(const RectF &rect, MoveResizeMode mode) override;
     XdgSurfaceConfigure *sendRoleConfigure() override;
     void handleRoleCommit() override;
     void handleRoleDestroyed() override;
@@ -242,6 +252,36 @@ private:
     void processDecorationState(std::shared_ptr<KDecoration3::DecorationState> state);
     void updateCapabilities();
     void updateIcon();
+    bool canWorkspaceFit() const;
+    bool hasCurrentWorkspaceFit() const;
+
+    struct WorkspaceFit {
+        RectF frame;
+        RectF unfittedFrame;
+        RectF area;
+        QPointer<LogicalOutput> output;
+        qreal scale;
+        quint64 generation;
+        bool constrained;
+    };
+    struct WorkspaceFitRefusal {
+        QString outputUuid;
+        RectF area;
+        QSizeF size;
+        qreal scale;
+    };
+    quint64 m_workspacePlacementGeneration = 0;
+    std::optional<WorkspaceFit> m_workspaceFit;
+    struct MoveAfterWorkspaceFit {
+        RectF frame;
+        QPointer<LogicalOutput> output;
+        quint64 generation;
+        bool userSelected;
+    };
+    std::optional<MoveAfterWorkspaceFit> m_moveAfterWorkspaceFit;
+    QPointer<LogicalOutput> m_confirmedOutputMove;
+    OutputSelection m_outputSelection;
+    std::optional<WorkspaceFitRefusal> m_rejectedWorkspaceFit;
 
     QPointer<AppMenuInterface> m_appMenuInterface;
     QPointer<ServerSideDecorationPaletteInterface> m_paletteInterface;

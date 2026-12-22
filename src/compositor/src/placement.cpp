@@ -110,26 +110,20 @@ std::optional<PlacementCommand> Placement::placeAtRandom(const Window *c, const 
     px += step;
     py += 2 * step;
 
-    if (px > area.width() / 2) {
+    if (px > area.horizontalCenter()) {
         px = area.x() + step;
     }
-    if (py > area.height() / 2) {
+    if (py > area.verticalCenter()) {
         py = area.y() + step;
     }
     tx = px;
     ty = py;
     if (tx + size.width() > area.right()) {
-        tx = area.right() - size.width();
-        if (tx < 0) {
-            tx = 0;
-        }
+        tx = std::max(area.left(), qFloor(area.right() - size.width()));
         px = area.x();
     }
     if (ty + size.height() > area.bottom()) {
-        ty = area.bottom() - size.height();
-        if (ty < 0) {
-            ty = 0;
-        }
+        ty = std::max(area.top(), qFloor(area.bottom() - size.height()));
         py = area.y();
     }
 
@@ -481,9 +475,11 @@ std::optional<PlacementCommand> Placement::placeUnderMouse(const Window *c, cons
                          size.width(),
                          size.height());
 
-    const RectF screenArea = workspace()->clientArea(PlacementArea, c, cursorPos);
-    const RectF placed = cascadeIfCovering(c, c->keepInArea(centered, screenArea), screenArea);
-    return placed.topLeft();
+    LogicalOutput *output = workspace()->outputAt(cursorPos);
+    const RectF screenArea = workspace()->clientArea(PlacementArea, c, output);
+    const RectF localCandidate(centered.topLeft(), size.boundedTo(screenArea.size()));
+    const RectF placed = cascadeIfCovering(c, c->keepInArea(localCandidate, screenArea), screenArea);
+    return PlacementPosition{placed.topLeft(), output};
 }
 
 std::optional<PlacementCommand> Placement::placeOnMainWindow(const Window *c, const Rect &area, PlacementPolicy nextPlacement)
@@ -539,12 +535,15 @@ std::optional<PlacementCommand> Placement::placeOnMainWindow(const Window *c, co
         return place(c, area, PlacementCentered);
     }
 
+    const bool pendingFit = place_on->hasPendingWorkspaceFit();
+    const RectF parentGeometry = pendingFit ? place_on->moveResizeGeometry() : place_on->frameGeometry();
     RectF geom(QPointF(0, 0), size);
-    geom.moveCenter(place_on->frameGeometry().center().toPoint());
+    geom.moveCenter(parentGeometry.center().toPoint());
 
-    // get area again, because the mainwindow may be on different xinerama screen
-    const Rect placementArea = workspace()->clientArea(PlacementArea, c, geom.center()).toRect();
-    return c->keepInArea(geom, placementArea).topLeft(); // make sure it's kept inside workarea
+    LogicalOutput *output = pendingFit ? place_on->moveResizeOutput() : workspace()->outputAt(geom.center());
+    const RectF placementArea = workspace()->clientArea(PlacementArea, c, output);
+    geom.setSize(size.boundedTo(placementArea.size()));
+    return PlacementPosition{c->keepInArea(geom, placementArea).topLeft(), output};
 }
 
 std::optional<PlacementCommand> Placement::placeMaximizing(const Window *c, const Rect &area, PlacementPolicy nextPlacement)
@@ -632,9 +631,9 @@ void Window::packTo(qreal left, qreal top)
     exitQuickTileMode();
 
     const LogicalOutput *oldOutput = moveResizeOutput();
-    move(QPoint(left, top));
+    move(QPointF(left, top));
     if (moveResizeOutput() != oldOutput) {
-        sendToOutput(moveResizeOutput()); // checks rule validity
+        sendToOutput(moveResizeOutput(), OutputMoveSource::Rules);
         if (requestedMaximizeMode() != MaximizeRestore) {
             checkWorkspacePosition();
         }
@@ -647,7 +646,7 @@ void Window::packTo(qreal left, qreal top)
 void Workspace::slotWindowMoveLeft()
 {
     if (m_activeWindow && m_activeWindow->isMovable()) {
-        const RectF geometry = m_activeWindow->moveResizeGeometry();
+        const RectF geometry = m_activeWindow->geometryForUserMoveResize();
         m_activeWindow->packTo(packPositionLeft(m_activeWindow, geometry.left(), true),
                                geometry.y());
     }
@@ -656,16 +655,17 @@ void Workspace::slotWindowMoveLeft()
 void Workspace::slotWindowMoveRight()
 {
     if (m_activeWindow && m_activeWindow->isMovable()) {
-        const RectF geometry = m_activeWindow->moveResizeGeometry();
-        m_activeWindow->packTo(packPositionRight(m_activeWindow, geometry.right(), true) - geometry.width(),
-                               geometry.y());
+        const RectF geometry = m_activeWindow->geometryForUserMoveResize();
+        const qreal right = packPositionRight(m_activeWindow, geometry.right(), true);
+        const qreal left = right == geometry.right() ? geometry.left() : right - geometry.width();
+        m_activeWindow->packTo(left, geometry.y());
     }
 }
 
 void Workspace::slotWindowMoveUp()
 {
     if (m_activeWindow && m_activeWindow->isMovable()) {
-        const RectF geometry = m_activeWindow->moveResizeGeometry();
+        const RectF geometry = m_activeWindow->geometryForUserMoveResize();
         m_activeWindow->packTo(geometry.x(),
                                packPositionUp(m_activeWindow, geometry.top(), true));
     }
@@ -674,9 +674,10 @@ void Workspace::slotWindowMoveUp()
 void Workspace::slotWindowMoveDown()
 {
     if (m_activeWindow && m_activeWindow->isMovable()) {
-        const RectF geometry = m_activeWindow->moveResizeGeometry();
-        m_activeWindow->packTo(geometry.x(),
-                               packPositionDown(m_activeWindow, geometry.bottom(), true) - geometry.height());
+        const RectF geometry = m_activeWindow->geometryForUserMoveResize();
+        const qreal bottom = packPositionDown(m_activeWindow, geometry.bottom(), true);
+        const qreal top = bottom == geometry.bottom() ? geometry.top() : bottom - geometry.height();
+        m_activeWindow->packTo(geometry.x(), top);
     }
 }
 
@@ -684,7 +685,7 @@ void Workspace::slotWindowMoveDown()
 void Workspace::slotWindowCenter()
 {
     if (m_activeWindow && m_activeWindow->isMovable()) {
-        const RectF geometry = m_activeWindow->moveResizeGeometry();
+        const RectF geometry = m_activeWindow->geometryForUserMoveResize();
         QPointF center = clientArea(MaximizeArea, m_activeWindow).center();
         m_activeWindow->packTo(center.x() - (geometry.width() / 2),
                                center.y() - (geometry.height() / 2));
@@ -703,16 +704,16 @@ void Window::growHorizontal()
     if (!isResizable()) {
         return;
     }
-    RectF geom = moveResizeGeometry();
+    RectF geom = geometryForUserMoveResize();
     geom.setRight(workspace()->packPositionRight(this, geom.right(), true));
     QSizeF adjsize = constrainFrameSize(geom.size());
-    if (moveResizeGeometry().size() == adjsize && geom.size() != adjsize && resizeIncrements().width() > 1) { // take care of size increments
+    if (geometryForUserMoveResize().size() == adjsize && geom.size() != adjsize && resizeIncrements().width() > 1) { // take care of size increments
         qreal newright = workspace()->packPositionRight(this, geom.right() + resizeIncrements().width() - 1, true);
         // check that it hasn't grown outside of the area, due to size increments
         // TODO this may be wrong?
         if (workspace()->clientArea(MovementArea,
                                     this,
-                                    QPoint((x() + newright) / 2, moveResizeGeometry().center().y()))
+                                    QPoint((x() + newright) / 2, geometryForUserMoveResize().center().y()))
                 .right()
             >= newright) {
             geom.setRight(newright);
@@ -737,7 +738,7 @@ void Window::shrinkHorizontal()
     if (!isResizable()) {
         return;
     }
-    RectF geom = moveResizeGeometry();
+    RectF geom = geometryForUserMoveResize();
     geom.setRight(workspace()->packPositionLeft(this, geom.right(), false) + 1);
     if (geom.width() <= 1) {
         return;
@@ -762,15 +763,15 @@ void Window::growVertical()
     if (!isResizable()) {
         return;
     }
-    RectF geom = moveResizeGeometry();
+    RectF geom = geometryForUserMoveResize();
     geom.setBottom(workspace()->packPositionDown(this, geom.bottom(), true));
     QSizeF adjsize = constrainFrameSize(geom.size());
-    if (moveResizeGeometry().size() == adjsize && geom.size() != adjsize && resizeIncrements().height() > 1) { // take care of size increments
+    if (geometryForUserMoveResize().size() == adjsize && geom.size() != adjsize && resizeIncrements().height() > 1) { // take care of size increments
         qreal newbottom = workspace()->packPositionDown(this, geom.bottom() + resizeIncrements().height(), true);
         // check that it hasn't grown outside of the area, due to size increments
         if (workspace()->clientArea(MovementArea,
                                     this,
-                                    QPoint(moveResizeGeometry().center().x(), (y() + newbottom) / 2))
+                                    QPoint(geometryForUserMoveResize().center().x(), (y() + newbottom) / 2))
                 .bottom()
             >= newbottom) {
             geom.setBottom(newbottom);
@@ -794,7 +795,7 @@ void Window::shrinkVertical()
     if (!isResizable()) {
         return;
     }
-    RectF geom = moveResizeGeometry();
+    RectF geom = geometryForUserMoveResize();
     geom.setBottom(workspace()->packPositionUp(this, geom.bottom(), false) + 1);
     if (geom.height() <= 1) {
         return;

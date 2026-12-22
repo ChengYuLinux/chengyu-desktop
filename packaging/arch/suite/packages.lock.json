@@ -1,7 +1,7 @@
 {
-  "desktop": "chengyu-desktop=1.2.6-1",
+  "desktop": "chengyu-desktop=1.2.7-1",
   "runtime_version": "6.8.3",
-  "runtime_pkgrel": 32,
+  "runtime_pkgrel": 33,
   "runtime": [
     {
       "name": "attica",
@@ -1010,7 +1010,10 @@
       "filename": "okular-26.08.3-1-x86_64.pkg.tar.zst",
       "sha256": "4946df8e37526784a516e5a2dab95229b0bde8950fb3003b7d33a37cc5621e10",
       "commit": "0d07f7853d52eb191d14f1e8a9cfd7f53e85dfc9",
-      "pkgrel": 3
+      "pkgrel": 4,
+      "extra_depends": [
+        "libpoppler.so=167-64"
+      ]
     },
     "partitionmanager": {
       "name": "partitionmanager",

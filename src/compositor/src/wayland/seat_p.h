@@ -103,10 +103,12 @@ public:
         Focus focus;
     };
     Pointer globalPointer;
+    bool deliveringPointerMotion = false;
     void updatePointerButtonSerial(quint32 button, quint32 serial);
     void updatePointerButtonState(quint32 button, Pointer::State state);
     std::optional<QPointF> updatePointerPosition(const QPointF &pos);
     void updatePointerFocus();
+    void refreshStationaryPointerMotion();
 
     // Keyboard related members
     struct Keyboard

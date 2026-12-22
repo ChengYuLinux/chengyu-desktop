@@ -27,6 +27,7 @@
 #include "primaryselectionsource_v1.h"
 #include "relativepointer_v1_p.h"
 #include "seat_p.h"
+#include "subcompositor.h"
 #include "surface.h"
 #include "textinput_v2_p.h"
 #include "textinput_v3_p.h"
@@ -35,14 +36,37 @@
 #include "utils/resource.h"
 #include "xdgtopleveldrag_v1.h"
 
+#include <QScopedValueRollback>
+
 #include <linux/input.h>
 
 #include <functional>
+#include <utility>
 
 namespace KWin
 {
 
 static const int s_version = 11;
+
+// mapToChild() reports a failed walk as (0, 0), which is also a real coordinate.
+// A detached grab target must not be delivered as that point.
+static std::optional<QPointF> mapToDescendant(SurfaceInterface *ancestor, SurfaceInterface *child, const QPointF &point)
+{
+    if (!ancestor || !child) {
+        return std::nullopt;
+    }
+    QPointF local = point;
+    SurfaceInterface *surface = child;
+    while (surface != ancestor) {
+        SubSurfaceInterface *subsurface = surface->subSurface();
+        if (!subsurface || !subsurface->parentSurface()) {
+            return std::nullopt;
+        }
+        local -= subsurface->position();
+        surface = subsurface->parentSurface();
+    }
+    return local;
+}
 
 SeatInterfacePrivate *SeatInterfacePrivate::get(SeatInterface *seat)
 {
@@ -442,7 +466,7 @@ std::optional<QPointF> SeatInterfacePrivate::updatePointerPosition(const QPointF
     if (!globalPointer.focus.effectiveSurface) {
         return std::nullopt;
     }
-    return focusedSurface->mapToChild(globalPointer.focus.effectiveSurface, q->focusedPointerSurfaceTransformation().map(pos));
+    return mapToDescendant(focusedSurface, globalPointer.focus.effectiveSurface, q->focusedPointerSurfaceTransformation().map(pos));
 }
 
 void SeatInterfacePrivate::updatePointerFocus()
@@ -469,15 +493,17 @@ void SeatInterfacePrivate::updatePointerFocus()
     }
 }
 
-void SeatInterface::notifyPointerMotion(const QPointF &pos)
+void SeatInterface::notifyPointerMotion(const QPointF &pos, bool standalone)
 {
+    const QScopedValueRollback deliveringMotion(d->deliveringPointerMotion, true);
     if (const auto localPosition = d->updatePointerPosition(pos)) {
-        d->pointer->sendMotion(*localPosition);
+        d->pointer->sendMotion(*localPosition, standalone);
     }
 }
 
 void SeatInterface::notifyPointerWarp(const QPointF &pos)
 {
+    const QScopedValueRollback deliveringMotion(d->deliveringPointerMotion, true);
     if (const auto localPosition = d->updatePointerPosition(pos)) {
         d->pointer->sendWarp(*localPosition);
     }
@@ -626,10 +652,56 @@ QPointF SeatInterface::focusedPointerSurfacePosition() const
     return d->globalPointer.focus.offset;
 }
 
-void SeatInterface::setFocusedPointerSurfaceTransformation(const QMatrix4x4 &transformation)
+void SeatInterfacePrivate::refreshStationaryPointerMotion()
 {
-    if (d->globalPointer.focus.surface) {
-        d->globalPointer.focus.transformation = transformation;
+    if (!pointer || deliveringPointerMotion) {
+        return;
+    }
+    SurfaceInterface *focusedSurface = globalPointer.focus.surface;
+    if (!focusedSurface) {
+        return;
+    }
+    if (dragInhibitsPointer(focusedSurface)) {
+        return;
+    }
+    if (focusedSurface->lockedPointer() && focusedSurface->lockedPointer()->isLocked()) {
+        return;
+    }
+    const QPointF rootPosition = globalPointer.focus.transformation.map(globalPointer.pos);
+    if (focusedSurface->confinedPointer() && focusedSurface->confinedPointer()->isConfined()) {
+        const auto region = focusedSurface->confinedPointerRegion();
+        if (!region || !region->contains(rootPosition)) {
+            return;
+        }
+    }
+
+    // A focus change inside this call already delivered the coordinate via enter.
+    const SurfaceInterface *entered = pointer->focusedSurface();
+    updatePointerFocus();
+    SurfaceInterface *effective = globalPointer.focus.effectiveSurface;
+    if (!effective || pointer->focusedSurface() != entered || pointer->focusedSurface() != effective) {
+        return;
+    }
+
+    const std::optional<QPointF> localPosition = mapToDescendant(focusedSurface, effective, rootPosition);
+    if (!localPosition) {
+        return;
+    }
+    PointerInterfacePrivate::get(pointer.get())->sendMotion(*localPosition, PointerInterfacePrivate::MotionFrame::Stationary);
+}
+
+void SeatInterface::setFocusedPointerSurfaceTransformation(const QMatrix4x4 &transformation, bool refreshMotion)
+{
+    if (!d->globalPointer.focus.surface) {
+        return;
+    }
+    d->globalPointer.focus.transformation = transformation;
+
+    // notifyPointerMotion() ignores an unchanged global position. The surface-local
+    // position can still change with this matrix, and wl_pointer.button carries none.
+    // A motion already being delivered samples the matrix stored above.
+    if (refreshMotion) {
+        d->refreshStationaryPointerMotion();
     }
 }
 
@@ -753,6 +825,16 @@ void SeatInterface::notifyPointerFrame()
         return;
     }
     d->pointer->sendFrame();
+}
+
+QPointer<const QObject> SeatInterface::setPointerFrameSource(const QObject *source)
+{
+    return std::exchange(PointerInterfacePrivate::get(d->pointer.get())->frameSource, QPointer<const QObject>(source));
+}
+
+void SeatInterface::completePointerFrameSource(bool retiring)
+{
+    PointerInterfacePrivate::get(d->pointer.get())->sendFrameForSource(retiring);
 }
 
 quint32 SeatInterface::pointerButtonSerial(Qt::MouseButton button) const

@@ -9,14 +9,18 @@
 */
 #include "kwin_wayland_test.h"
 
+#include "backends/wayland/wayland_backend.h"
 #include "core/output.h"
 #include "core/outputconfiguration.h"
 #include "decorations/decorationbridge.h"
 #include "decorations/settings.h"
 #include "pointer_input.h"
+#include "utils/pipe.h"
 #include "virtualdesktops.h"
 #include "wayland/clientconnection.h"
 #include "wayland/display.h"
+#include "wayland/pointer.h"
+#include "wayland/seat.h"
 #include "wayland/surface.h"
 #include "wayland_server.h"
 #include "window.h"
@@ -29,15 +33,28 @@
 #include <KWayland/Client/appmenu.h>
 #include <KWayland/Client/compositor.h>
 #include <KWayland/Client/connection_thread.h>
+#include <KWayland/Client/datadevice.h>
+#include <KWayland/Client/datadevicemanager.h>
+#include <KWayland/Client/dataoffer.h>
+#include <KWayland/Client/datasource.h>
 #include <KWayland/Client/output.h>
 #include <KWayland/Client/pointer.h>
+#include <KWayland/Client/pointerconstraints.h>
+#include <KWayland/Client/region.h>
+#include <KWayland/Client/registry.h>
+#include <KWayland/Client/relativepointer.h>
 #include <KWayland/Client/seat.h>
 #include <KWayland/Client/subsurface.h>
 #include <KWayland/Client/surface.h>
 
+#include <QMatrix4x4>
+#include <QMetaMethod>
+#include <QScopeGuard>
+
 #include <QDBusConnection>
 
 // system
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -45,6 +62,7 @@
 #include <linux/input.h>
 
 #include <csignal>
+#include <wayland-server-protocol.h>
 
 using namespace KWin;
 
@@ -103,6 +121,24 @@ private Q_SLOTS:
     void testXdgPopupReposition();
     void testXdgPopupRepositionBeforeInitialCommit();
     void testPointerInputTransform();
+    void testStationaryPointerFollowsWindowGeometry();
+    void testPointerMotionRefreshGuards();
+    void testPointerMotionRefreshScale_data();
+    void testPointerMotionRefreshScale();
+    void testPointerMotionRefreshBindScale_data();
+    void testPointerMotionRefreshBindScale();
+    void testPointerMotionRefreshWarpFrame_data();
+    void testPointerMotionRefreshWarpFrame();
+    void testPointerMotionRefreshTabletFrame();
+    void testNestedPointerFrame_data();
+    void testNestedPointerFrame();
+    void testNestedPointerCapabilityWithdrawal_data();
+    void testNestedPointerCapabilityWithdrawal();
+    void testPointerMotionRefreshDecoration();
+    void testPointerMotionRefreshSubsurfaceGrab();
+    void testPointerMotionRefreshDrag();
+    void testPointerMotionRefreshLock();
+    void testPointerMotionRefreshConfinement();
     void testReentrantSetFrameGeometry();
     void testDoubleMaximize();
     void testDoubleFullscreenSeparatedByCommit();
@@ -269,7 +305,7 @@ void TestXdgShellWindow::init()
     QCOMPARE(outputs[0]->geometry(), Rect(0, 0, 1280, 1024));
     QCOMPARE(outputs[1]->geometry(), Rect(1280, 0, 1280, 1024));
 
-    QVERIFY(Test::setupWaylandConnection(Test::AdditionalWaylandInterface::Seat | Test::AdditionalWaylandInterface::XdgDecorationV1 | Test::AdditionalWaylandInterface::AppMenu | Test::AdditionalWaylandInterface::XdgDialogV1));
+    QVERIFY(Test::setupWaylandConnection(Test::AdditionalWaylandInterface::Seat | Test::AdditionalWaylandInterface::XdgDecorationV1 | Test::AdditionalWaylandInterface::AppMenu | Test::AdditionalWaylandInterface::XdgDialogV1 | Test::AdditionalWaylandInterface::PointerConstraints));
     QVERIFY(Test::waitForWaylandPointer());
 
     workspace()->setActiveOutput(QPoint(640, 512));
@@ -1540,6 +1576,2018 @@ void TestXdgShellWindow::testPointerInputTransform()
 
     // Destroy the xdg-toplevel surface.
     shellSurface.reset();
+    QVERIFY(Test::waitForWindowClosed(window));
+}
+
+void TestXdgShellWindow::testStationaryPointerFollowsWindowGeometry()
+{
+    // An xdg window_geometry inset shifts the buffer origin without a pointer move.
+    // The client must receive the new surface-local position before the next button,
+    // which itself carries no coordinates. The global cursor stays put.
+
+    std::unique_ptr<KWayland::Client::Pointer> pointer(Test::waylandSeat()->createPointer());
+    QVERIFY(pointer);
+    QVERIFY(pointer->isValid());
+    QSignalSpy enteredSpy(pointer.get(), &KWayland::Client::Pointer::entered);
+    QSignalSpy leftSpy(pointer.get(), &KWayland::Client::Pointer::left);
+    QSignalSpy motionSpy(pointer.get(), &KWayland::Client::Pointer::motion);
+    QSignalSpy buttonSpy(pointer.get(), &KWayland::Client::Pointer::buttonStateChanged);
+    QStringList events;
+    connect(pointer.get(), &KWayland::Client::Pointer::motion, this, [&] {
+        events.append(QStringLiteral("motion"));
+    });
+    connect(pointer.get(), &KWayland::Client::Pointer::frame, this, [&] {
+        events.append(QStringLiteral("frame"));
+    });
+    connect(pointer.get(), &KWayland::Client::Pointer::buttonStateChanged, this, [&](quint32, quint32, quint32, KWayland::Client::Pointer::ButtonState state) {
+        events.append(state == KWayland::Client::Pointer::ButtonState::Pressed ? QStringLiteral("press") : QStringLiteral("release"));
+    });
+
+    std::unique_ptr<KWayland::Client::Surface> surface(Test::createSurface());
+    std::unique_ptr<Test::XdgToplevel> shellSurface(Test::createXdgToplevelSurface(surface.get()));
+    Window *window = Test::renderAndWaitForShown(surface.get(), QSize(200, 100), Qt::red);
+    QVERIFY(window);
+    QVERIFY(window->isActive());
+
+    quint32 timestamp = 0;
+    Test::pointerMotion(window->pos(), timestamp++);
+    QVERIFY(enteredSpy.wait());
+    motionSpy.clear();
+
+    const QPointF cursor = window->pos() + QPointF(30, 10);
+    Test::pointerMotion(cursor, timestamp++);
+    QVERIFY(motionSpy.wait());
+    QCOMPARE(motionSpy.last().first().toPointF(), QPointF(30, 10));
+    QCOMPARE(input()->globalPointer(), cursor);
+    const QPointF localBefore = motionSpy.last().first().toPointF();
+
+    QSignalSpy bufferGeometryChangedSpy(window, &Window::bufferGeometryChanged);
+    QSignalSpy frameGeometryChangedSpy(window, &Window::frameGeometryChanged);
+    motionSpy.clear();
+    events.clear();
+    shellSurface->xdgSurface()->set_window_geometry(10, 20, 200, 100);
+    Test::render(surface.get(), QSize(220, 140), Qt::blue);
+    QVERIFY(bufferGeometryChangedSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(frameGeometryChangedSpy.count(), 0);
+    const QPointF refreshed = localBefore + QPointF(10, 20);
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), refreshed);
+    QCOMPARE(refreshed, cursor - window->bufferGeometry().topLeft());
+    QCOMPARE(input()->globalPointer(), cursor);
+    QCOMPARE(buttonSpy.count(), 0);
+    QCOMPARE(events, (QStringList{QStringLiteral("motion"), QStringLiteral("frame")}));
+
+    // A stationary click uses that refreshed position and adds no pointer motion.
+    motionSpy.clear();
+    Test::pointerButtonPressed(BTN_LEFT, timestamp++);
+    Test::pointerButtonReleased(BTN_LEFT, timestamp++);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(buttonSpy.count(), 2);
+    QCOMPARE(buttonSpy.at(0).at(3).value<KWayland::Client::Pointer::ButtonState>(), KWayland::Client::Pointer::ButtonState::Pressed);
+    QCOMPARE(buttonSpy.at(1).at(3).value<KWayland::Client::Pointer::ButtonState>(), KWayland::Client::Pointer::ButtonState::Released);
+    QVERIFY(!waylandServer()->seat()->isPointerButtonPressed(BTN_LEFT));
+    QCOMPARE(events, (QStringList{QStringLiteral("motion"), QStringLiteral("frame"), QStringLiteral("press"), QStringLiteral("frame"), QStringLiteral("release"), QStringLiteral("frame")}));
+
+    // Leaving and returning samples the new buffer origin, not the pre-inset coordinate.
+    const QPointF outside = window->frameGeometry().bottomRight() + QPointF(40, 40);
+    Test::pointerMotion(outside, timestamp++);
+    QVERIFY(leftSpy.wait());
+    motionSpy.clear();
+    Test::pointerMotion(cursor, timestamp++);
+    QVERIFY(enteredSpy.wait());
+    QCOMPARE(enteredSpy.last().at(1).toPointF(), refreshed);
+    QVERIFY(enteredSpy.last().at(1).toPointF() != localBefore);
+    if (motionSpy.count()) {
+        QCOMPARE(motionSpy.last().first().toPointF(), refreshed);
+    }
+
+    // A point ten pixels to the right is a different hit target and is reported only when the pointer is there.
+    const QPointF beside = cursor + QPointF(10, 0);
+    Test::pointerMotion(beside, timestamp++);
+    QVERIFY(motionSpy.wait());
+    QCOMPARE(motionSpy.last().first().toPointF(), refreshed + QPointF(10, 0));
+    QCOMPARE(input()->globalPointer(), beside);
+
+    Test::pointerMotion(cursor, timestamp++);
+    QVERIFY(motionSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.last().first().toPointF(), refreshed);
+    buttonSpy.clear();
+    motionSpy.clear();
+    events.clear();
+    auto *device = static_cast<WaylandTestApplication *>(kwinApp())->virtualPointer();
+    Q_EMIT device->pointerButtonChanged(BTN_LEFT, PointerButtonState::Pressed, std::chrono::milliseconds(timestamp++), device);
+    // A transform change before the device frame joins that group.
+    window->move(window->pos() + QPointF(1, 0));
+    Q_EMIT device->pointerFrame(device);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(buttonSpy.count(), 1);
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), refreshed - QPointF(1, 0));
+    QCOMPARE(events, (QStringList{QStringLiteral("press"), QStringLiteral("motion"), QStringLiteral("frame")}));
+    QVERIFY(waylandServer()->seat()->isPointerButtonPressed(BTN_LEFT));
+
+    motionSpy.clear();
+    bufferGeometryChangedSpy.clear();
+    shellSurface->xdgSurface()->set_window_geometry(0, 0, 200, 100);
+    Test::render(surface.get(), QSize(200, 100), Qt::red);
+    QVERIFY(bufferGeometryChangedSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), cursor - window->bufferGeometry().topLeft());
+    QCOMPARE(input()->globalPointer(), cursor);
+    QCOMPARE(buttonSpy.count(), 1);
+    QVERIFY(waylandServer()->seat()->isPointerButtonPressed(BTN_LEFT));
+
+    Test::pointerMotion(cursor + QPointF(5, 0), timestamp++);
+    QVERIFY(motionSpy.wait());
+    QCOMPARE(buttonSpy.count(), 1);
+    QVERIFY(waylandServer()->seat()->isPointerButtonPressed(BTN_LEFT));
+    Test::pointerButtonReleased(BTN_LEFT, timestamp++);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(buttonSpy.count(), 2);
+    QCOMPARE(buttonSpy.last().at(3).value<KWayland::Client::Pointer::ButtonState>(), KWayland::Client::Pointer::ButtonState::Released);
+    QVERIFY(!waylandServer()->seat()->isPointerButtonPressed(BTN_LEFT));
+    QCOMPARE(input()->globalPointer(), cursor + QPointF(5, 0));
+
+    // Geometry changes on a window the pointer is not over do not move this pointer.
+    std::unique_ptr<KWayland::Client::Surface> otherSurface(Test::createSurface());
+    std::unique_ptr<Test::XdgToplevel> otherShell(Test::createXdgToplevelSurface(otherSurface.get()));
+    Window *other = Test::renderAndWaitForShown(otherSurface.get(), QSize(80, 60), Qt::green);
+    QVERIFY(other);
+    other->move(QPoint(800, 800));
+    QVERIFY(Test::waylandSync());
+    QVERIFY(!other->frameGeometry().contains(input()->globalPointer()));
+    QCOMPARE(waylandServer()->seat()->focusedPointerSurface(), window->surface());
+    motionSpy.clear();
+    buttonSpy.clear();
+
+    QSignalSpy otherBufferSpy(other, &Window::bufferGeometryChanged);
+    otherShell->xdgSurface()->set_window_geometry(4, 6, 80, 60);
+    Test::render(otherSurface.get(), QSize(90, 70), Qt::green);
+    QVERIFY(otherBufferSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(buttonSpy.count(), 0);
+
+    const QPointF otherCursor = other->frameGeometry().center();
+    Test::pointerMotion(otherCursor, timestamp++);
+    QVERIFY(enteredSpy.wait());
+    QCOMPARE(enteredSpy.last().at(1).toPointF(), otherCursor - other->bufferGeometry().topLeft());
+    QCOMPARE(waylandServer()->seat()->focusedPointerSurface(), other->surface());
+    QCOMPARE(input()->globalPointer(), otherCursor);
+
+    motionSpy.clear();
+    bufferGeometryChangedSpy.clear();
+    shellSurface->xdgSurface()->set_window_geometry(10, 20, 200, 100);
+    Test::render(surface.get(), QSize(220, 140), Qt::blue);
+    QVERIFY(bufferGeometryChangedSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(input()->globalPointer(), otherCursor);
+    QCOMPARE(waylandServer()->seat()->focusedPointerSurface(), other->surface());
+
+    motionSpy.clear();
+    otherBufferSpy.clear();
+    otherShell->xdgSurface()->set_window_geometry(0, 0, 80, 60);
+    Test::render(otherSurface.get(), QSize(80, 60), Qt::green);
+    QVERIFY(otherBufferSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), otherCursor - other->bufferGeometry().topLeft());
+    QCOMPARE(buttonSpy.count(), 0);
+    QCOMPARE(input()->globalPointer(), otherCursor);
+
+    motionSpy.clear();
+    workspace()->activateWindow(window);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(workspace()->activeWindow(), window);
+    QCOMPARE(waylandServer()->seat()->focusedPointerSurface(), other->surface());
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(input()->globalPointer(), otherCursor);
+
+    otherShell.reset();
+    QVERIFY(Test::waitForWindowClosed(other));
+    shellSurface.reset();
+    QVERIFY(Test::waitForWindowClosed(window));
+}
+
+void TestXdgShellWindow::testPointerMotionRefreshGuards()
+{
+    // Motion is sent only when the effective focus still owns the pointer and the
+    // wl_fixed coordinate changed. A real motion delivers that event once.
+
+    std::unique_ptr<KWayland::Client::Pointer> pointer(Test::waylandSeat()->createPointer());
+    QVERIFY(pointer);
+    QVERIFY(pointer->isValid());
+    QSignalSpy enteredSpy(pointer.get(), &KWayland::Client::Pointer::entered);
+    QSignalSpy leftSpy(pointer.get(), &KWayland::Client::Pointer::left);
+    QSignalSpy motionSpy(pointer.get(), &KWayland::Client::Pointer::motion);
+    QSignalSpy buttonSpy(pointer.get(), &KWayland::Client::Pointer::buttonStateChanged);
+
+    std::unique_ptr<KWayland::Client::Surface> belowSurface(Test::createSurface());
+    std::unique_ptr<Test::XdgToplevel> belowShell(Test::createXdgToplevelSurface(belowSurface.get()));
+    Window *below = Test::renderAndWaitForShown(belowSurface.get(), QSize(200, 100), Qt::green);
+    QVERIFY(below);
+    below->move(QPointF(100, 100));
+
+    std::unique_ptr<KWayland::Client::Surface> surface(Test::createSurface());
+    std::unique_ptr<Test::XdgToplevel> shellSurface(Test::createXdgToplevelSurface(surface.get()));
+    Window *window = Test::renderAndWaitForShown(surface.get(), QSize(200, 100), Qt::red);
+    QVERIFY(window);
+    window->move(QPointF(100, 100));
+    QVERIFY(Test::waylandSync());
+
+    quint32 timestamp = 0;
+    const QPointF cursor(180, 150);
+    Test::pointerMotion(window->pos(), timestamp++);
+    QVERIFY(enteredSpy.wait());
+    motionSpy.clear();
+    Test::pointerMotion(cursor, timestamp++);
+    QVERIFY(motionSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), QPointF(80, 50));
+    QCOMPARE(pointer->enteredSurface(), surface.get());
+    QCOMPARE(input()->globalPointer(), cursor);
+    QCOMPARE(buttonSpy.count(), 0);
+
+    motionSpy.clear();
+    const QPointF step = cursor + QPointF(3, 0);
+    Test::pointerMotion(step, timestamp++);
+    QVERIFY(motionSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), QPointF(83, 50));
+    QCOMPARE(input()->globalPointer(), step);
+
+    motionSpy.clear();
+    Test::render(surface.get(), QSize(200, 100), Qt::blue);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(waylandServer()->seat()->focusedPointerSurface(), window->surface());
+
+    const QPointF local = window->inputTransformation().map(step);
+    QMatrix4x4 subpixel = window->inputTransformation();
+    subpixel.translate(1.0 / 2048.0, 0);
+    const QPointF subpixelLocal = subpixel.map(step);
+    QVERIFY(subpixelLocal != local);
+    QCOMPARE(wl_fixed_from_double(subpixelLocal.x()), wl_fixed_from_double(local.x()));
+    QCOMPARE(wl_fixed_from_double(subpixelLocal.y()), wl_fixed_from_double(local.y()));
+    waylandServer()->seat()->setFocusedPointerSurfaceTransformation(subpixel);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(input()->globalPointer(), step);
+
+    QMatrix4x4 sameWire;
+    sameWire.translate(local.x(), local.y());
+    sameWire.scale(2, 2);
+    sameWire.translate(-step.x(), -step.y());
+    QVERIFY(sameWire != window->inputTransformation());
+    QCOMPARE(sameWire.map(step), local);
+    waylandServer()->seat()->setFocusedPointerSurfaceTransformation(sameWire);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 0);
+    waylandServer()->seat()->setFocusedPointerSurfaceTransformation(window->inputTransformation());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(input()->globalPointer(), step);
+
+    motionSpy.clear();
+    const QPointF doubled = step + QPointF(6, 0);
+    QPointF altered;
+    const QMetaObject::Connection injected = connect(waylandServer()->seat(), &SeatInterface::pointerPosChanged, waylandServer()->seat(), [&](const QPointF &pos) {
+        const QPointF natural = window->inputTransformation().map(pos);
+        altered = natural + QPointF(4, 0);
+        QMatrix4x4 matrix;
+        matrix.translate(altered.x(), altered.y());
+        matrix.translate(-pos.x(), -pos.y());
+        waylandServer()->seat()->setFocusedPointerSurfaceTransformation(matrix);
+    });
+    Test::pointerMotion(doubled, timestamp++);
+    QVERIFY(motionSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), altered);
+    QCOMPARE(buttonSpy.count(), 0);
+    QCOMPARE(input()->globalPointer(), doubled);
+    disconnect(injected);
+
+    motionSpy.clear();
+    waylandServer()->seat()->setFocusedPointerSurfaceTransformation(window->inputTransformation());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), doubled - window->bufferGeometry().topLeft());
+
+    motionSpy.clear();
+    const QPointF dispatchPosition = doubled + QPointF(4, 0);
+    const auto dispatchConnection = connect(input(), &InputRedirection::globalPointerChanged, this, [&](const QPointF &) {
+        window->move(window->pos() + QPointF(2, 0));
+    });
+    Test::pointerMotion(dispatchPosition, timestamp++);
+    disconnect(dispatchConnection);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), window->mapToLocal(dispatchPosition));
+    QCOMPARE(input()->globalPointer(), dispatchPosition);
+
+    motionSpy.clear();
+    window->move(QPointF(120, 100));
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), dispatchPosition - window->bufferGeometry().topLeft());
+    QCOMPARE(waylandServer()->seat()->focusedPointerSurface(), window->surface());
+    QCOMPARE(input()->globalPointer(), dispatchPosition);
+    QCOMPARE(pointer->enteredSurface(), surface.get());
+
+    motionSpy.clear();
+    const int entersBeforeLeave = enteredSpy.count();
+    window->move(QPointF(2000, 2000));
+    QVERIFY(enteredSpy.count() > entersBeforeLeave || enteredSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(leftSpy.count(), 1);
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(pointer->enteredSurface(), belowSurface.get());
+    QCOMPARE(waylandServer()->seat()->focusedPointerSurface(), below->surface());
+    QCOMPARE(enteredSpy.last().at(1).toPointF(), dispatchPosition - below->bufferGeometry().topLeft());
+    QCOMPARE(input()->globalPointer(), dispatchPosition);
+    QCOMPARE(buttonSpy.count(), 0);
+
+    belowShell.reset();
+    QVERIFY(Test::waitForWindowClosed(below));
+    shellSurface.reset();
+    QVERIFY(Test::waitForWindowClosed(window));
+}
+
+class PointerWarpProbe : public Test::WlPointer
+{
+public:
+    using Test::WlPointer::WlPointer;
+
+    std::optional<QPointF> warpPosition;
+    QStringList events;
+
+private:
+    void pointer_frame() override
+    {
+        events.append(QStringLiteral("frame"));
+    }
+
+    void pointer_warp(wl_fixed_t x, wl_fixed_t y) override
+    {
+        warpPosition = QPointF(wl_fixed_to_double(x), wl_fixed_to_double(y));
+        events.append(QStringLiteral("warp"));
+    }
+};
+
+void TestXdgShellWindow::testPointerMotionRefreshScale_data()
+{
+    QTest::addColumn<QString>("event");
+    QTest::newRow("enter") << QStringLiteral("enter");
+    QTest::newRow("motion") << QStringLiteral("motion");
+    QTest::newRow("warp") << QStringLiteral("warp");
+}
+
+void TestXdgShellWindow::testPointerMotionRefreshScale()
+{
+    QFETCH(QString, event);
+    PointerWarpProbe pointer(Test::kwinSeat()->get_pointer());
+    QSignalSpy enterSpy(&pointer, &Test::WlPointer::entered);
+    QSignalSpy motionSpy(&pointer, &Test::WlPointer::motion);
+    std::unique_ptr<KWayland::Client::Surface> surface(Test::createSurface());
+    auto shell = Test::createXdgToplevelSurface(surface.get());
+    Window *window = Test::renderAndWaitForShown(surface.get(), QSize(120, 100), Qt::red);
+    QVERIFY(window);
+    window->move(QPointF(100, 100));
+
+    auto *seat = waylandServer()->seat();
+    const QPointF initialPosition(140, 140);
+    Test::pointerMotion(initialPosition, 1);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(enterSpy.count(), 1);
+    QCOMPARE(enterSpy.last().at(2).toPointF(), QPointF(40, 40));
+    QCOMPARE(motionSpy.count(), 0);
+
+    QPointF delivered(40, 40);
+    if (event == QStringLiteral("motion")) {
+        Test::pointerMotion(QPointF(142, 144), 2);
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(motionSpy.count(), 1);
+        delivered = QPointF(42, 44);
+        QCOMPARE(motionSpy.last().first().toPointF(), delivered);
+    } else if (event == QStringLiteral("warp")) {
+        input()->pointer()->warp(QPointF(146, 148));
+        QVERIFY(Test::waylandSync());
+        QVERIFY(pointer.warpPosition.has_value());
+        delivered = QPointF(46, 48);
+        QCOMPARE(*pointer.warpPosition, delivered);
+        QCOMPARE(motionSpy.count(), 0);
+    }
+
+    const QPointF cursor = input()->globalPointer();
+    const QMatrix4x4 transformation = window->inputTransformation();
+    QCOMPARE(transformation.map(cursor), delivered);
+    motionSpy.clear();
+
+    // A scale override changes how the same local position is encoded. A late
+    // pointer binding must see the same coordinate as the existing pointer.
+    window->surface()->client()->setScaleOverride(2);
+    auto latePointer = Test::kwinSeat()->getPointer();
+    QSignalSpy lateEnterSpy(latePointer.get(), &Test::WlPointer::entered);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(lateEnterSpy.count(), 1);
+    QCOMPARE(lateEnterSpy.last().at(2).toPointF(), delivered);
+
+    // Different compositor-local coordinates can encode to the old wire point.
+    QMatrix4x4 halfPosition = transformation;
+    halfPosition.translate(-delivered.x() / 2, -delivered.y() / 2);
+    QCOMPARE(halfPosition.map(cursor), delivered / 2);
+    seat->setFocusedPointerSurfaceTransformation(halfPosition);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 0);
+
+    seat->setFocusedPointerSurfaceTransformation(transformation);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), delivered * 2);
+    QCOMPARE(input()->globalPointer(), cursor);
+    QCOMPARE(enterSpy.count(), 1);
+    QCOMPARE(seat->pointer()->focusedSurface(), window->surface());
+
+    // An explicit refresh also checks the encoded position if the matrix matches.
+    window->surface()->client()->setScaleOverride(1);
+    seat->setFocusedPointerSurfaceTransformation(transformation);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 2);
+    QCOMPARE(motionSpy.last().first().toPointF(), delivered);
+    shell.reset();
+    QVERIFY(Test::waitForWindowClosed(window));
+}
+
+void TestXdgShellWindow::testPointerMotionRefreshBindScale_data()
+{
+    QTest::addColumn<bool>("rebind");
+    QTest::newRow("first-pointer") << false;
+    QTest::newRow("all-pointers-released") << true;
+}
+
+void TestXdgShellWindow::testPointerMotionRefreshBindScale()
+{
+    QFETCH(bool, rebind);
+    auto surface = Test::createSurface();
+    auto shell = Test::createXdgToplevelSurface(surface.get());
+    Window *window = Test::renderAndWaitForShown(surface.get(), QSize(120, 100), Qt::red);
+    QVERIFY(window);
+    window->move(QPointF(100, 100));
+    const QPointF origin(140, 140);
+    Test::pointerMotion(origin, 1);
+    QVERIFY(Test::waylandSync());
+    auto *seat = waylandServer()->seat();
+    QCOMPARE(seat->pointer()->focusedSurface(), window->surface());
+
+    QPointF local(40, 40);
+    if (rebind) {
+        auto first = Test::kwinSeat()->getPointer();
+        auto second = Test::kwinSeat()->getPointer();
+        QSignalSpy firstEnter(first.get(), &Test::WlPointer::entered);
+        QSignalSpy secondEnter(second.get(), &Test::WlPointer::entered);
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(firstEnter.count(), 1);
+        QCOMPARE(secondEnter.count(), 1);
+        QCOMPARE(firstEnter.first().at(2).toPointF(), local);
+        QCOMPARE(secondEnter.first().at(2).toPointF(), local);
+        first.reset();
+        second.reset();
+        QVERIFY(Test::waylandSync());
+    } else {
+        // Keep the latest compositor-local position even if no resource can
+        // receive the motion.
+        Test::pointerMotion(origin + QPointF(4, 2), 2);
+        local += QPointF(4, 2);
+    }
+
+    // Change the scale with no listeners. The rebind row stays stationary after
+    // both releases to exercise invalidation at destruction itself.
+    QCOMPARE(seat->pointer()->focusedSurface(), window->surface());
+    window->surface()->client()->setScaleOverride(2);
+    auto pointer = Test::kwinSeat()->getPointer();
+    QSignalSpy enterSpy(pointer.get(), &Test::WlPointer::entered);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(enterSpy.count(), 1);
+    QCOMPARE(enterSpy.first().at(2).toPointF(), local * 2);
+
+    // An existing listener keeps the delivered position across a scale change.
+    window->surface()->client()->setScaleOverride(1);
+    auto latePointer = Test::kwinSeat()->getPointer();
+    QSignalSpy lateEnterSpy(latePointer.get(), &Test::WlPointer::entered);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(lateEnterSpy.count(), 1);
+    QCOMPARE(lateEnterSpy.first().at(2).toPointF(), local * 2);
+    shell.reset();
+    QVERIFY(Test::waitForWindowClosed(window));
+}
+
+void TestXdgShellWindow::testPointerMotionRefreshWarpFrame_data()
+{
+    QTest::addColumn<bool>("press");
+    QTest::newRow("press-and-geometry") << true;
+    QTest::newRow("real-motion-and-geometry") << false;
+}
+
+void TestXdgShellWindow::testPointerMotionRefreshWarpFrame()
+{
+    QFETCH(bool, press);
+    using KWayland::Client::Pointer;
+    using KWayland::Client::RelativePointer;
+    using KWayland::Client::RelativePointerManager;
+    using KWayland::Client::Registry;
+
+    Registry registry;
+    registry.setEventQueue(Test::waylandSeat()->eventQueue());
+    registry.create(Test::waylandConnection());
+    QSignalSpy globalsSpy(&registry, &Registry::interfacesAnnounced);
+    registry.setup();
+    QVERIFY(globalsSpy.wait());
+    const auto seatGlobal = registry.interface(Registry::Interface::Seat);
+    QVERIFY(seatGlobal.name != 0);
+    Test::WlSeat legacySeat(registry, seatGlobal.name, WL_POINTER_FRAME_SINCE_VERSION);
+    const auto relativeGlobal = registry.interface(Registry::Interface::RelativePointerManagerUnstableV1);
+    QVERIFY(relativeGlobal.name != 0);
+    std::unique_ptr<RelativePointerManager> relativeManager(registry.createRelativePointerManager(relativeGlobal.name, relativeGlobal.version));
+    QVERIFY(relativeManager && relativeManager->isValid());
+
+    PointerWarpProbe native(Test::kwinSeat()->get_pointer());
+    QCOMPARE(wl_pointer_get_version(native.object()), uint32_t(WL_POINTER_WARP_SINCE_VERSION));
+    Pointer legacy;
+    Pointer secondLegacy;
+    legacy.setup(legacySeat.get_pointer());
+    secondLegacy.setup(legacySeat.get_pointer());
+    QCOMPARE(wl_pointer_get_version(legacy), uint32_t(WL_POINTER_FRAME_SINCE_VERSION));
+    std::unique_ptr<RelativePointer> relative(relativeManager->createRelativePointer(&legacy));
+    QSignalSpy relativeSpy(relative.get(), &RelativePointer::relativeMotion);
+
+    QStringList firstEvents;
+    QStringList secondEvents;
+    auto recordLegacy = [this](Pointer *pointer, QStringList *events) {
+        connect(pointer, &Pointer::motion, this, [events] {
+            events->append(QStringLiteral("motion"));
+        });
+        connect(pointer, &Pointer::frame, this, [events] {
+            events->append(QStringLiteral("frame"));
+        });
+        connect(pointer, &Pointer::buttonStateChanged, this, [events] {
+            events->append(QStringLiteral("press"));
+        });
+    };
+    recordLegacy(&legacy, &firstEvents);
+    recordLegacy(&secondLegacy, &secondEvents);
+    connect(&native, &Test::WlPointer::motion, this, [&] {
+        native.events.append(QStringLiteral("motion"));
+    });
+    connect(&native, &Test::WlPointer::buttonStateChanged, this, [&] {
+        native.events.append(QStringLiteral("press"));
+    });
+    QSignalSpy nativeEnterSpy(&native, &Test::WlPointer::entered);
+    QSignalSpy legacyMotionSpy(&legacy, &Pointer::motion);
+
+    auto surface = Test::createSurface();
+    auto shell = Test::createXdgToplevelSurface(surface.get());
+    Window *window = Test::renderAndWaitForShown(surface.get(), QSize(120, 100), Qt::red);
+    QVERIFY(window);
+    window->move(QPointF(100, 100));
+    const QPointF origin(140, 140);
+    Test::pointerMotion(origin, 1);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(legacy.enteredSurface(), surface.get());
+    QCOMPARE(secondLegacy.enteredSurface(), surface.get());
+    QCOMPARE(nativeEnterSpy.count(), 1);
+    const QStringList enterFrames = native.events;
+    native.events.clear();
+    firstEvents.clear();
+    secondEvents.clear();
+    legacyMotionSpy.clear();
+
+    auto *device = static_cast<WaylandTestApplication *>(kwinApp())->virtualPointer();
+    const auto releaseButton = qScopeGuard([&] {
+        if (waylandServer()->seat()->isPointerButtonPressed(BTN_LEFT)) {
+            Test::pointerButtonReleased(BTN_LEFT, 3);
+        }
+    });
+    if (press) {
+        Q_EMIT device->pointerButtonChanged(BTN_LEFT, PointerButtonState::Pressed, std::chrono::milliseconds(2), device);
+    } else {
+        Q_EMIT device->pointerMotionAbsolute(origin + QPointF(2, 0), std::chrono::milliseconds(2), device);
+    }
+    window->move(window->pos() + QPointF(4, 0));
+    QVERIFY(Test::waylandSync());
+    const QStringList openGroup{press ? QStringLiteral("press") : QStringLiteral("motion"), QStringLiteral("motion")};
+    QCOMPARE(native.events, openGroup);
+    QCOMPARE(firstEvents, openGroup);
+    QCOMPARE(secondEvents, openGroup);
+
+    const QPointF warped(155, 145);
+    input()->pointer()->warp(warped);
+    Q_EMIT device->pointerFrame(device);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(native.events, (openGroup + QStringList{QStringLiteral("frame"), QStringLiteral("warp"), QStringLiteral("frame")}));
+    const QStringList legacyEvents = openGroup + QStringList{QStringLiteral("frame"), QStringLiteral("motion"), QStringLiteral("frame")};
+    QCOMPARE(firstEvents, legacyEvents);
+    QCOMPARE(secondEvents, legacyEvents);
+    QVERIFY(native.warpPosition.has_value());
+    QCOMPARE(*native.warpPosition, window->mapToLocal(warped));
+    QCOMPARE(legacyMotionSpy.last().first().toPointF(), *native.warpPosition);
+    QCOMPARE(relativeSpy.count(), 1);
+    QCOMPARE(relativeSpy.first().at(0).toSizeF(), QSizeF(0, 0));
+    QCOMPARE(relativeSpy.first().at(1).toSizeF(), QSizeF(0, 0));
+    QCOMPARE(nativeEnterSpy.count(), 1);
+    QCOMPARE(enterFrames, QStringList{QStringLiteral("frame")});
+    if (press) {
+        Test::pointerButtonReleased(BTN_LEFT, 3);
+    }
+    shell.reset();
+    QVERIFY(Test::waitForWindowClosed(window));
+}
+
+void TestXdgShellWindow::testPointerMotionRefreshTabletFrame()
+{
+    const QByteArray oldEmulation = qgetenv("KWIN_WAYLAND_EMULATE_TABLET");
+    const auto restoreEmulation = qScopeGuard([&] {
+        if (oldEmulation.isNull()) {
+            qunsetenv("KWIN_WAYLAND_EMULATE_TABLET");
+        } else {
+            qputenv("KWIN_WAYLAND_EMULATE_TABLET", oldEmulation);
+        }
+    });
+    qputenv("KWIN_WAYLAND_EMULATE_TABLET", "1");
+
+    using KWayland::Client::Pointer;
+    std::unique_ptr<Pointer> pointer(Test::waylandSeat()->createPointer());
+    QVERIFY(pointer && pointer->isValid());
+    QStringList events;
+    QSignalSpy motionSpy(pointer.get(), &Pointer::motion);
+    connect(pointer.get(), &Pointer::motion, this, [&] {
+        events.append(QStringLiteral("motion"));
+    });
+    connect(pointer.get(), &Pointer::frame, this, [&] {
+        events.append(QStringLiteral("frame"));
+    });
+    connect(pointer.get(), &Pointer::buttonStateChanged, this, [&](quint32, quint32, quint32, Pointer::ButtonState state) {
+        events.append(state == Pointer::ButtonState::Pressed ? QStringLiteral("press") : QStringLiteral("release"));
+    });
+    auto surface = Test::createSurface();
+    auto shell = Test::createXdgToplevelSurface(surface.get());
+    Window *window = Test::renderAndWaitForShown(surface.get(), QSize(120, 100), Qt::red);
+    QVERIFY(window);
+    window->move(QPointF(100, 100));
+    const QPointF origin(140, 140);
+    Test::pointerMotion(origin, 1);
+    Test::tabletToolProximityEvent(origin, 0, 0, 0, 0, true, 0, 2);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(pointer->enteredSurface(), surface.get());
+    events.clear();
+    motionSpy.clear();
+
+    // This client binds no tablet protocol. The pen motion takes the pointer
+    // fallback path, including a synchronous geometry change in its dispatch.
+    const auto dispatchConnection = connect(input(), &InputRedirection::globalPointerChanged, this, [&] {
+        window->move(window->pos() + QPointF(2, 0));
+    });
+    const QPointF moved(148, 145);
+    Test::tabletToolAxisEvent(moved, 0, 0, 0, 0, 0, false, 0, 3);
+    disconnect(dispatchConnection);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(input()->globalPointer(), moved);
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.first().first().toPointF(), window->mapToLocal(moved));
+
+    QSignalSpy bufferSpy(window, &Window::bufferGeometryChanged);
+    shell->xdgSurface()->set_window_geometry(6, 0, 120, 100);
+    Test::render(surface.get(), QSize(126, 100), Qt::blue);
+    QVERIFY(bufferSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 2);
+    QCOMPARE(motionSpy.last().first().toPointF(), window->mapToLocal(moved));
+    QCOMPARE(events, (QStringList{QStringLiteral("motion"), QStringLiteral("frame"), QStringLiteral("motion"), QStringLiteral("frame")}));
+    QCOMPARE(input()->globalPointer(), moved);
+
+    events.clear();
+    Test::tabletToolTipEvent(moved, 1, 0, 0, 0, 0, true, 0, 4);
+    Test::tabletToolTipEvent(moved, 0, 0, 0, 0, 0, false, 0, 5);
+    Test::tabletToolProximityEvent(moved, 0, 0, 0, 0, false, 0, 6);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(events, (QStringList{QStringLiteral("press"), QStringLiteral("frame"), QStringLiteral("release"), QStringLiteral("frame")}));
+    QVERIFY(!waylandServer()->seat()->isPointerButtonPressed(BTN_LEFT));
+    shell.reset();
+    QVERIFY(Test::waitForWindowClosed(window));
+}
+
+void TestXdgShellWindow::testNestedPointerFrame_data()
+{
+    QTest::addColumn<bool>("listenForRelative");
+    QTest::newRow("with-relative-listener") << true;
+    QTest::newRow("without-relative-listener") << false;
+}
+
+void TestXdgShellWindow::testNestedPointerFrame()
+{
+    QFETCH(bool, listenForRelative);
+    using KWayland::Client::Pointer;
+    using KWayland::Client::Registry;
+    using KWayland::Client::RelativePointer;
+    using KWayland::Client::RelativePointerManager;
+
+    // Use a second connection as the synthetic upstream. Inject wire events
+    // directly so the compositor under test remains free to focus its own client.
+    const auto upstreamSocket = waylandServer()->createConnection();
+    QVERIFY(upstreamSocket.connection);
+    auto upstream = Test::Connection::setup(upstreamSocket.fd, Test::AdditionalWaylandInterface::Seat);
+    QVERIFY(upstream);
+    const auto seatGlobal = upstream->registry->interface(Registry::Interface::Seat);
+    const auto upstreamRelativeGlobal = upstream->registry->interface(Registry::Interface::RelativePointerManagerUnstableV1);
+    QVERIFY(seatGlobal.name != 0 && upstreamRelativeGlobal.name != 0);
+    Test::WlSeat upstreamSeat(*upstream->registry, seatGlobal.name, WL_POINTER_FRAME_SINCE_VERSION);
+    Pointer upstreamPointer;
+    upstreamPointer.setup(upstreamSeat.get_pointer());
+    QCOMPARE(wl_pointer_get_version(upstreamPointer), uint32_t(5));
+    std::unique_ptr<RelativePointerManager> upstreamManager(upstream->registry->createRelativePointerManager(upstreamRelativeGlobal.name, upstreamRelativeGlobal.version));
+    QVERIFY(upstreamManager && upstreamManager->isValid());
+    auto *upstreamRelative = upstreamManager->createRelativePointer(&upstreamPointer);
+    QVERIFY(upstreamRelative && upstreamRelative->isValid());
+
+    Wayland::WaylandPointerFrames upstreamFrames(&upstreamPointer);
+    Wayland::WaylandInputDevice relativeDevice(upstreamRelative, &upstreamFrames);
+    auto *redirection = input()->pointer();
+    connect(&relativeDevice, &InputDevice::pointerMotion, redirection, &PointerInputRedirection::processMotion);
+    connect(&relativeDevice, &InputDevice::pointerFrame, redirection, &PointerInputRedirection::processFrame);
+    QSignalSpy relativeInputSpy(&relativeDevice, &InputDevice::pointerMotion);
+    QSignalSpy standaloneFrameSpy(&relativeDevice, &InputDevice::pointerFrame);
+    class UpstreamAxisDevice : public Test::VirtualInputDevice
+    {
+    public:
+        explicit UpstreamAxisDevice(const QObject *source)
+            : m_source(source)
+        {
+        }
+        const QObject *pointerFrameSource() const override
+        {
+            return m_source;
+        }
+
+    private:
+        const QObject *m_source;
+    } absoluteDevice(&upstreamFrames);
+    connect(&upstreamPointer, &Pointer::axisChanged, this, [&](quint32 time, Pointer::Axis axis, qreal delta) {
+        redirection->processAxis(axis == Pointer::Axis::Horizontal ? PointerAxis::Horizontal : PointerAxis::Vertical,
+                                 delta, 0, PointerAxisSource::Unknown, false, false, std::chrono::milliseconds(time), &absoluteDevice);
+    });
+    connect(&upstreamPointer, &Pointer::frame, this, [&] {
+        redirection->processFrame(&absoluteDevice);
+    });
+
+    auto upstreamSurface = std::unique_ptr<KWayland::Client::Surface>(upstream->compositor->createSurface());
+    QVERIFY(upstream->sync());
+    wl_client *upstreamClient = upstreamSocket.connection->client();
+    const auto resourceFor = [upstreamClient](auto *proxy) {
+        return wl_client_get_object(upstreamClient, wl_proxy_get_id(reinterpret_cast<wl_proxy *>(proxy)));
+    };
+    auto *axisResource = resourceFor(static_cast<wl_pointer *>(upstreamPointer));
+    auto *relativeResource = resourceFor(static_cast<zwp_relative_pointer_v1 *>(*upstreamRelative));
+    auto *surfaceResource = resourceFor(static_cast<wl_surface *>(*upstreamSurface));
+    QVERIFY(axisResource && relativeResource && surfaceResource);
+    wl_pointer_send_enter(axisResource, 1, surfaceResource, 0, 0);
+    wl_pointer_send_frame(axisResource);
+    QVERIFY(upstream->sync());
+
+    std::unique_ptr<Pointer> pointer(Test::waylandSeat()->createPointer());
+    QVERIFY(pointer && pointer->isValid());
+    Registry registry;
+    registry.setEventQueue(Test::waylandSeat()->eventQueue());
+    registry.create(Test::waylandConnection());
+    QSignalSpy globalsSpy(&registry, &Registry::interfacesAnnounced);
+    registry.setup();
+    QVERIFY(globalsSpy.wait());
+    std::unique_ptr<RelativePointerManager> manager;
+    std::unique_ptr<RelativePointer> relative;
+    std::unique_ptr<QSignalSpy> relativeSpy;
+    if (listenForRelative) {
+        const auto relativeGlobal = registry.interface(Registry::Interface::RelativePointerManagerUnstableV1);
+        QVERIFY(relativeGlobal.name != 0);
+        manager.reset(registry.createRelativePointerManager(relativeGlobal.name, relativeGlobal.version));
+        relative.reset(manager->createRelativePointer(pointer.get()));
+        QVERIFY(relative && relative->isValid());
+        relativeSpy = std::make_unique<QSignalSpy>(relative.get(), &RelativePointer::relativeMotion);
+    }
+
+    auto surface = Test::createSurface();
+    auto shell = Test::createXdgToplevelSurface(surface.get());
+    Window *window = Test::renderAndWaitForShown(surface.get(), QSize(120, 100), Qt::red);
+    QVERIFY(window);
+    window->move(QPointF(100, 100));
+    const QPointF origin(140, 140);
+    Test::pointerMotion(origin, 1);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(pointer->enteredSurface(), surface.get());
+    std::unique_ptr<KWayland::Client::LockedPointer> lock(Test::waylandPointerConstraints()->lockPointer(surface.get(), pointer.get(), nullptr, KWayland::Client::PointerConstraints::LifeTime::OneShot));
+    QSignalSpy lockedSpy(lock.get(), &KWayland::Client::LockedPointer::locked);
+    surface->commit(KWayland::Client::Surface::CommitFlag::None);
+    QVERIFY(lockedSpy.wait());
+    QVERIFY(input()->pointer()->isConstrained());
+
+    QStringList events;
+    connect(pointer.get(), &Pointer::axisChanged, this, [&](quint32, Pointer::Axis axis, qreal value) {
+        QCOMPARE(value, axis == Pointer::Axis::Horizontal ? qreal(4) : qreal(6));
+        events.append(axis == Pointer::Axis::Horizontal ? QStringLiteral("H") : QStringLiteral("V"));
+    });
+    connect(pointer.get(), &Pointer::frame, this, [&] {
+        events.append(QStringLiteral("frame"));
+    });
+    QSignalSpy motionSpy(pointer.get(), &Pointer::motion);
+
+    // Split delivery across syncs to prove H remains pending even when the
+    // upstream transport has not yet delivered the rest of its protocol frame.
+    wl_pointer_send_axis(axisResource, 2, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(4));
+    // Opcode 0 is zwp_relative_pointer_v1.relative_motion, followed by time and deltas.
+    constexpr uint32_t relativeMotionEvent = 0;
+    wl_resource_post_event(relativeResource, relativeMotionEvent, 0u, 2000u,
+                           wl_fixed_from_int(3), wl_fixed_from_int(1), wl_fixed_from_int(3), wl_fixed_from_int(1));
+    QVERIFY(upstream->sync());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(relativeInputSpy.count(), 1);
+    QVERIFY(events.isEmpty());
+    QCOMPARE(standaloneFrameSpy.count(), 0);
+    if (relativeSpy) {
+        QCOMPARE(relativeSpy->count(), 1);
+        QCOMPARE(relativeSpy->last().at(0).toSizeF(), QSizeF(3, 1));
+    }
+
+    wl_pointer_send_axis(axisResource, 2, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(6));
+    wl_pointer_send_frame(axisResource);
+    QVERIFY(upstream->sync());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(events, (QStringList{QStringLiteral("H"), QStringLiteral("V"), QStringLiteral("frame")}));
+    QCOMPARE(standaloneFrameSpy.count(), 0);
+
+    // A leading relative event can be followed by an entire absolute batch in
+    // the same dispatch. Its queued standalone check must not add a boundary.
+    events.clear();
+    wl_resource_post_event(relativeResource, relativeMotionEvent, 0u, 3000u,
+                           wl_fixed_from_int(1), wl_fixed_from_int(2), wl_fixed_from_int(1), wl_fixed_from_int(2));
+    wl_pointer_send_axis(axisResource, 3, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(4));
+    wl_pointer_send_axis(axisResource, 3, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(6));
+    wl_pointer_send_frame(axisResource);
+    QVERIFY(upstream->sync());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(events, (QStringList{QStringLiteral("H"), QStringLiteral("V"), QStringLiteral("frame")}));
+    QCOMPARE(standaloneFrameSpy.count(), 0);
+    QCOMPARE(relativeInputSpy.count(), 2);
+
+    events.clear();
+    wl_resource_post_event(relativeResource, relativeMotionEvent, 0u, 4000u,
+                           wl_fixed_from_int(2), wl_fixed_from_int(3), wl_fixed_from_int(2), wl_fixed_from_int(3));
+    QVERIFY(upstream->sync());
+    QTRY_COMPARE(standaloneFrameSpy.count(), 1);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(relativeInputSpy.count(), 3);
+    QCOMPARE(events, listenForRelative ? QStringList{QStringLiteral("frame")} : QStringList{});
+    if (relativeSpy) {
+        QCOMPARE(relativeSpy->count(), 3);
+        QCOMPARE(relativeSpy->last().at(0).toSizeF(), QSizeF(2, 3));
+    }
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(input()->globalPointer(), origin);
+    lock.reset();
+    shell.reset();
+    QVERIFY(Test::waitForWindowClosed(window));
+}
+
+void TestXdgShellWindow::testNestedPointerCapabilityWithdrawal_data()
+{
+    QTest::addColumn<bool>("withRelative");
+    QTest::addColumn<bool>("otherBatch");
+    QTest::addColumn<bool>("empty");
+    QTest::addColumn<bool>("openWithoutDelivery");
+    QTest::newRow("absolute-only") << false << false << false << false;
+    QTest::newRow("absolute-and-relative") << true << false << false << false;
+    QTest::newRow("interleaved-device") << true << true << false << false;
+    QTest::newRow("open-without-delivery") << false << true << true << true;
+    QTest::newRow("idle-source") << false << true << true << false;
+    QTest::newRow("independent-wheel-groups") << false << false << false << false;
+    QTest::newRow("capture-after-wayland-axis") << false << false << false << false;
+    QTest::newRow("interleaved-untagged-axes") << false << false << false << false;
+    QTest::newRow("interleaved-tagged-wheel") << false << false << false << false;
+    QTest::newRow("interleaved-tagged-first") << false << false << false << false;
+    QTest::newRow("late-bind-after-queued-geometry") << false << false << false << false;
+    QTest::newRow("first-bind-after-focus-change") << false << false << false << false;
+    QTest::newRow("reverse-completion-preserves-position") << false << false << false << false;
+    QTest::newRow("geometry-before-same-source-second-click") << false << false << false << false;
+    QTest::newRow("geometry-before-other-source-second-click") << false << false << false << false;
+    QTest::newRow("geometry-before-fast-second-click") << false << false << false << false;
+    QTest::newRow("unchanged-mapping-keeps-axis-groups") << false << false << false << false;
+}
+
+void TestXdgShellWindow::testNestedPointerCapabilityWithdrawal()
+{
+    QFETCH(bool, withRelative);
+    QFETCH(bool, otherBatch);
+    QFETCH(bool, empty);
+    QFETCH(bool, openWithoutDelivery);
+    const bool wheelGroups = qstrcmp(QTest::currentDataTag(), "independent-wheel-groups") == 0;
+    const bool captureAfterAxis = qstrcmp(QTest::currentDataTag(), "capture-after-wayland-axis") == 0;
+    const bool taggedFirst = qstrcmp(QTest::currentDataTag(), "interleaved-tagged-first") == 0;
+    const bool taggedInterleave = taggedFirst || qstrcmp(QTest::currentDataTag(), "interleaved-tagged-wheel") == 0;
+    const bool checkInterleave = taggedInterleave || qstrcmp(QTest::currentDataTag(), "interleaved-untagged-axes") == 0;
+    const bool lateBind = qstrcmp(QTest::currentDataTag(), "late-bind-after-queued-geometry") == 0;
+    const bool focusChange = qstrcmp(QTest::currentDataTag(), "first-bind-after-focus-change") == 0;
+    const bool reverseCompletion = qstrcmp(QTest::currentDataTag(), "reverse-completion-preserves-position") == 0;
+    const bool sameSourceClick = qstrcmp(QTest::currentDataTag(), "geometry-before-same-source-second-click") == 0;
+    const bool otherSourceClick = qstrcmp(QTest::currentDataTag(), "geometry-before-other-source-second-click") == 0;
+    const bool fastClick = qstrcmp(QTest::currentDataTag(), "geometry-before-fast-second-click") == 0;
+    const bool unchangedMapping = qstrcmp(QTest::currentDataTag(), "unchanged-mapping-keeps-axis-groups") == 0;
+    using KWayland::Client::Pointer;
+    using KWayland::Client::Registry;
+    using KWayland::Client::RelativePointer;
+    using KWayland::Client::RelativePointerManager;
+
+    const auto socket = waylandServer()->createConnection();
+    QVERIFY(socket.connection);
+    auto upstream = Test::Connection::setup(socket.fd);
+    QVERIFY(upstream);
+    const auto seatGlobal = upstream->registry->interface(Registry::Interface::Seat);
+    const auto relativeGlobal = upstream->registry->interface(Registry::Interface::RelativePointerManagerUnstableV1);
+    QVERIFY(seatGlobal.name && relativeGlobal.name);
+    KWayland::Client::Seat upstreamSeat;
+    upstreamSeat.setEventQueue(upstream->queue);
+    upstreamSeat.setup(upstream->registry->bindSeat(seatGlobal.name, 5));
+    std::unique_ptr<RelativePointerManager> manager(upstream->registry->createRelativePointerManager(relativeGlobal.name, relativeGlobal.version));
+    QVERIFY(manager && manager->isValid());
+    Wayland::WaylandSeat nested(&upstreamSeat, nullptr, manager.get());
+    // The synthetic seat and input dispatcher share a thread. Use the seat's
+    // existing signal metadata and a direct call with the exact argument type.
+    const auto added = QMetaObject::connect(&nested, QMetaMethod::fromSignal(&Wayland::WaylandSeat::deviceAdded), input(),
+                                           [redirect = input()](Wayland::WaylandInputDevice *device) {
+                                               redirect->addInputDevice(device);
+                                           },
+                                           Qt::DirectConnection);
+    const auto removed = QMetaObject::connect(&nested, QMetaMethod::fromSignal(&Wayland::WaylandSeat::deviceRemoved), input(),
+                                             [redirect = input()](Wayland::WaylandInputDevice *device) {
+                                                 redirect->removeInputDevice(device);
+                                             },
+                                             Qt::DirectConnection);
+    QVERIFY(added);
+    QVERIFY(removed);
+    std::unique_ptr<KWayland::Client::Surface> upstreamSurface(upstream->compositor->createSurface());
+    QVERIFY(upstreamSurface);
+    QVERIFY(upstream->sync());
+    QVERIFY(nested.pointerDevice());
+    QVERIFY(upstream->sync());
+    wl_client *upstreamClient = socket.connection->client();
+    auto *seatResource = wl_client_get_object(upstreamClient, wl_proxy_get_id(reinterpret_cast<wl_proxy *>(static_cast<wl_seat *>(upstreamSeat))));
+    QVERIFY(seatResource);
+    const uint32_t otherCapabilities = (upstreamSeat.hasKeyboard() ? WL_SEAT_CAPABILITY_KEYBOARD : 0)
+        | (upstreamSeat.hasTouch() ? WL_SEAT_CAPABILITY_TOUCH : 0);
+    auto *surfaceResource = wl_client_get_object(upstreamClient, wl_proxy_get_id(reinterpret_cast<wl_proxy *>(static_cast<wl_surface *>(*upstreamSurface))));
+    QVERIFY(surfaceResource);
+    const auto findResource = [upstreamClient](const char *interfaceName) {
+        struct Search {
+            const char *name;
+            wl_resource *resource = nullptr;
+        } search{interfaceName};
+        wl_client_for_each_resource(upstreamClient, [](wl_resource *resource, void *data) {
+            auto &search = *static_cast<Search *>(data);
+            if (qstrcmp(wl_resource_get_class(resource), search.name) == 0) {
+                search.resource = resource;
+                return WL_ITERATOR_STOP;
+            }
+            return WL_ITERATOR_CONTINUE;
+        }, &search);
+        return search.resource;
+    };
+    auto *upstreamPointer = findResource("wl_pointer");
+    QVERIFY(upstreamPointer);
+    QCOMPARE(wl_resource_get_version(upstreamPointer), 5);
+    wl_pointer_send_enter(upstreamPointer, 1, surfaceResource, 0, 0);
+    wl_pointer_send_frame(upstreamPointer);
+    QVERIFY(upstream->sync());
+
+    std::unique_ptr<Pointer> pointer(Test::waylandSeat()->createPointer());
+    auto surface = Test::createSurface();
+    auto shell = Test::createXdgToplevelSurface(surface.get());
+    Window *window = Test::renderAndWaitForShown(surface.get(), QSize(120, 100), Qt::red);
+    QVERIFY(window);
+    window->move(QPointF(100, 100));
+    const QPointF cursor(140, 140);
+    Test::pointerMotion(cursor, 1);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(pointer->enteredSurface(), surface.get());
+
+    QStringList events;
+    QStringList wire;
+    connect(pointer.get(), &Pointer::axisChanged, this, [&](quint32, Pointer::Axis axis, qreal delta) {
+        events.append(axis == Pointer::Axis::Horizontal ? QStringLiteral("H") : QStringLiteral("V"));
+        wire.append(QStringLiteral("%1:%2").arg(events.constLast()).arg(delta));
+    });
+    connect(pointer.get(), &Pointer::axisSourceChanged, this, [&](Pointer::AxisSource source) {
+        QCOMPARE(source, Pointer::AxisSource::Wheel);
+        wire.append(QStringLiteral("wheel"));
+    });
+    connect(pointer.get(), &Pointer::frame, this, [&] {
+        events.append(QStringLiteral("frame"));
+        wire.append(QStringLiteral("frame"));
+    });
+    if (sameSourceClick || otherSourceClick || fastClick || unchangedMapping) {
+        auto *deviceB = static_cast<WaylandTestApplication *>(kwinApp())->virtualPointer();
+        QList<QPointF> motions;
+        connect(pointer.get(), &Pointer::motion, this, [&](const QPointF &point) {
+            motions.append(point);
+            wire.append(QStringLiteral("motion"));
+        });
+        const auto trackButtons = [this](Pointer *resource, QStringList *log) {
+            connect(resource, &Pointer::buttonStateChanged, this, [log](quint32, quint32, quint32 button, Pointer::ButtonState state) {
+                QCOMPARE(button, uint32_t(BTN_LEFT));
+                log->append(state == Pointer::ButtonState::Pressed ? QStringLiteral("press") : QStringLiteral("release"));
+            });
+        };
+        trackButtons(pointer.get(), &wire);
+        QSignalSpy left(pointer.get(), &Pointer::left);
+
+        if (unchangedMapping) {
+            const QPointF moved(145, 143);
+            wl_pointer_send_axis(upstreamPointer, 2, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(4));
+            QVERIFY(upstream->sync());
+            Q_EMIT deviceB->pointerAxisChanged(PointerAxis::Vertical, 5, 0, PointerAxisSource::Unknown,
+                                              false, false, std::chrono::milliseconds(3), deviceB);
+            Q_EMIT deviceB->pointerMotionAbsolute(moved, std::chrono::milliseconds(4), deviceB);
+            QVERIFY(Test::waylandSync());
+            QVERIFY(wire.isEmpty());
+            const QPointF originBefore = window->bufferGeometry().topLeft();
+            const QPointF positionBefore = window->mapToLocal(moved);
+            QSignalSpy bufferChanged(window, &Window::bufferGeometryChanged);
+            shell->xdgSurface()->set_window_geometry(0, 0, 120, 100);
+            Test::render(surface.get(), QSize(126, 100), Qt::cyan);
+            QVERIFY(bufferChanged.wait());
+            QVERIFY(Test::waylandSync());
+            QCOMPARE(window->bufferGeometry().topLeft(), originBefore);
+            QCOMPARE(window->mapToLocal(moved), positionBefore);
+            const QStringList afterCommit = wire;
+            Q_EMIT deviceB->pointerFrame(deviceB);
+            wl_pointer_send_frame(upstreamPointer);
+            QVERIFY(upstream->sync());
+            QVERIFY(Test::waylandSync());
+            QCOMPARE(wire, (QStringList{QStringLiteral("V:5"), QStringLiteral("motion"), QStringLiteral("frame"),
+                                       QStringLiteral("H:4"), QStringLiteral("frame")}));
+            QVERIFY(afterCommit.isEmpty());
+            QCOMPARE(motions, QList<QPointF>{positionBefore});
+            QCOMPARE(input()->globalPointer(), moved);
+            QCOMPARE(left.count(), 0);
+            return;
+        }
+
+        const auto upstreamClick = [&](uint32_t time) {
+            wl_pointer_send_button(upstreamPointer, time, time, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+            wl_pointer_send_button(upstreamPointer, time + 1, time + 1, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+        };
+        upstreamClick(2);
+        wl_pointer_send_frame(upstreamPointer);
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(wire, (QStringList{QStringLiteral("press"), QStringLiteral("release"), QStringLiteral("frame")}));
+        wire.clear();
+        wl_pointer_send_axis(upstreamPointer, 4, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(4));
+        wl_pointer_send_axis(upstreamPointer, 4, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(2));
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+        QVERIFY(wire.isEmpty());
+
+        // The synthetic client commits a new buffer origin between its two
+        // stationary clicks. In the fast case submit the second click in the
+        // commit's server-side signal, without a client dispatch in between.
+        QMetaObject::Connection inject;
+        bool injected = false;
+        if (fastClick) {
+            inject = connect(window, &Window::bufferGeometryChanged, this, [&] {
+                injected = true;
+                input()->pointer()->processButton(BTN_LEFT, PointerButtonState::Pressed, std::chrono::milliseconds(5), nested.pointerDevice());
+                input()->pointer()->processButton(BTN_LEFT, PointerButtonState::Released, std::chrono::milliseconds(6), nested.pointerDevice());
+            });
+        }
+        QSignalSpy bufferChanged(window, &Window::bufferGeometryChanged);
+        shell->xdgSurface()->set_window_geometry(10, 0, 120, 100);
+        Test::render(surface.get(), QSize(130, 100), Qt::cyan);
+        const bool committed = bufferChanged.wait();
+        disconnect(inject);
+        QVERIFY(committed);
+        QCOMPARE(injected, fastClick);
+        const QPointF refreshed = window->mapToLocal(cursor);
+        QCOMPARE(refreshed, QPointF(50, 40));
+
+        QStringList lateWire;
+        std::unique_ptr<Pointer> late;
+        QSignalSpy firstEnter(pointer.get(), &Pointer::entered);
+        bool oldPositionFramed = false;
+        QList<bool> oldPositionFramedAtLatePress;
+        connect(pointer.get(), &Pointer::frame, this, [&] {
+            if (!motions.isEmpty() && motions.constLast() == refreshed) {
+                oldPositionFramed = true;
+            }
+        });
+        if (!fastClick) {
+            late.reset(Test::waylandSeat()->createPointer());
+            QVERIFY(late && late->isValid());
+            connect(late.get(), &Pointer::entered, this, [&](quint32, const QPointF &point) {
+                QCOMPARE(point, refreshed);
+                lateWire.append(QStringLiteral("enter"));
+            });
+            connect(late.get(), &Pointer::motion, this, [&] { lateWire.append(QStringLiteral("motion")); });
+            connect(late.get(), &Pointer::axisChanged, this, [&] { lateWire.append(QStringLiteral("axis")); });
+            connect(late.get(), &Pointer::frame, this, [&] { lateWire.append(QStringLiteral("frame")); });
+            trackButtons(late.get(), &lateWire);
+            connect(late.get(), &Pointer::buttonStateChanged, this, [&](quint32, quint32, quint32, Pointer::ButtonState state) {
+                if (state == Pointer::ButtonState::Pressed) {
+                    oldPositionFramedAtLatePress.append(oldPositionFramed);
+                }
+            });
+            QVERIFY(Test::waylandSync());
+            QCOMPARE(late->enteredSurface(), surface.get());
+            QCOMPARE(lateWire, (QStringList{QStringLiteral("enter"), QStringLiteral("frame")}));
+            QVERIFY(wire.isEmpty());
+
+            if (otherSourceClick) {
+                Test::pointerButtonPressed(BTN_LEFT, 5);
+                Test::pointerButtonReleased(BTN_LEFT, 6);
+            } else {
+                upstreamClick(5);
+                QVERIFY(upstream->sync());
+            }
+        }
+        QVERIFY(Test::waylandSync());
+        const QStringList beforeAxisTail = wire;
+        wl_pointer_send_frame(upstreamPointer);
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+        const QString motion = QStringLiteral("motion");
+        const QString frame = QStringLiteral("frame");
+        const QString press = QStringLiteral("press");
+        const QString release = QStringLiteral("release");
+        const QString h = QStringLiteral("H:4");
+        const QString v = QStringLiteral("V:2");
+        if (otherSourceClick) {
+            QCOMPARE(wire, (QStringList{motion, frame, press, frame, release, frame, h, v, frame}));
+            QCOMPARE(beforeAxisTail, (QStringList{motion, frame, press, frame, release, frame}));
+            QCOMPARE(lateWire, (QStringList{QStringLiteral("enter"), frame, press, frame, release, frame}));
+        } else {
+            QCOMPARE(wire, (QStringList{motion, frame, h, v, press, release, frame}));
+            QCOMPARE(beforeAxisTail, (QStringList{motion, frame}));
+            if (late) {
+                QCOMPARE(lateWire, (QStringList{QStringLiteral("enter"), frame, press, release, frame}));
+            }
+        }
+        QCOMPARE(motions, QList<QPointF>{refreshed});
+        if (late) {
+            QCOMPARE(oldPositionFramedAtLatePress, QList<bool>{true});
+        }
+        QCOMPARE(firstEnter.count(), 0);
+        QCOMPARE(left.count(), 0);
+        QCOMPARE(input()->globalPointer(), cursor);
+        return;
+    }
+    if (lateBind || focusChange || reverseCompletion) {
+        QList<QPointF> motions;
+        QPointF lastPoint(40, 40);
+        QList<QPointF> pressedAt;
+        connect(pointer.get(), &Pointer::motion, this, [&](const QPointF &point) {
+            motions.append(point);
+            lastPoint = point;
+            events.append(QStringLiteral("motion"));
+        });
+        connect(pointer.get(), &Pointer::buttonStateChanged, this, [&](quint32, quint32, quint32 button, Pointer::ButtonState state) {
+            if (button == BTN_LEFT && state == Pointer::ButtonState::Pressed) {
+                pressedAt.append(lastPoint);
+            }
+        });
+        connect(pointer.get(), &Pointer::left, this, [&] {
+            events.append(QStringLiteral("leave"));
+        });
+        wl_pointer_send_axis(upstreamPointer, 2, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(4));
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+        QVERIFY(events.isEmpty());
+
+        if (reverseCompletion) {
+            auto *deviceB = static_cast<WaylandTestApplication *>(kwinApp())->virtualPointer();
+            const QPointF positionA(144, 143);
+            const QPointF positionB(151, 147);
+            input()->pointer()->processMotionAbsolute(positionA, std::chrono::milliseconds(3), nested.pointerDevice());
+            Q_EMIT deviceB->pointerAxisChanged(PointerAxis::Vertical, 5, 0, PointerAxisSource::Unknown,
+                                              false, false, std::chrono::milliseconds(4), deviceB);
+            Q_EMIT deviceB->pointerMotionAbsolute(positionB, std::chrono::milliseconds(5), deviceB);
+            Q_EMIT deviceB->pointerFrame(deviceB);
+            QVERIFY(Test::waylandSync());
+            wl_pointer_send_axis(upstreamPointer, 6, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(2));
+            wl_pointer_send_frame(upstreamPointer);
+            QVERIFY(upstream->sync());
+            QVERIFY(Test::waylandSync());
+            const QStringList axisWire = wire;
+            Test::pointerButtonPressed(BTN_LEFT, 7);
+            Test::pointerButtonReleased(BTN_LEFT, 8);
+            QVERIFY(Test::waylandSync());
+            QCOMPARE(input()->globalPointer(), positionB);
+            QCOMPARE(motions, (QList<QPointF>{positionA - window->pos(), positionB - window->pos()}));
+            QCOMPARE(pressedAt, QList<QPointF>{positionB - window->pos()});
+            // Both axes of A still belong to the same frame after B's axis.
+            QStringList axes;
+            for (const QString &item : axisWire) {
+                if (item != QStringLiteral("frame") || (!axes.isEmpty() && axes.constLast() != QStringLiteral("frame"))) {
+                    axes.append(item);
+                }
+            }
+            QCOMPARE(axes, (QStringList{QStringLiteral("V:5"), QStringLiteral("frame"),
+                                        QStringLiteral("H:4"), QStringLiteral("V:2"), QStringLiteral("frame")}));
+            return;
+        }
+
+        QSignalSpy geometry(window, &Window::bufferGeometryChanged);
+        shell->xdgSurface()->set_window_geometry(10, 0, 120, 100);
+        Test::render(surface.get(), QSize(130, 100), Qt::cyan);
+        QVERIFY(geometry.wait());
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(input()->globalPointer(), cursor);
+        const QPointF newLocal = window->mapToLocal(cursor);
+        QVERIFY(newLocal != lastPoint);
+        QVERIFY(events.isEmpty());
+
+        if (focusChange) {
+            auto client = Test::Connection::setup(Test::AdditionalWaylandInterface::Seat);
+            QVERIFY(client);
+            auto surfaceB = Test::createSurface(client->compositor);
+            auto shellB = Test::createXdgToplevelSurface(client->xdgShell, surfaceB.get());
+            auto *windowB = Test::renderAndWaitForShown(client->shm, surfaceB.get(), QSize(100, 80), Qt::green);
+            QVERIFY(windowB);
+            windowB->move(QPointF(300, 300));
+            const QPointF insideB(328, 330);
+            Test::pointerMotion(insideB, 4);
+            QVERIFY(Test::waylandSync());
+            QCOMPARE(events, (QStringList{QStringLiteral("H"), QStringLiteral("motion"), QStringLiteral("frame"),
+                                           QStringLiteral("leave"), QStringLiteral("frame")}));
+            QCOMPARE(motions, QList<QPointF>{newLocal});
+
+            std::unique_ptr<Pointer> newPointer(client->seat->createPointer());
+            QSignalSpy entered(newPointer.get(), &Pointer::entered);
+            QSignalSpy frames(newPointer.get(), &Pointer::frame);
+            QVERIFY(client->sync());
+            QCOMPARE(newPointer->enteredSurface(), surfaceB.get());
+            QCOMPARE(entered.count(), 1);
+            QCOMPARE(entered.constFirst().at(1).toPointF(), windowB->mapToLocal(insideB));
+            QCOMPARE(frames.count(), 1);
+            events.clear();
+            wl_pointer_send_frame(upstreamPointer);
+            QVERIFY(upstream->sync());
+            QVERIFY(client->sync());
+            QVERIFY(Test::waylandSync());
+            QVERIFY(events.isEmpty());
+            QCOMPARE(frames.count(), 1);
+            return;
+        }
+
+        std::unique_ptr<Pointer> late(Test::waylandSeat()->createPointer());
+        QSignalSpy lateEnter(late.get(), &Pointer::entered);
+        QSignalSpy lateMotions(late.get(), &Pointer::motion);
+        QSignalSpy lateAxes(late.get(), &Pointer::axisChanged);
+        QSignalSpy lateFrames(late.get(), &Pointer::frame);
+        QPointF latePoint;
+        QList<QPointF> latePressedAt;
+        connect(late.get(), &Pointer::entered, this, [&](quint32, const QPointF &point) {
+            latePoint = point;
+        });
+        connect(late.get(), &Pointer::motion, this, [&](const QPointF &point) {
+            latePoint = point;
+        });
+        connect(late.get(), &Pointer::buttonStateChanged, this, [&](quint32, quint32, quint32 button, Pointer::ButtonState state) {
+            if (button == BTN_LEFT && state == Pointer::ButtonState::Pressed) {
+                latePressedAt.append(latePoint);
+            }
+        });
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(late->enteredSurface(), surface.get());
+        QCOMPARE(lateEnter.count(), 1);
+        wl_pointer_send_frame(upstreamPointer);
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(events, (QStringList{QStringLiteral("H"), QStringLiteral("motion"), QStringLiteral("frame")}));
+        QCOMPARE(motions, QList<QPointF>{newLocal});
+        QCOMPARE(lateAxes.count(), 0);
+        QCOMPARE(lateFrames.count(), 1);
+        Test::pointerButtonPressed(BTN_LEFT, 5);
+        Test::pointerButtonReleased(BTN_LEFT, 6);
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(latePressedAt, QList<QPointF>{newLocal});
+        QCOMPARE(pressedAt, QList<QPointF>{newLocal});
+        QCOMPARE(lateEnter.constFirst().at(1).toPointF(), newLocal);
+        QCOMPARE(lateMotions.count(), 0);
+        return;
+    }
+    if (checkInterleave) {
+        std::unique_ptr<Pointer> second(Test::waylandSeat()->createPointer());
+        QVERIFY(second && second->isValid());
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(second->enteredSurface(), surface.get());
+        QStringList secondWire;
+        connect(second.get(), &Pointer::axisChanged, this, [&](quint32, Pointer::Axis axis, qreal delta) {
+            secondWire.append(QStringLiteral("%1:%2")
+                                  .arg(axis == Pointer::Axis::Horizontal ? QStringLiteral("H") : QStringLiteral("V"))
+                                  .arg(delta));
+        });
+        connect(second.get(), &Pointer::axisSourceChanged, this, [&](Pointer::AxisSource source) {
+            QCOMPARE(source, Pointer::AxisSource::Wheel);
+            secondWire.append(QStringLiteral("wheel"));
+        });
+        connect(second.get(), &Pointer::frame, this, [&] {
+            secondWire.append(QStringLiteral("frame"));
+        });
+
+        auto *device = static_cast<WaylandTestApplication *>(kwinApp())->virtualPointer();
+        const auto startB = [&] {
+            Q_EMIT device->pointerAxisChanged(PointerAxis::Vertical, 5, 0,
+                                             taggedInterleave ? PointerAxisSource::Wheel : PointerAxisSource::Unknown,
+                                             false, false, std::chrono::milliseconds(3), device);
+        };
+        if (taggedFirst) {
+            startB();
+        }
+        wl_pointer_send_axis(upstreamPointer, taggedFirst ? 3 : 2, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(4));
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+        const auto firstAfterH = wire;
+        const auto secondAfterH = secondWire;
+        if (!taggedFirst) {
+            startB();
+        }
+        Q_EMIT device->pointerFrame(device);
+        QVERIFY(Test::waylandSync());
+        const auto firstAfterB = wire;
+        const auto secondAfterB = secondWire;
+        wl_pointer_send_axis(upstreamPointer, 4, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(2));
+        wl_pointer_send_frame(upstreamPointer);
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+
+        const QStringList labelled = taggedInterleave ? QStringList{QStringLiteral("wheel")} : QStringList{};
+        const QStringList onlyB = labelled + QStringList{QStringLiteral("V:5"), QStringLiteral("frame")};
+        const QStringList expected = onlyB + QStringList{QStringLiteral("H:4"), QStringLiteral("V:2"), QStringLiteral("frame")};
+        QCOMPARE(wire, expected);
+        QCOMPARE(secondWire, expected);
+        QVERIFY(firstAfterH.isEmpty());
+        QVERIFY(secondAfterH.isEmpty());
+        QCOMPARE(firstAfterB, onlyB);
+        QCOMPARE(secondAfterB, onlyB);
+        QCOMPARE(pointer->enteredSurface(), surface.get());
+        QCOMPARE(second->enteredSurface(), surface.get());
+        QCOMPARE(input()->globalPointer(), cursor);
+
+        // A released resource and a newly bound resource must not share a
+        // partial frame. Surviving resources keep their own receipt history.
+        wire.clear();
+        wl_pointer_send_axis(upstreamPointer, 5, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(6));
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+        QVERIFY(wire.isEmpty());
+        second.reset();
+        std::unique_ptr<Pointer> rejoined(Test::waylandSeat()->createPointer());
+        QVERIFY(rejoined && rejoined->isValid());
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(rejoined->enteredSurface(), surface.get());
+        QSignalSpy rejoinedAxis(rejoined.get(), &Pointer::axisChanged);
+        wl_pointer_send_frame(upstreamPointer);
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(wire, (QStringList{QStringLiteral("H:6"), QStringLiteral("frame")}));
+        QCOMPARE(rejoinedAxis.count(), 0);
+
+        wire.clear();
+        connect(pointer.get(), &Pointer::left, this, [&] {
+            wire.append(QStringLiteral("leave"));
+        });
+        wl_pointer_send_axis(upstreamPointer, 6, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(8));
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+        QVERIFY(wire.isEmpty());
+        Test::pointerMotion(QPointF(400, 400), 7);
+        QVERIFY(Test::waylandSync());
+        const QStringList beforeLeave{QStringLiteral("H:8"), QStringLiteral("frame"), QStringLiteral("leave"), QStringLiteral("frame")};
+        QCOMPARE(wire, beforeLeave);
+        QVERIFY(!pointer->enteredSurface());
+        wl_pointer_send_frame(upstreamPointer);
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(wire, beforeLeave);
+        return;
+    }
+    QSignalSpy leftSpy(pointer.get(), &Pointer::left);
+    QSignalSpy motionSpy(pointer.get(), &Pointer::motion);
+    std::unique_ptr<KWayland::Client::LockedPointer> lock;
+    Registry registry;
+    std::unique_ptr<RelativePointerManager> downstreamManager;
+    std::unique_ptr<RelativePointer> downstreamRelative;
+    std::unique_ptr<QSignalSpy> relativeSpy;
+    if (withRelative) {
+        registry.setEventQueue(Test::waylandSeat()->eventQueue());
+        registry.create(Test::waylandConnection());
+        QSignalSpy globalsSpy(&registry, &Registry::interfacesAnnounced);
+        registry.setup();
+        QVERIFY(globalsSpy.wait());
+        const auto advertised = registry.interface(Registry::Interface::RelativePointerManagerUnstableV1);
+        QVERIFY(advertised.name);
+        downstreamManager.reset(registry.createRelativePointerManager(advertised.name, advertised.version));
+        downstreamRelative.reset(downstreamManager->createRelativePointer(pointer.get()));
+        relativeSpy = std::make_unique<QSignalSpy>(downstreamRelative.get(), &RelativePointer::relativeMotion);
+        lock.reset(Test::waylandPointerConstraints()->lockPointer(surface.get(), pointer.get(), nullptr, KWayland::Client::PointerConstraints::LifeTime::OneShot));
+        QSignalSpy lockedSpy(lock.get(), &KWayland::Client::LockedPointer::locked);
+        surface->commit(KWayland::Client::Surface::CommitFlag::None);
+        QVERIFY(lockedSpy.wait());
+
+        nested.createRelativePointer();
+        QVERIFY(upstream->sync());
+        auto *relative = findResource("zwp_relative_pointer_v1");
+        QVERIFY(relative);
+        wl_pointer_send_axis(upstreamPointer, 2, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(4));
+        wl_resource_post_event(relative, 0, 0u, 2000u, wl_fixed_from_int(3), 0, wl_fixed_from_int(3), 0);
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(relativeSpy->count(), 1);
+        nested.destroyRelativePointer();
+        QVERIFY(Test::waylandSync());
+        QVERIFY(events.isEmpty());
+        QVERIFY(nested.pointerDevice());
+        wl_pointer_send_axis(upstreamPointer, 2, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(4));
+        wl_pointer_send_frame(upstreamPointer);
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(events, (QStringList{QStringLiteral("H"), QStringLiteral("V"), QStringLiteral("frame")}));
+        events.clear();
+        nested.createRelativePointer();
+        QVERIFY(upstream->sync());
+    }
+
+    if (!empty) {
+        wl_pointer_send_axis(upstreamPointer, 3, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(4));
+        if (withRelative) {
+            auto *relative = findResource("zwp_relative_pointer_v1");
+            QVERIFY(relative);
+            wl_resource_post_event(relative, 0, 0u, 3000u, wl_fixed_from_int(3), 0, wl_fixed_from_int(3), 0);
+        }
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+        QVERIFY(events.isEmpty());
+        if (relativeSpy) {
+            QCOMPARE(relativeSpy->count(), 2);
+        }
+    }
+
+    auto *other = static_cast<WaylandTestApplication *>(kwinApp())->virtualPointer();
+    const auto otherAxis = [&] {
+        Q_EMIT other->pointerAxisChanged(PointerAxis::Vertical, 5, 0, PointerAxisSource::Unknown,
+                                        false, false, std::chrono::milliseconds(4), other);
+    };
+    QStringList expected = events;
+    QStringList firstWheelGroup;
+    QStringList secondWheelGroup;
+    if (wheelGroups) {
+        QVERIFY(wire.isEmpty());
+        const auto wheel = [&](qreal value) {
+            Q_EMIT other->pointerAxisChanged(PointerAxis::Vertical, value, 0, PointerAxisSource::Wheel,
+                                            false, false, std::chrono::milliseconds(4), other);
+            Q_EMIT other->pointerFrame(other);
+        };
+        wheel(5);
+        QVERIFY(Test::waylandSync());
+        firstWheelGroup = wire;
+        wheel(7);
+        QVERIFY(Test::waylandSync());
+        secondWheelGroup = wire;
+        expected = events;
+    }
+    if (otherBatch) {
+        otherAxis();
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(events, expected);
+    }
+    if (openWithoutDelivery) {
+        // An upstream leave opens a group, but this backend event only
+        // concerns the host cursor and emits no downstream input.
+        wl_pointer_send_leave(upstreamPointer, 3, surfaceResource);
+        QVERIFY(upstream->sync());
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(events, expected);
+    }
+
+    class CaptureProbe : public InputEventFilter
+    {
+    public:
+        CaptureProbe()
+            : InputEventFilter(InputFilterOrder::EisInput)
+        {
+        }
+        bool pointerAxis(PointerAxisEvent *) override
+        {
+            ++axes;
+            return true;
+        }
+        bool pointerFrame() override
+        {
+            ++frames;
+            return true;
+        }
+        int axes = 0;
+        int frames = 0;
+    };
+    std::unique_ptr<CaptureProbe> capture;
+    if (captureAfterAxis) {
+        capture = std::make_unique<CaptureProbe>();
+        input()->installInputEventFilter(capture.get());
+        otherAxis();
+        QCOMPARE(capture->axes, 1);
+        QCOMPARE(capture->frames, 0);
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(events, expected);
+    }
+
+    // A real upstream capability notification destroys both nested devices.
+    QSignalSpy retiredFrameSpy(static_cast<InputDevice *>(nested.pointerDevice()), &InputDevice::pointerFrame);
+    wl_seat_send_capabilities(seatResource, otherCapabilities);
+    QVERIFY(upstream->sync());
+    QVERIFY(Test::waylandSync());
+    QVERIFY(!upstreamSeat.hasPointer());
+    QVERIFY(!nested.pointerDevice());
+    QVERIFY(!nested.relativePointerDevice());
+    if (wheelGroups) {
+        const QStringList first{QStringLiteral("wheel"), QStringLiteral("V:5"), QStringLiteral("frame")};
+        const QStringList both = first + QStringList{QStringLiteral("wheel"), QStringLiteral("V:7"), QStringLiteral("frame")};
+        QCOMPARE(wire, (both + QStringList{QStringLiteral("H:4"), QStringLiteral("frame")}));
+        QCOMPARE(firstWheelGroup, first);
+        QCOMPARE(secondWheelGroup, both);
+    }
+    if (!empty) {
+        expected.append(QStringLiteral("H"));
+        expected.append(QStringLiteral("frame"));
+    }
+    QCOMPARE(events, expected);
+    QCOMPARE(retiredFrameSpy.count(), !empty || openWithoutDelivery ? 1 : 0);
+    if (capture) {
+        QCOMPARE(capture->frames, 0);
+        Q_EMIT other->pointerFrame(other);
+        QCOMPARE(capture->frames, 1);
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(events, expected);
+        capture.reset();
+    }
+    if (otherBatch) {
+        otherAxis();
+        Q_EMIT other->pointerFrame(other);
+        expected.append(QStringLiteral("V"));
+        expected.append(QStringLiteral("V"));
+        expected.append(QStringLiteral("frame"));
+        QVERIFY(Test::waylandSync());
+        QCOMPARE(events, expected);
+    }
+    QCOMPARE(leftSpy.count(), 0);
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(pointer->enteredSurface(), surface.get());
+    QCOMPARE(input()->globalPointer(), cursor);
+
+    // Restoration must start with no inherited group or queued relative frame.
+    events.clear();
+    wl_seat_send_capabilities(seatResource, otherCapabilities | WL_SEAT_CAPABILITY_POINTER);
+    QTRY_VERIFY(nested.pointerDevice());
+    QVERIFY(upstream->sync());
+    QVERIFY(Test::waylandSync());
+    QVERIFY(events.isEmpty());
+    upstreamPointer = findResource("wl_pointer");
+    QVERIFY(upstreamPointer);
+    wl_pointer_send_enter(upstreamPointer, 2, surfaceResource, 0, 0);
+    wl_pointer_send_axis(upstreamPointer, 5, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(4));
+    wl_pointer_send_frame(upstreamPointer);
+    QVERIFY(upstream->sync());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(events, (QStringList{QStringLiteral("H"), QStringLiteral("frame")}));
+}
+
+void TestXdgShellWindow::testPointerMotionRefreshDecoration()
+{
+    std::unique_ptr<KWayland::Client::Pointer> pointer(Test::waylandSeat()->createPointer());
+    QVERIFY(pointer && pointer->isValid());
+    QSignalSpy leftSpy(pointer.get(), &KWayland::Client::Pointer::left);
+    QSignalSpy motionSpy(pointer.get(), &KWayland::Client::Pointer::motion);
+
+    auto surface = Test::createSurface();
+    auto shell = Test::createXdgToplevelSurface(surface.get());
+    auto decoration = Test::createXdgToplevelDecorationV1(shell.get());
+    QSignalSpy configureSpy(shell->xdgSurface(), &Test::XdgSurface::configureRequested);
+    decoration->set_mode(Test::XdgToplevelDecorationV1::mode_server_side);
+    QVERIFY(configureSpy.wait());
+    shell->xdgSurface()->ack_configure(configureSpy.last().first().toUInt());
+    Window *window = Test::renderAndWaitForShown(surface.get(), QSize(200, 100), Qt::red);
+    QVERIFY(window && window->isDecorated());
+    window->move(QPointF(300, 300));
+    QVERIFY(window->frameMargins().top() >= 2);
+    const QPointF cursor(window->clientGeometry().center().x(), window->clientGeometry().top() + 2);
+    Test::pointerMotion(cursor, 1);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(pointer->enteredSurface(), surface.get());
+    motionSpy.clear();
+
+    const qreal offset = 2 + window->frameMargins().top() / 2.0;
+    window->move(window->pos() + QPointF(0, offset));
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(input()->globalPointer(), cursor);
+    QVERIFY(window->frameGeometry().contains(cursor));
+    QVERIFY(!window->clientGeometry().contains(cursor));
+    QVERIFY(input()->pointer()->decoration());
+    QVERIFY(!pointer->enteredSurface());
+    QCOMPARE(leftSpy.count(), 1);
+    QCOMPARE(motionSpy.count(), 0);
+
+    shell.reset();
+    QVERIFY(Test::waitForWindowClosed(window));
+}
+
+void TestXdgShellWindow::testPointerMotionRefreshSubsurfaceGrab()
+{
+    // A grabbed child keeps receiving a changed coordinate. Once it leaves the
+    // parent tree, a failed map is not reported as (0, 0).
+
+    std::unique_ptr<KWayland::Client::Pointer> pointer(Test::waylandSeat()->createPointer());
+    QVERIFY(pointer);
+    QVERIFY(pointer->isValid());
+    QSignalSpy enteredSpy(pointer.get(), &KWayland::Client::Pointer::entered);
+    QSignalSpy motionSpy(pointer.get(), &KWayland::Client::Pointer::motion);
+    QSignalSpy buttonSpy(pointer.get(), &KWayland::Client::Pointer::buttonStateChanged);
+
+    std::unique_ptr<KWayland::Client::Surface> surface(Test::createSurface());
+    std::unique_ptr<Test::XdgToplevel> shellSurface(Test::createXdgToplevelSurface(surface.get()));
+    Window *window = Test::renderAndWaitForShown(surface.get(), QSize(200, 100), Qt::red);
+    QVERIFY(window);
+    window->move(QPointF(100, 100));
+
+    std::unique_ptr<KWayland::Client::Surface> child(Test::createSurface());
+    std::unique_ptr<KWayland::Client::SubSurface> sub(Test::createSubSurface(child.get(), surface.get()));
+    QVERIFY(sub);
+    sub->setPosition(QPoint(15, 5));
+    Test::render(child.get(), QSize(30, 30), Qt::yellow);
+    surface->commit(KWayland::Client::Surface::CommitFlag::None);
+    QVERIFY(Test::waylandSync());
+
+    quint32 timestamp = 0;
+    const QPointF cursor = window->pos() + QPointF(20, 10);
+    Test::pointerMotion(cursor, timestamp++);
+    QTRY_COMPARE(pointer->enteredSurface(), child.get());
+    QCOMPARE(enteredSpy.last().at(1).toPointF(), QPointF(5, 5));
+    QCOMPARE(input()->globalPointer(), cursor);
+
+    motionSpy.clear();
+    QSignalSpy bufferGeometryChangedSpy(window, &Window::bufferGeometryChanged);
+    shellSurface->xdgSurface()->set_window_geometry(10, 0, 200, 100);
+    Test::render(surface.get(), QSize(210, 100), Qt::red);
+    QVERIFY(bufferGeometryChangedSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), QPointF(15, 5));
+    QCOMPARE(pointer->enteredSurface(), child.get());
+    QCOMPARE(input()->globalPointer(), cursor);
+    QCOMPARE(buttonSpy.count(), 0);
+
+    // Without a grab, moving the child away from the point selects the parent.
+    motionSpy.clear();
+    const QPointF parentPosition = window->pos();
+    window->move(parentPosition + QPointF(0, 8));
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(pointer->enteredSurface(), surface.get());
+    QCOMPARE(enteredSpy.last().at(1).toPointF(), QPointF(30, 2));
+    QCOMPARE(motionSpy.count(), 0);
+    window->move(parentPosition);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(pointer->enteredSurface(), child.get());
+    QCOMPARE(enteredSpy.last().at(1).toPointF(), QPointF(15, 5));
+    QCOMPARE(motionSpy.count(), 0);
+
+    Test::pointerButtonPressed(BTN_LEFT, timestamp++);
+    QVERIFY(buttonSpy.wait());
+    QCOMPARE(buttonSpy.count(), 1);
+    auto *seat = waylandServer()->seat();
+    SurfaceInterface *grabbed = seat->pointer()->focusedSurface();
+    QVERIFY(grabbed && grabbed->subSurface());
+    QCOMPARE(pointer->enteredSurface(), child.get());
+    const int entersBeforeDetach = enteredSpy.count();
+
+    // Move the local point past the child's input region while retaining the grab.
+    motionSpy.clear();
+    bufferGeometryChangedSpy.clear();
+    shellSurface->xdgSurface()->set_window_geometry(30, 0, 200, 100);
+    Test::render(surface.get(), QSize(230, 100), Qt::red);
+    QVERIFY(bufferGeometryChangedSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), QPointF(35, 5));
+    QCOMPARE(pointer->enteredSurface(), child.get());
+    QCOMPARE(seat->pointer()->focusedSurface(), grabbed);
+
+    motionSpy.clear();
+
+    sub.reset();
+    surface->commit(KWayland::Client::Surface::CommitFlag::None);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(seat->pointer()->focusedSurface(), grabbed);
+    QVERIFY(!grabbed->subSurface());
+    QCOMPARE(pointer->enteredSurface(), child.get());
+
+    bufferGeometryChangedSpy.clear();
+    shellSurface->xdgSurface()->set_window_geometry(0, 0, 200, 100);
+    Test::render(surface.get(), QSize(200, 100), Qt::blue);
+    QVERIFY(bufferGeometryChangedSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(input()->globalPointer(), cursor);
+    QVERIFY(seat->isPointerButtonPressed(BTN_LEFT));
+    QCOMPARE(buttonSpy.count(), 1);
+
+    const QPointF moved = cursor + QPointF(7, 2);
+    Test::pointerMotion(moved, timestamp++);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(input()->globalPointer(), moved);
+    QCOMPARE(seat->pointerPos(), moved);
+    QCOMPARE(seat->pointer()->focusedSurface(), grabbed);
+    QCOMPARE(pointer->enteredSurface(), child.get());
+    QCOMPARE(enteredSpy.count(), entersBeforeDetach);
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(buttonSpy.count(), 1);
+
+    Test::pointerButtonReleased(BTN_LEFT, timestamp++);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(buttonSpy.count(), 2);
+    QCOMPARE(buttonSpy.last().at(3).value<KWayland::Client::Pointer::ButtonState>(), KWayland::Client::Pointer::ButtonState::Released);
+    QVERIFY(!seat->isPointerButtonPressed(BTN_LEFT));
+    QCOMPARE(pointer->enteredSurface(), surface.get());
+    QCOMPARE(enteredSpy.count(), entersBeforeDetach + 1);
+    QCOMPARE(enteredSpy.last().at(1).toPointF(), window->mapToLocal(moved));
+    QCOMPARE(input()->globalPointer(), moved);
+
+    shellSurface.reset();
+    QVERIFY(Test::waitForWindowClosed(window));
+}
+
+void TestXdgShellWindow::testPointerMotionRefreshDrag()
+{
+    Test::destroyWaylandConnection();
+    QVERIFY(Test::setupWaylandConnection(Test::AdditionalWaylandInterface::Seat
+                                         | Test::AdditionalWaylandInterface::DataDeviceManager));
+    QVERIFY(Test::waitForWaylandPointer());
+
+    std::unique_ptr<KWayland::Client::Pointer> pointer(Test::waylandSeat()->createPointer());
+    QVERIFY(pointer);
+    QVERIFY(pointer->isValid());
+    auto *dataDevice = Test::waylandDataDeviceManager()->getDataDevice(Test::waylandSeat(), Test::waylandSeat());
+    auto *dataSource = Test::waylandDataDeviceManager()->createDataSource(Test::waylandSeat());
+    const QString mimeType = QStringLiteral("text/plain");
+    dataSource->offer(mimeType);
+    dataSource->setDragAndDropActions(KWayland::Client::DataDeviceManager::DnDAction::Copy);
+    connect(dataSource, &KWayland::Client::DataSource::sendDataRequested, this, [&](const QString &requestedType, int fd) {
+        const auto bytesWritten = write(fd, "x", 1);
+        close(fd);
+        QCOMPARE(requestedType, mimeType);
+        QCOMPARE(bytesWritten, ssize_t(1));
+    });
+
+    QSignalSpy buttonSpy(pointer.get(), &KWayland::Client::Pointer::buttonStateChanged);
+    QSignalSpy leftSpy(pointer.get(), &KWayland::Client::Pointer::left);
+    QSignalSpy motionSpy(pointer.get(), &KWayland::Client::Pointer::motion);
+    QSignalSpy dragEnteredSpy(dataDevice, &KWayland::Client::DataDevice::dragEntered);
+    QSignalSpy dragMotionSpy(dataDevice, &KWayland::Client::DataDevice::dragMotion);
+    QSignalSpy droppedSpy(dataDevice, &KWayland::Client::DataDevice::dropped);
+    QSignalSpy performedSpy(dataSource, &KWayland::Client::DataSource::dragAndDropPerformed);
+    QSignalSpy sendDataSpy(dataSource, &KWayland::Client::DataSource::sendDataRequested);
+    QSignalSpy finishedSpy(dataSource, &KWayland::Client::DataSource::dragAndDropFinished);
+    auto *seat = waylandServer()->seat();
+    QSignalSpy dragEndedSpy(seat, &SeatInterface::dragEnded);
+
+    std::unique_ptr<KWayland::Client::Surface> sourceSurface(Test::createSurface());
+    std::unique_ptr<Test::XdgToplevel> sourceShell(Test::createXdgToplevelSurface(sourceSurface.get()));
+    Window *source = Test::renderAndWaitForShown(sourceSurface.get(), QSize(100, 100), Qt::red);
+    QVERIFY(source);
+    source->move(QPointF(100, 100));
+
+    quint32 timestamp = 0;
+    const QPointF origin = source->frameGeometry().center();
+    Test::pointerMotion(origin, timestamp++);
+    Test::pointerButtonPressed(BTN_LEFT, timestamp++);
+    QVERIFY(buttonSpy.wait());
+    dataDevice->startDrag(buttonSpy.last().at(0).value<quint32>(), dataSource, sourceSurface.get());
+    QVERIFY(dragEnteredSpy.wait());
+    QCOMPARE(leftSpy.count(), 1);
+    QVERIFY(!pointer->enteredSurface());
+    QVERIFY(seat->isDragPointer());
+    QVERIFY(seat->isPointerButtonPressed(BTN_LEFT));
+    QCOMPARE(buttonSpy.count(), 1);
+    QCOMPARE(buttonSpy.last().at(3).value<KWayland::Client::Pointer::ButtonState>(), KWayland::Client::Pointer::ButtonState::Pressed);
+
+    auto offer = dataDevice->takeDragOffer();
+    QVERIFY(offer);
+    constexpr auto copy = KWayland::Client::DataDeviceManager::DnDAction::Copy;
+    offer->accept(mimeType, dragEnteredSpy.last().at(0).toUInt());
+    offer->setDragAndDropActions(copy, copy);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(offer->selectedDragAndDropAction(), copy);
+
+    motionSpy.clear();
+    const QPointF initialWindowPosition = source->pos();
+    source->move(initialWindowPosition + QPointF(30, 0));
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(input()->globalPointer(), origin);
+    QCOMPARE(dragMotionSpy.count(), 0);
+    source->move(initialWindowPosition);
+
+    const QPointF dragged = origin + QPointF(20, 0);
+    Test::pointerMotion(dragged, timestamp++);
+    QVERIFY(dragMotionSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(dragMotionSpy.count(), 1);
+    QCOMPARE(dragMotionSpy.last().first().toPointF(), source->mapToLocal(dragged));
+    QCOMPARE(input()->globalPointer(), dragged);
+    QVERIFY(!pointer->enteredSurface());
+
+    Test::pointerButtonReleased(BTN_LEFT, timestamp++);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(droppedSpy.count(), 1);
+    QCOMPARE(performedSpy.count(), 1);
+    QCOMPARE(dragEndedSpy.count(), 1);
+    QVERIFY(!seat->isDragPointer());
+    QVERIFY(!seat->isPointerButtonPressed(BTN_LEFT));
+    QCOMPARE(buttonSpy.count(), 1);
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(pointer->enteredSurface(), sourceSurface.get());
+
+    auto pipe = Pipe::create(O_CLOEXEC | O_NONBLOCK);
+    QVERIFY(pipe);
+    offer->receive(mimeType, pipe->writeEndpoint.get());
+    pipe->writeEndpoint.reset();
+    QTRY_COMPARE(sendDataSpy.count(), 1);
+    char data = 0;
+    QCOMPARE(read(pipe->readEndpoint.get(), &data, 1), ssize_t(1));
+    QCOMPARE(data, 'x');
+    offer->dragAndDropFinished();
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(finishedSpy.count(), 1);
+
+    sourceShell.reset();
+    QVERIFY(Test::waitForWindowClosed(source));
+}
+
+void TestXdgShellWindow::testPointerMotionRefreshLock()
+{
+    QVERIFY(Test::waylandPointerConstraints());
+    std::unique_ptr<KWayland::Client::Pointer> pointer(Test::waylandSeat()->createPointer());
+    QVERIFY(pointer && pointer->isValid());
+    QSignalSpy motionSpy(pointer.get(), &KWayland::Client::Pointer::motion);
+    QSignalSpy frameSpy(pointer.get(), &KWayland::Client::Pointer::frame);
+    QSignalSpy buttonSpy(pointer.get(), &KWayland::Client::Pointer::buttonStateChanged);
+    std::unique_ptr<KWayland::Client::Surface> lockedSurface(Test::createSurface());
+    std::unique_ptr<Test::XdgToplevel> lockedShell(Test::createXdgToplevelSurface(lockedSurface.get()));
+    Window *lockedWindow = Test::renderAndWaitForShown(lockedSurface.get(), QSize(100, 100), Qt::blue);
+    QVERIFY(lockedWindow);
+    lockedWindow->move(QPointF(300, 300));
+    const QPointF lockedCursor = lockedWindow->frameGeometry().center();
+    Test::pointerMotion(lockedCursor, 1);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(pointer->enteredSurface(), lockedSurface.get());
+
+    std::unique_ptr<KWayland::Client::LockedPointer> locked(Test::waylandPointerConstraints()->lockPointer(lockedSurface.get(), pointer.get(), nullptr, KWayland::Client::PointerConstraints::LifeTime::OneShot));
+    QSignalSpy lockedSpy(locked.get(), &KWayland::Client::LockedPointer::locked);
+    lockedSurface->commit(KWayland::Client::Surface::CommitFlag::None);
+    QVERIFY(lockedSpy.wait());
+    QVERIFY(input()->pointer()->isConstrained());
+
+    motionSpy.clear();
+    frameSpy.clear();
+    QSignalSpy lockedBufferSpy(lockedWindow, &Window::bufferGeometryChanged);
+    lockedShell->xdgSurface()->set_window_geometry(10, 0, 100, 100);
+    Test::render(lockedSurface.get(), QSize(110, 100), Qt::blue);
+    QVERIFY(lockedBufferSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 0);
+    QCOMPARE(frameSpy.count(), 0);
+    QCOMPARE(input()->globalPointer(), lockedCursor);
+    QCOMPARE(buttonSpy.count(), 0);
+    QCOMPARE(pointer->enteredSurface(), lockedSurface.get());
+    QVERIFY(input()->pointer()->isConstrained());
+
+    locked.reset();
+    lockedSurface->commit(KWayland::Client::Surface::CommitFlag::None);
+    QVERIFY(Test::waylandSync());
+    QVERIFY(!input()->pointer()->isConstrained());
+
+    motionSpy.clear();
+    frameSpy.clear();
+    lockedBufferSpy.clear();
+    lockedShell->xdgSurface()->set_window_geometry(4, 0, 100, 100);
+    Test::render(lockedSurface.get(), QSize(104, 100), Qt::cyan);
+    QVERIFY(lockedBufferSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(frameSpy.count(), 1);
+    QCOMPARE(buttonSpy.count(), 0);
+    QCOMPARE(motionSpy.last().first().toPointF(), lockedCursor - lockedWindow->bufferGeometry().topLeft());
+    QCOMPARE(input()->globalPointer(), lockedCursor);
+
+    lockedShell.reset();
+    QVERIFY(Test::waitForWindowClosed(lockedWindow));
+}
+
+void TestXdgShellWindow::testPointerMotionRefreshConfinement()
+{
+    QVERIFY(Test::waylandPointerConstraints());
+    std::unique_ptr<KWayland::Client::Pointer> pointer(Test::waylandSeat()->createPointer());
+    QVERIFY(pointer && pointer->isValid());
+    QSignalSpy motionSpy(pointer.get(), &KWayland::Client::Pointer::motion);
+    QSignalSpy buttonSpy(pointer.get(), &KWayland::Client::Pointer::buttonStateChanged);
+    std::unique_ptr<KWayland::Client::Surface> surface(Test::createSurface());
+    auto shell = Test::createXdgToplevelSurface(surface.get());
+    Window *window = Test::renderAndWaitForShown(surface.get(), QSize(100, 100), Qt::blue);
+    QVERIFY(window);
+    window->move(QPointF(300, 300));
+    const QPointF cursor = window->frameGeometry().center();
+    Test::pointerMotion(cursor, 1);
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(pointer->enteredSurface(), surface.get());
+    QCOMPARE(window->mapToLocal(cursor), QPointF(50, 50));
+
+    auto region = Test::waylandCompositor()->createRegion(QRegion(40, 40, 15, 20));
+    QVERIFY(region);
+    std::unique_ptr<KWayland::Client::ConfinedPointer> confined(Test::waylandPointerConstraints()->confinePointer(surface.get(), pointer.get(), region.get(), KWayland::Client::PointerConstraints::LifeTime::Persistent));
+    QSignalSpy confinedSpy(confined.get(), &KWayland::Client::ConfinedPointer::confined);
+    QStringList events;
+    connect(confined.get(), &KWayland::Client::ConfinedPointer::unconfined, this, [&] {
+        events.append(QStringLiteral("unconfined"));
+    });
+    connect(pointer.get(), &KWayland::Client::Pointer::motion, this, [&] {
+        events.append(QStringLiteral("motion"));
+    });
+    connect(pointer.get(), &KWayland::Client::Pointer::frame, this, [&] {
+        events.append(QStringLiteral("frame"));
+    });
+    surface->commit(KWayland::Client::Surface::CommitFlag::None);
+    QVERIFY(confinedSpy.wait());
+    QVERIFY(input()->pointer()->isConstrained());
+
+    motionSpy.clear();
+    events.clear();
+    QSignalSpy bufferSpy(window, &Window::bufferGeometryChanged);
+    shell->xdgSurface()->set_window_geometry(2, 0, 100, 100);
+    Test::render(surface.get(), QSize(102, 100), Qt::magenta);
+    QVERIFY(bufferSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), QPointF(52, 50));
+    QCOMPARE(events, (QStringList{QStringLiteral("motion"), QStringLiteral("frame")}));
+    QVERIFY(input()->pointer()->isConstrained());
+
+    // The final region and new buffer geometry both apply in this commit.
+    auto nextRegion = Test::waylandCompositor()->createRegion(QRegion(58, 40, 6, 20));
+    QVERIFY(nextRegion);
+    confined->setRegion(nextRegion.get());
+    events.clear();
+    motionSpy.clear();
+    shell->xdgSurface()->set_window_geometry(10, 0, 100, 100);
+    Test::render(surface.get(), QSize(110, 100), Qt::cyan);
+    QVERIFY(bufferSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), QPointF(60, 50));
+    QCOMPARE(events, (QStringList{QStringLiteral("motion"), QStringLiteral("frame")}));
+    QVERIFY(input()->pointer()->isConstrained());
+    QCOMPARE(confinedSpy.count(), 1);
+
+    // Geometry alone takes the point outside the narrow region. The client
+    // must hear unconfined before receiving the coordinate outside that region.
+    events.clear();
+    motionSpy.clear();
+    shell->xdgSurface()->set_window_geometry(16, 0, 100, 100);
+    Test::render(surface.get(), QSize(116, 100), Qt::green);
+    QVERIFY(bufferSpy.wait());
+    QVERIFY(Test::waylandSync());
+    QCOMPARE(motionSpy.count(), 1);
+    QCOMPARE(motionSpy.last().first().toPointF(), QPointF(66, 50));
+    QCOMPARE(events, (QStringList{QStringLiteral("unconfined"), QStringLiteral("motion"), QStringLiteral("frame")}));
+    QVERIFY(!input()->pointer()->isConstrained());
+    QCOMPARE(input()->globalPointer(), cursor);
+    QCOMPARE(pointer->enteredSurface(), surface.get());
+    QCOMPARE(buttonSpy.count(), 0);
+    confined.reset();
+    surface->commit(KWayland::Client::Surface::CommitFlag::None);
+    QVERIFY(Test::waylandSync());
+    shell.reset();
     QVERIFY(Test::waitForWindowClosed(window));
 }
 

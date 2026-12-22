@@ -38,6 +38,7 @@ class Pointer;
 class PointerSwipeGesture;
 class PointerPinchGesture;
 class RelativePointer;
+class RelativePointerManager;
 class Seat;
 class Surface;
 class Touch;
@@ -62,6 +63,25 @@ class WaylandOutput;
 class WaylandEglBackend;
 class WaylandDisplay;
 
+class KWIN_EXPORT WaylandPointerFrames : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit WaylandPointerFrames(KWayland::Client::Pointer *pointer);
+    void close();
+    bool isOpen() const
+    {
+        return m_open;
+    }
+
+Q_SIGNALS:
+    void frameClosed();
+
+private:
+    bool m_open = false;
+};
+
 class WaylandInputDevice : public InputDevice
 {
     Q_OBJECT
@@ -69,9 +89,9 @@ class WaylandInputDevice : public InputDevice
 public:
     WaylandInputDevice(KWayland::Client::Touch *touch, WaylandSeat *seat);
     WaylandInputDevice(KWayland::Client::Keyboard *keyboard, WaylandSeat *seat);
-    WaylandInputDevice(KWayland::Client::RelativePointer *relativePointer, WaylandSeat *seat);
+    KWIN_EXPORT WaylandInputDevice(KWayland::Client::RelativePointer *relativePointer, WaylandPointerFrames *pointerFrames);
     WaylandInputDevice(KWayland::Client::Pointer *pointer, WaylandSeat *seat);
-    ~WaylandInputDevice() override;
+    KWIN_EXPORT ~WaylandInputDevice() override;
 
     QString name() const override;
 
@@ -86,8 +106,15 @@ public:
     bool isTabletPad() const override;
     bool isTabletModeSwitch() const override;
     bool isLidSwitch() const override;
+    const QObject *pointerFrameSource() const override;
 
     KWayland::Client::Pointer *nativePointer() const;
+    WaylandPointerFrames *pointerFrames() const
+    {
+        return m_pointerFrames.get();
+    }
+    void finishStandaloneRelativeFrame();
+    void finishOpenPointerFrame();
 
 private:
     WaylandSeat *const m_seat;
@@ -98,6 +125,9 @@ private:
     std::unique_ptr<KWayland::Client::Pointer> m_pointer;
     std::unique_ptr<KWayland::Client::PointerPinchGesture> m_pinchGesture;
     std::unique_ptr<KWayland::Client::PointerSwipeGesture> m_swipeGesture;
+    std::unique_ptr<WaylandPointerFrames> m_pointerFrames;
+    WaylandPointerFrames *m_upstreamPointerFrames = nullptr;
+    bool m_relativeFramePending = false;
 
     QSet<quint32> m_pressedKeys;
 };
@@ -115,12 +145,12 @@ private:
     WaylandBackend *m_backend;
 };
 
-class WaylandSeat : public QObject
+class KWIN_EXPORT WaylandSeat : public QObject
 {
     Q_OBJECT
 
 public:
-    WaylandSeat(KWayland::Client::Seat *nativeSeat, WaylandBackend *backend);
+    WaylandSeat(KWayland::Client::Seat *nativeSeat, WaylandBackend *backend, KWayland::Client::RelativePointerManager *relativePointerManager);
     ~WaylandSeat() override;
 
     WaylandBackend *backend() const
@@ -162,6 +192,7 @@ private:
 
     KWayland::Client::Seat *m_seat;
     WaylandBackend *m_backend;
+    KWayland::Client::RelativePointerManager *m_relativePointerManager;
 
     std::unique_ptr<WaylandInputDevice> m_pointerDevice;
     std::unique_ptr<WaylandInputDevice> m_relativePointerDevice;

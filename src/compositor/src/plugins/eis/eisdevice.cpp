@@ -45,6 +45,9 @@ void EisDevice::releasePressedAndTouches()
     for (const auto button : pressedButtons) {
         Q_EMIT pointerButtonChanged(button, PointerButtonState::Released, currentTime(), this);
     }
+    if (!pressedButtons.empty()) {
+        Q_EMIT pointerFrame(this);
+    }
     pressedButtons.clear();
     for (const auto key : pressedKeys) {
         Q_EMIT keyChanged(key, KeyboardKeyState::Released, currentTime(), this);

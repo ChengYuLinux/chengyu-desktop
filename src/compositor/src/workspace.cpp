@@ -954,9 +954,10 @@ void Workspace::addWaylandWindow(Window *window)
     window->updateLayer();
 
     if (window->isPlaceable() && !window->isPlaced()) {
-        const RectF area = clientArea(PlacementArea, window, activeOutput());
+        LogicalOutput *placementOutput = activeOutput();
+        const RectF area = clientArea(PlacementArea, window, placementOutput);
         if (const auto placement = m_placement->place(window, area)) {
-            window->place(*placement);
+            window->place(*placement, placementOutput);
         }
     }
     Q_ASSERT(!m_windows.contains(window));
@@ -2373,17 +2374,23 @@ void Workspace::desktopResized(const QHash<Window *, LogicalOutput *> &oldOutput
         setActiveOutput(m_outputs[0]);
     }
 
+    const auto updateWindowOutputs = [this](Window *window) {
+        if (LogicalOutput *target = window->workspacePlacementOutput()) {
+            window->setOutput(target);
+        } else {
+            window->setMoveResizeOutput(outputAt(window->moveResizeGeometry().center()));
+            window->setOutput(outputAt(window->frameGeometry().center()));
+        }
+    };
     const auto stack = stackingOrder();
     for (Window *window : stack) {
-        window->setMoveResizeOutput(outputAt(window->moveResizeGeometry().center()));
-        window->setOutput(outputAt(window->frameGeometry().center()));
+        updateWindowOutputs(window);
     }
 
     // TODO: Track uninitialized windows in the Workspace too.
     const auto windows = waylandServer()->windows();
     for (Window *window : windows) {
-        window->setMoveResizeOutput(outputAt(window->moveResizeGeometry().center()));
-        window->setOutput(outputAt(window->frameGeometry().center()));
+        updateWindowOutputs(window);
     }
 
     // restore cursor position
@@ -2517,7 +2524,7 @@ void Workspace::rearrange(const QHash<Window *, LogicalOutput *> &oldOutputs)
 
     if (m_workArea != workArea || m_restrictedArea != restrictedArea || m_screenAreas != screenAreas) {
         m_workArea = workArea;
-        m_screenAreas = screenAreas;
+        const auto previousAreas = std::exchange(m_screenAreas, screenAreas);
 
         m_inRearrange = true;
         m_restrictedArea = restrictedArea;
@@ -2533,7 +2540,10 @@ void Workspace::rearrange(const QHash<Window *, LogicalOutput *> &oldOutputs)
 
         for (auto it = m_windows.constBegin(); it != m_windows.constEnd(); ++it) {
             if ((*it)->isClient()) {
-                (*it)->checkWorkspacePosition(RectF(), oldOutputs.value(*it, nullptr));
+                Window *window = *it;
+                LogicalOutput *oldOutput = oldOutputs.value(window, window->moveResizeOutput());
+                const bool fitChangedArea = previousAreas.value(oldOutput) != m_screenAreas.value(oldOutput);
+                window->checkWorkspacePosition(RectF(), oldOutput, fitChangedArea);
             }
         }
 

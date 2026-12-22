@@ -73,7 +73,12 @@ using ElectricBorderMode = std::variant<QuickTileMode, MaximizeMode>;
 /*!
  * The PlacementCommand type specifies how a window should be placed in the workspace when it's shown.
  */
-using PlacementCommand = std::variant<QPointF, RectF, MaximizeMode>;
+struct PlacementPosition {
+    QPointF position;
+    LogicalOutput *output;
+};
+
+using PlacementCommand = std::variant<QPointF, RectF, MaximizeMode, PlacementPosition>;
 
 /*!
  * The DecorationMode enum specifies who draws the window decoration, if at all.
@@ -952,7 +957,34 @@ public:
     /*!
      * Places the window in the workspace as specified by the \a placement command.
      */
-    void place(const PlacementCommand &placement);
+    void place(const PlacementCommand &placement, LogicalOutput *placementOutput = nullptr);
+
+    enum class WorkspaceFitReason {
+        WorkspaceChange,
+        InitialPlacement,
+        HistoryRestore,
+    };
+
+    // Fit an ordinary toplevel on the output selected by the caller.
+    virtual bool fitWorkspaceGeometry(LogicalOutput *output, const RectF &geometry, WorkspaceFitReason reason, bool keepOnOutput = false);
+    virtual bool hasPendingWorkspaceFit() const;
+    virtual std::optional<RectF> pendingWorkspaceFitSource() const;
+    virtual LogicalOutput *pendingOutputMove() const;
+    virtual LogicalOutput *confirmedOutputMove() const;
+    LogicalOutput *explicitMoveOutput() const;
+    LogicalOutput *workspacePlacementOutput() const;
+
+    struct OutputSelection {
+        QString outputUuid;
+        quint64 revision = 0;
+    };
+    virtual OutputSelection outputSelection() const;
+    virtual bool hasPendingUserOutputMove() const;
+    bool restoreOutputMove(const RectF &geometry, LogicalOutput *output);
+
+    // Geometry that an explicit move or resize acts on while an automatic fit is pending.
+    RectF geometryForUserMoveResize() const;
+    LogicalOutput *outputForUserMove() const;
 
     void growHorizontal();
     void shrinkHorizontal();
@@ -1236,7 +1268,12 @@ public:
      * false for Normal, Dialog, Utility and Menu (and Toolbar??? - not yet) TODO
      */
     bool isSpecialWindow() const;
-    void sendToOutput(LogicalOutput *output);
+    enum class OutputMoveSource {
+        User,
+        Automatic,
+        Rules,
+    };
+    void sendToOutput(LogicalOutput *output, OutputMoveSource source = OutputMoveSource::User);
     const QKeySequence &shortcut() const
     {
         return _shortcut;
@@ -1309,7 +1346,7 @@ public:
     bool wantsTabFocus() const;
     virtual void takeFocus();
     virtual bool wantsInput() const = 0;
-    void checkWorkspacePosition(RectF oldGeometry = RectF(), LogicalOutput *oldOutput = nullptr);
+    void checkWorkspacePosition(RectF oldGeometry = RectF(), LogicalOutput *oldOutput = nullptr, bool fitChangedArea = false);
 #if KWIN_BUILD_X11
     virtual xcb_timestamp_t userTime() const;
 #endif
@@ -1639,6 +1676,9 @@ Q_SIGNALS:
      * This signal is emitted when the Window's frame geometry changes.
      */
     void frameGeometryChanged(const KWin::RectF &oldGeometry);
+    // The current fit has settled, even if a previous buffer already had this size.
+    void workspaceFitCommitted();
+    void outputSelectionChanged();
     /*!
      * This signal is emitted when the Window's client geometry has changed.
      */
@@ -1813,6 +1853,8 @@ protected:
 
     // geometry handling
     void checkOffscreenPosition(RectF *geom, const RectF &screenArea);
+    static QPointF clampFramePosition(const RectF &geometry, const RectF &area);
+    QPointF constrainOutputMovePosition(const QPointF &position, const QSizeF &size, LogicalOutput *output) const;
     qreal borderLeft() const;
     qreal borderRight() const;
     qreal borderTop() const;
@@ -1823,6 +1865,9 @@ protected:
         Move = 0x1,
         Resize = 0x2,
         MoveResize = Move | Resize,
+        MoveToOutput = 0x4,
+        ReflowToOutput = 0x8,
+        ApplyRules = 0x10,
     };
     virtual void moveResizeInternal(const RectF &rect, MoveResizeMode mode) = 0;
 
@@ -1881,7 +1926,7 @@ protected:
     {
         return m_interactiveMoveResize.initialGeometry;
     }
-    void setMoveResizeGeometry(const RectF &geo);
+    void setMoveResizeGeometry(const RectF &geo, LogicalOutput *output = nullptr);
     void setInteractiveMoveResizeGravity(Gravity gravity)
     {
         m_interactiveMoveResize.gravity = gravity;
@@ -1972,7 +2017,7 @@ protected:
     RectF keyboardGeometryRestore() const;
     void setKeyboardGeometryRestore(const RectF &geom);
 
-    RectF moveToArea(const RectF &geometry, const RectF &oldArea, const RectF &newArea);
+    RectF moveToArea(const RectF &geometry, const RectF &oldArea, const RectF &newArea, bool preserveSize = false);
     RectF ensureSpecialStateGeometry(const RectF &geometry);
 
     void maybeSendFrameCallback();
