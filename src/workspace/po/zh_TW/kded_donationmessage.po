@@ -17,22 +17,19 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 "X-Generator: Lokalize 26.03.70\n"
 
-#: donationmessage.cpp:80
+#: donationmessage.cpp:86
 #, kde-format
 msgctxt "@title of a system notification"
-msgid "Donate to KDE"
-msgstr "贊助 KDE"
+msgid "Donate to Chengyu Desktop"
+msgstr "贊助 澄嶼桌面"
 
-#: donationmessage.cpp:82
+#: donationmessage.cpp:88
 #, kde-format
 msgctxt "@info body text of a system notification"
-msgid ""
-"KDE needs your help! Donations fund development and infrastructure important "
-"for KDE's continued existence."
-msgstr ""
-"KDE 需要您的幫忙！捐款能夠資助開發與基礎建設，來維持 KDE 能夠持續存在。"
+msgid "Support development of Chengyu Desktop with a WeChat Pay donation."
+msgstr "您可以透過微信支付捐款，支持澄嶼桌面的開發。"
 
-#: donationmessage.cpp:84
+#: donationmessage.cpp:90
 #, kde-format
 msgctxt ""
 "@action:button Make a donation now; translate this in as short a form as "
@@ -40,10 +37,22 @@ msgctxt ""
 msgid "Donate…"
 msgstr "贊助…"
 
-#: donationmessage.cpp:85
+#: donationmessage.cpp:91
 #, kde-format
 msgctxt ""
 "@action:button don't donate this year; translate this in as short a form as "
 "possible"
 msgid "No Thanks"
 msgstr "不用了"
+
+#: donationmessage.cpp:129
+#, kde-format
+msgctxt "@title:window"
+msgid "Donate to Chengyu Desktop"
+msgstr "贊助 澄嶼桌面"
+
+#: donationmessage.cpp:132
+#, kde-format
+msgctxt "@info"
+msgid "Scan this QR code with WeChat Pay to make a donation."
+msgstr "請使用微信支付掃描此 QR 碼捐款。"

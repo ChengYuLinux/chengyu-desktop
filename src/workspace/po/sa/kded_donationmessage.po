@@ -17,38 +17,42 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n>2);\n"
 
-#: donationmessage.cpp:80
+#: donationmessage.cpp:86
 #, kde-format
 msgctxt "@title of a system notification"
-msgid "Donate to KDE"
-msgstr "KDE इत्यस्मै दानं कुर्वन्तु"
+msgid "Donate to Chengyu Desktop"
+msgstr "Chengyu Desktop इत्यस्मै दानं कुर्वन्तु"
 
-#: donationmessage.cpp:82
+#: donationmessage.cpp:88
 #, kde-format
 msgctxt "@info body text of a system notification"
-msgid ""
-"KDE needs your help! Donations fund development and infrastructure important "
-"for KDE's continued existence."
-msgstr ""
-"KDE इत्यस्य भवतः साहाय्यस्य आवश्यकता अस्ति! दानं केडीई इत्यस्य निरन्तरस्य अस्तित्वाय "
-"महत्त्वपूर्णं विकासं आधारभूतसंरचनं च निधिं ददाति ।"
+msgid "Support development of Chengyu Desktop with a WeChat Pay donation."
+msgstr "WeChat Pay द्वारा दानं दत्त्वा Chengyu Desktop इत्यस्य विकासे साहाय्यं कुर्वन्तु।"
 
-#: donationmessage.cpp:84
-#, fuzzy, kde-format
-#| msgctxt ""
-#| "@action:button Make a donation now; translate this in as short a form as "
-#| "possible"
-#| msgid "Donate"
+#: donationmessage.cpp:90
+#, kde-format
 msgctxt ""
 "@action:button Make a donation now; translate this in as short a form as "
 "possible"
 msgid "Donate…"
-msgstr "वितरणं"
+msgstr "दानं ददातु…"
 
-#: donationmessage.cpp:85
+#: donationmessage.cpp:91
 #, kde-format
 msgctxt ""
 "@action:button don't donate this year; translate this in as short a form as "
 "possible"
 msgid "No Thanks"
 msgstr "न धन्यवादः"
+
+#: donationmessage.cpp:129
+#, kde-format
+msgctxt "@title:window"
+msgid "Donate to Chengyu Desktop"
+msgstr "Chengyu Desktop इत्यस्मै दानं कुर्वन्तु"
+
+#: donationmessage.cpp:132
+#, kde-format
+msgctxt "@info"
+msgid "Scan this QR code with WeChat Pay to make a donation."
+msgstr "दानं दातुं WeChat Pay द्वारा एतं QR-सङ्केतं स्कैन कुर्वन्तु।"

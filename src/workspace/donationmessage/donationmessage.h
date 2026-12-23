@@ -8,13 +8,21 @@
 
 #include <kdedmodule.h>
 
+#include <memory>
+
+class QDialog;
+
 class DonationMessage : public KDEDModule
 {
     Q_OBJECT
 public:
     DonationMessage(QObject *parent, const QList<QVariant> &);
 
+    ~DonationMessage() override;
+
 private:
-    void donate();
-    void suppressForThisYear();
+    void donate(const QString &activationToken);
+    static void suppressForYear(int year);
+
+    std::unique_ptr<QDialog> m_donationDialog;
 };
