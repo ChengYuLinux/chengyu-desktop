@@ -4,6 +4,8 @@ import QtQuick
 import org.kde.kirigami as Kirigami
 
 Row {
+    id: root
+
     required property Item clockItem
     required property url logo
     property bool brandingEnabled: true
@@ -20,7 +22,7 @@ Row {
         width: Kirigami.Units.gridUnit * 2
         height: width
         fillMode: Image.PreserveAspectFit
-        source: logo
+        source: root.logo
     }
 
     Text {
