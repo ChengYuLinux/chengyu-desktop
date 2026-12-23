@@ -1,7 +1,7 @@
 {
-  "desktop": "chengyu-desktop=1.2.7-1",
+  "desktop": "chengyu-desktop=1.2.8-1",
   "runtime_version": "6.8.3",
-  "runtime_pkgrel": 33,
+  "runtime_pkgrel": 34,
   "runtime": [
     {
       "name": "attica",
@@ -1057,7 +1057,8 @@
         "remove": [
           "usr/lib/cmake/PlasmaWeather/PlasmaWeatherTargets-noconfig.cmake",
           "usr/lib/libplasmaweatherdata.so.6.8.3",
-          "usr/lib/libplasmaweatherion.so.6.8.3"
+          "usr/lib/libplasmaweatherion.so.6.8.3",
+          "usr/share/plasma/plasmoids/org.kde.plasma.kickerdash/metadata.json"
         ]
       },
       {

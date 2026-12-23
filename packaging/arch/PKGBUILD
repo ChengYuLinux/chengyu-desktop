@@ -1,5 +1,5 @@
 pkgname=chengyu-desktop
-pkgver=1.2.7
+pkgver=1.2.8
 pkgrel=1
 pkgdesc='Chengyu Wayland desktop and session (KWin and Plasma runtime)'
 arch=('x86_64')
@@ -103,6 +103,14 @@ build() {
     DESTDIR="$stage" cmake --install "$srcdir/build-settings"
 }
 
+_install_sddm_default() {
+    # The source installer owns the manual chengyu theme name and /etc override.
+    install -d "$pkgdir/usr/share/sddm/themes"
+    ln -sr "$pkgdir$_chengyu_prefix/share/sddm/themes/chengyu" "$pkgdir/usr/share/sddm/themes/chengyu-desktop"
+    install -Dm644 "$_project/packaging/arch/zz-chengyu-desktop.conf" \
+        "$pkgdir/usr/lib/sddm/sddm.conf.d/zz-chengyu-desktop.conf"
+}
+
 package() {
     local target="$pkgdir$_chengyu_prefix"
     local session="$pkgdir/usr/share/wayland-sessions/chengyu.desktop"
@@ -124,6 +132,7 @@ package() {
     # Expose one desktop session while still providing the upstream ABI to service packages.
     rm -f "$pkgdir/usr/share/wayland-sessions/plasma.desktop"
     bash "$_project/scripts/install-defaults.sh" "$target"
+    _install_sddm_default
     # Keep the shortcut paths used by sessions started with earlier Beta packages.
     install -d "$target/share/kglobalaccel"
     for shortcut in org.kde.{krunner,plasma.emojier,screenreader,touchpadshortcuts}.desktop; do
