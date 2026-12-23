@@ -15,6 +15,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DefaultResourcesTest(unittest.TestCase):
+    def test_login_and_shell_locker_resources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory)
+            subprocess.run(["bash", ROOT / "scripts/install-defaults.sh", prefix], check=True)
+            share = prefix / "share"
+            login = share / "sddm/themes/chengyu"
+            locker = share / "plasma/shells/org.kde.plasma.desktop/contents/lockscreen"
+            self.assertTrue((locker / "LockScreen.qml").is_file())
+            for asset in ("ChengyuBrand.qml", "ChengyuControlSurface.qml", "chengyu-launcher.png"):
+                self.assertEqual((locker / asset).read_bytes(), (login / asset).read_bytes())
+            login_config = ConfigParser()
+            login_config.read(login / "theme.conf")
+            locker_config = ConfigParser()
+            locker_config.read(prefix / "etc/xdg/kscreenlockerrc")
+            self.assertEqual(login_config["General"]["type"], "color")
+            self.assertEqual(locker_config["Greeter"]["WallpaperPlugin"], "org.kde.color")
+            rgb = locker_config["Greeter][Wallpaper][org.kde.color][General"]["Color"]
+            self.assertEqual(bytes(map(int, rgb.split(","))).hex(),
+                             login_config["General"]["color"].removeprefix("#"))
+
     def test_terminal_launcher_uses_preset_without_changing_data_paths(self):
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory)
@@ -370,8 +390,17 @@ class DefaultResourcesTest(unittest.TestCase):
                 with self.subTest(preset=preset):
                     self.assertEqual((layout_buttons["ButtonsOnLeft"], layout_buttons["ButtonsOnRight"]), ("", "IAX"))
             self.assertFalse(compositor["Plugins"].getboolean("kwin4_effect_shapecornersEnabled"))
-            layout = prefix / "share/plasma/look-and-feel/org.chengyu.desktop/contents/layouts/org.kde.plasma.desktop-layout.js"
-            self.assertNotIn("org.kde.plasma.kickerdash", layout.read_text(encoding="utf-8"))
+            for preset in ("desktop", "light", "dark", "light-glass"):
+                layout = prefix / f"share/plasma/look-and-feel/org.chengyu.{preset}/contents/layouts/org.kde.plasma.desktop-layout.js"
+                with self.subTest(launcher_preset=preset):
+                    script = layout.read_text(encoding="utf-8")
+                    for panel in ("menuBar", "dock"):
+                        self.assertIn(f'{panel}.addWidget("org.kde.plasma.kicker")', script)
+                    self.assertNotIn("org.kde.plasma.kickerdash", script)
+                    self.assertNotIn("chengyuDashboard", script)
+            shortcuts = ConfigParser()
+            shortcuts.read(prefix / "etc/xdg/chengyu-shortcutsrc")
+            self.assertIn("Meta+A", shortcuts["plasmashell"]["activate application launcher"].split(","))
             terminal_default = ConfigParser()
             terminal_default.read(prefix / "share/konsole/ChengyuGlass.colorscheme")
             self.assertEqual(terminal_default["General"].getfloat("Opacity"), 0.76)

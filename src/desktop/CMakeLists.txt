@@ -256,6 +256,10 @@ configure_file(config-workspace.h.cmake ${CMAKE_CURRENT_BINARY_DIR}/config-works
 
 plasma_install_package(desktoppackage org.kde.plasma.desktop shells shell)
 
+install(FILES sddm-theme/ChengyuBrand.qml sddm-theme/ChengyuControlSurface.qml
+              ${CMAKE_CURRENT_SOURCE_DIR}/../../defaults/icons/chengyu-launcher.png
+        DESTINATION ${KDE_INSTALL_DATADIR}/plasma/shells/org.kde.plasma.desktop/contents/lockscreen)
+
 if (INSTALL_SDDM_THEME)
     configure_file(sddm-theme/theme.conf.cmake ${CMAKE_CURRENT_BINARY_DIR}/sddm-theme/theme.conf)
 

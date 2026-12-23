@@ -26,6 +26,19 @@ Item {
     Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
     Kirigami.Theme.inherit: false
 
+    Binding {
+        target: root.Kirigami.Theme
+        property: "textColor"
+        value: "#f3f7fa"
+        when: config.chengyuBranding === "true"
+    }
+    Binding {
+        target: root.Kirigami.Theme
+        property: "backgroundColor"
+        value: "#101820"
+        when: config.chengyuBranding === "true"
+    }
+
     width: 1600
     height: 900
 
@@ -439,31 +452,10 @@ Item {
             }
         }
 
-        Row {
-            id: chengyuBrand
-            visible: config.chengyuBranding === "true"
-                && (!clock.visible || y + height + spacing <= clock.y
-                    || width + anchors.margins + spacing <= (parent.width - clock.width) / 2)
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.margins: Kirigami.Units.largeSpacing * 2
-            spacing: Kirigami.Units.smallSpacing * 2
-
-            Image {
-                anchors.verticalCenter: parent.verticalCenter
-                width: Kirigami.Units.gridUnit * 2
-                height: width
-                fillMode: Image.PreserveAspectFit
-                source: config.logo
-            }
-
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: Qt.locale().name.startsWith("zh") ? "澄屿桌面" : "Chengyu Desktop"
-                color: "#f3f7fa"
-                font.pixelSize: Kirigami.Units.gridUnit
-                font.weight: Font.DemiBold
-            }
+        ChengyuBrand {
+            clockItem: clock
+            logo: config.logo
+            brandingEnabled: config.chengyuBranding === "true"
         }
 
         // Note: Containment masks stretch clickable area of their buttons to

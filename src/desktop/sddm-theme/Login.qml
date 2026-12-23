@@ -97,6 +97,12 @@ SessionManagementScreen {
 
         PlasmaExtras.PasswordField {
             id: passwordBox
+            ChengyuControlSurface {
+                control: passwordBox
+                controlBackground: passwordBox.background
+                hovered: passwordBox.hovered
+                branded: config.chengyuBranding === "true"
+            }
             font.pointSize: fontSize + 1
             Layout.fillWidth: true
 
@@ -142,6 +148,13 @@ SessionManagementScreen {
 
         PlasmaComponents3.Button {
             id: loginButton
+            ChengyuControlSurface {
+                control: loginButton
+                controlBackground: loginButton.background
+                hovered: loginButton.hovered
+                branded: config.chengyuBranding === "true"
+                pressed: loginButton.down
+            }
             Accessible.name: i18ndc("plasma-desktop-sddm-theme", "@action:button Accessible name", "Log in")
             Layout.preferredHeight: passwordBox.implicitHeight
             Layout.preferredWidth: text.length === 0 ? loginButton.Layout.preferredHeight : -1

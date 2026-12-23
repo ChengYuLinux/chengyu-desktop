@@ -56,6 +56,19 @@ Item {
     Kirigami.Theme.inherit: false
     Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
 
+    Binding {
+        target: lockScreenUi.Kirigami.Theme
+        property: "textColor"
+        value: "#f3f7fa"
+        when: root.chengyuTheme
+    }
+    Binding {
+        target: lockScreenUi.Kirigami.Theme
+        property: "backgroundColor"
+        value: "#101820"
+        when: root.chengyuTheme
+    }
+
     Connections {
         target: authenticator
         function onFailed(kind) {
@@ -145,7 +158,13 @@ Item {
 
         property bool uiVisible: false
         property bool seenPositionChange: false
-        property bool blockUI: containsMouse && (mainStack.depth > 1 || mainBlock.mainPasswordBox.text.length > 0 || Keyboards.KWinVirtualKeyboard.visible)
+        property bool blockUI: containsMouse && (mainStack.depth > 1 || Keyboards.KWinVirtualKeyboard.visible
+            || (!root.chengyuTheme && mainBlock.mainPasswordBox.text.length > 0))
+
+        readonly property bool keyboardActive: Window.active
+        onKeyboardActiveChanged: {
+            if (root.chengyuTheme) uiVisible = keyboardActive
+        }
 
         x: parent.x
         y: parent.y
@@ -156,11 +175,11 @@ Item {
         drag.filterChildren: true
         onPressed: uiVisible = true;
         onPositionChanged: {
-            uiVisible = seenPositionChange;
+            if (seenPositionChange) uiVisible = true;
             seenPositionChange = true;
         }
         onUiVisibleChanged: {
-            if (uiVisible) {
+            if (uiVisible && !keyboardActive) {
                 Window.window.requestActivate();
             }
 
@@ -192,7 +211,7 @@ Item {
             lockscreenState: ScreenLocker.LockscreenState
             window: lockScreenRoot.Window.window
             onActiveChanged: {
-                if(!active) {
+                if (!active && !root.chengyuTheme) {
                     lockScreenRoot.uiVisible = false;
                 }
             }
@@ -212,13 +231,23 @@ Item {
             uiVisible = true;
             event.accepted = false;
         }
+        Connections {
+            target: mainBlock.mainPasswordBox
+            function onTextChanged() {
+                if (root.chengyuTheme && lockScreenRoot.uiVisible && !lockScreenRoot.blockUI) {
+                    fadeoutTimer.restart()
+                }
+            }
+        }
         Timer {
             id: fadeoutTimer
             interval: 10000
             onTriggered: {
-                if (!lockScreenRoot.blockUI) {
+                if (lockScreenRoot.uiVisible && !lockScreenRoot.blockUI) {
                     mainBlock.mainPasswordBox.showPassword = false;
-                    lockScreenRoot.uiVisible = false;
+                    if (!root.chengyuTheme || mainBlock.mainPasswordBox.text.length === 0) {
+                        lockScreenRoot.uiVisible = false;
+                    }
                 }
             }
         }
@@ -237,9 +266,14 @@ Item {
             duration: Kirigami.Units.veryLongDuration * 2
         }
 
-        Component.onCompleted: launchAnimation.start();
+        Component.onCompleted: {
+            uiVisible = root.chengyuTheme && keyboardActive
+            launchAnimation.start()
+        }
 
         WallpaperFader {
+            // Keep its clock and prompt states active even with the shader hidden.
+            visible: !(root.chengyuTheme && wallpaper?.pluginName === "org.kde.color")
             anchors.fill: parent
             state: lockScreenRoot.uiVisible ? "on" : "off"
             mainStack: mainStack
@@ -278,6 +312,12 @@ Item {
             Layout.alignment: Qt.AlignBaseline
         }
 
+        ChengyuBrand {
+            clockItem: clock
+            logo: "chengyu-launcher.png"
+            brandingEnabled: root.chengyuTheme
+        }
+
         ListModel {
             id: users
 
@@ -287,7 +327,7 @@ Item {
                     realName: kscreenlocker_userName,
                     icon: kscreenlocker_userImage !== ""
                           ? "file://" + kscreenlocker_userImage.split("/").map(encodeURIComponent).join("/")
-                          : "",
+                          : root.chengyuTheme ? Qt.resolvedUrl("chengyu-launcher.png").toString() : "",
                 })
             }
         }
