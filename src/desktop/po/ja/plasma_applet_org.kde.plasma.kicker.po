@@ -68,36 +68,6 @@ msgctxt "@item:inmenu Reset icon to default"
 msgid "Reset to default icon"
 msgstr "標準のアイコンに戻す"
 
-#: ConfigGeneral.qml:161
-#, kde-format
-msgctxt "@label:listbox"
-msgid "Show applications as:"
-msgstr "アプリケーションの表示方法:"
-
-#: ConfigGeneral.qml:163
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Name only"
-msgstr "名前のみ"
-
-#: ConfigGeneral.qml:163
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Description only"
-msgstr "説明のみ"
-
-#: ConfigGeneral.qml:164
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Name (Description)"
-msgstr "名前 (説明)"
-
-#: ConfigGeneral.qml:164
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Description (Name)"
-msgstr "説明 (名前)"
-
 #: ConfigGeneral.qml:174
 #, kde-format
 msgctxt "@title:group prefix for checkbox group"
@@ -109,18 +79,6 @@ msgstr "挙動:"
 msgctxt "@option:check"
 msgid "Sort applications alphabetically"
 msgstr "アプリケーションをアルファベット順にソート"
-
-#: ConfigGeneral.qml:184
-#, kde-format
-msgctxt "@option:check"
-msgid "Flatten sub-menus to a single level"
-msgstr "サブメニューを単一階層にフラット化"
-
-#: ConfigGeneral.qml:192
-#, kde-format
-msgctxt "@option:check"
-msgid "Show icons on the root level of the menu"
-msgstr "メニューの第一階層でアイコンを表示"
 
 #: ConfigGeneral.qml:198
 #, kde-format
@@ -202,12 +160,6 @@ msgctxt "@option:check"
 msgid "Expand search to bookmarks, files and emails"
 msgstr "検索対象をブックマークとファイル、メールに拡大する"
 
-#: ConfigGeneral.qml:255
-#, kde-format
-msgctxt "@option:check"
-msgid "Align search results to bottom"
-msgstr "検索結果を下部に配置する"
-
 #: ConfigGeneral.qml:260
 #, kde-format
 msgctxt "@label prefix for a checkbox toggling Dark Mode"
@@ -236,13 +188,13 @@ msgctxt "@title:group for column with app and system action grids"
 msgid "Favorites"
 msgstr "お気に入り"
 
-#: DashboardRepresentation.qml:951 ItemListDelegate.qml:97
+#: DashboardRepresentation.qml:951
 #, kde-format
 msgctxt "Newly-installed app, badge, keep short"
 msgid "New!"
 msgstr "New!"
 
-#: DashboardRepresentation.qml:952 ItemListDelegate.qml:98
+#: DashboardRepresentation.qml:952
 #, kde-format
 msgctxt "@info:whatsthis Accessible description for badge"
 msgid "There is a newly-installed application in this category"
@@ -260,38 +212,8 @@ msgctxt "@label Accessible name for badge"
 msgid "Newly-installed application"
 msgstr "新しくインストールしたアプリケーション"
 
-#: ItemListDelegate.qml:40
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening submenu"
-msgid "Open category"
-msgstr "カテゴリを開く"
-
-#: ItemListDelegate.qml:41
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening app or file"
-msgid "Launch"
-msgstr "起動"
-
-#: ItemListDelegate.qml:99
-#, kde-format
-msgctxt "@info:whatsthis Accessible description for badge"
-msgid "Newly-installed application"
-msgstr "新しくインストールしたアプリケーション"
-
 #: main.qml:189
 #, kde-format
 msgctxt "@action:inmenu launches kmenuedit"
 msgid "Edit Applications…"
 msgstr "アプリケーションを編集..."
-
-#: MenuRepresentation.qml:198
-#, kde-format
-msgctxt "@title:group accessible name for favorite group in sidebar"
-msgid "Favorites"
-msgstr "お気に入り"
-
-#: MenuRepresentation.qml:368
-#, kde-format
-msgctxt "@info:status"
-msgid "No matches"
-msgstr "一致なし"

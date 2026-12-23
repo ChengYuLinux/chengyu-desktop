@@ -14,7 +14,6 @@ if (seedTopBar) {
     const launcher = menuBar.addWidget("org.kde.plasma.kicker");
     launcher.currentConfigGroup = ["General"];
     launcher.writeConfig("icon", "chengyu-launcher");
-    launcher.writeConfig("chengyuDashboard", true);
     menuBar.addWidget("org.kde.plasma.appmenu");
     menuBar.addWidget("org.kde.plasma.panelspacer");
     menuBar.addWidget("org.kde.plasma.marginsseparator");
@@ -63,5 +62,4 @@ if (seedDock) {
     const dockLauncher = dock.addWidget("org.kde.plasma.kicker");
     dockLauncher.currentConfigGroup = ["General"];
     dockLauncher.writeConfig("icon", "chengyu-launcher");
-    dockLauncher.writeConfig("chengyuDashboard", true);
 }

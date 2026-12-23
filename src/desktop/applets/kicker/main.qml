@@ -6,7 +6,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Layouts
 
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.core as PlasmaCore
@@ -19,20 +18,12 @@ PlasmoidItem {
     signal reset
     signal modelRefreshed
 
-    readonly property bool isDash: Plasmoid.configuration.chengyuDashboard
-
-    switchWidth: isDash || !fullRepresentationItem ? 0 : fullRepresentationItem.Layout.minimumWidth
-    switchHeight: isDash || !fullRepresentationItem ? 0 : fullRepresentationItem.Layout.minimumHeight
-
-    // this is a bit of a hack to prevent Plasma from spawning a dialog on its own when we're Dash
-    preferredRepresentation: isDash ? fullRepresentation : null
-
-    compactRepresentation: isDash ? null : compactRepresentationComponent
-    fullRepresentation: isDash ? compactRepresentationComponent : menuRepresentationComponent
-
-    readonly property Component itemListDialogComponent: Component {
-        ItemListDialog {}
-    }
+    // The panel button opens its own DashboardWindow.
+    switchWidth: 0
+    switchHeight: 0
+    preferredRepresentation: fullRepresentation
+    compactRepresentation: null
+    fullRepresentation: compactRepresentationComponent
 
     property bool dashboardRequested: false
     readonly property Kicker.RootModel rootModel: modelLoader.item?.rootModel ?? null
@@ -62,17 +53,6 @@ PlasmoidItem {
     }
 
     Component {
-        id: menuRepresentationComponent
-        MenuRepresentation {
-            globalFavorites: kicker.globalFavorites
-            systemFavorites: kicker.systemFavorites
-            rootModel: kicker.rootModel
-            runnerModel: kicker.runnerModel
-            onInteractionConcluded: kicker.expanded = false
-        }
-    }
-
-    Component {
         id: dashboardRepresentationComponent
         DashboardRepresentation {
             globalFavorites: kicker.globalFavorites
@@ -86,7 +66,7 @@ PlasmoidItem {
     // A dashboard button can stay on a panel without loading its application and search models.
     Loader {
         id: modelLoader
-        active: !kicker.isDash || kicker.dashboardRequested
+        active: kicker.dashboardRequested
 
         sourceComponent: Item {
             readonly property alias rootModel: rootModelInstance
@@ -97,18 +77,18 @@ PlasmoidItem {
 
                 autoPopulate: false
 
-                appNameFormat: kicker.isDash ? 0 : Plasmoid.configuration.appNameFormat // appNameFormat = 0 -> AppName Only
-                flat: kicker.isDash || Plasmoid.configuration.limitDepth
+                appNameFormat: 0 // appNameFormat = 0 -> AppName Only
+                flat: true
                 sorted: Plasmoid.configuration.alphaSort
-                showSeparators: !kicker.isDash && !sorted
-                showRootSeparator: !kicker.isDash
+                showSeparators: false
+                showRootSeparator: false
                 highlightNewlyInstalledApps: Plasmoid.configuration.highlightNewlyInstalledApps
                 // TODO: appletInterface property now can be ported to "applet" and have the real Applet* assigned directly
                 appletInterface: kicker
 
-                showAllApps: kicker.isDash
+                showAllApps: true
                 showAllAppsCategorized: true
-                showTopLevelItems: !kicker.isDash
+                showTopLevelItems: false
                 showRecentApps: Plasmoid.configuration.showRecentApps
                 showRecentDocs: Plasmoid.configuration.showRecentDocs
                 showRecentFolders: Plasmoid.configuration.showRecentFolders
@@ -214,7 +194,7 @@ PlasmoidItem {
 
     Component.onCompleted: {
         if (Plasmoid.hasOwnProperty("activationTogglesExpanded")) {
-            Plasmoid.activationTogglesExpanded = !kicker.isDash
+            Plasmoid.activationTogglesExpanded = false
         }
     }
 }

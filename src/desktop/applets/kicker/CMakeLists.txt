@@ -12,14 +12,7 @@ plasma_add_applet(org.kde.plasma.kicker
     ItemAbstractDelegate.qml
     ItemGridDelegate.qml
     ItemGridView.qml
-    ItemListDelegate.qml
-    ItemListDialog.qml
-    ItemListView.qml
     ItemMultiGridView.qml
-    MenuRepresentation.qml
-    RunnerResultsList.qml
-    SideBarItem.qml
-    SideBarSection.qml
     main.qml
 
     RESOURCES

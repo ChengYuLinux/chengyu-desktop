@@ -70,41 +70,6 @@ msgctxt "@item:inmenu Reset icon to default"
 msgid "Reset to default icon"
 msgstr "Nulstil faneblade til standard"
 
-#: ConfigGeneral.qml:161
-#, fuzzy, kde-format
-#| msgid "Show applications as:"
-msgctxt "@label:listbox"
-msgid "Show applications as:"
-msgstr "Vis programmer som:"
-
-#: ConfigGeneral.qml:163
-#, fuzzy, kde-format
-#| msgid "Name only"
-msgctxt "@item:inlistbox"
-msgid "Name only"
-msgstr "Kun navn"
-
-#: ConfigGeneral.qml:163
-#, fuzzy, kde-format
-#| msgid "Description only"
-msgctxt "@item:inlistbox"
-msgid "Description only"
-msgstr "Kun beskrivelse"
-
-#: ConfigGeneral.qml:164
-#, fuzzy, kde-format
-#| msgid "Name (Description)"
-msgctxt "@item:inlistbox"
-msgid "Name (Description)"
-msgstr "Navn (beskrivelse)"
-
-#: ConfigGeneral.qml:164
-#, fuzzy, kde-format
-#| msgid "Description (Name)"
-msgctxt "@item:inlistbox"
-msgid "Description (Name)"
-msgstr "Beskrivelse (navn)"
-
 #: ConfigGeneral.qml:174
 #, fuzzy, kde-format
 #| msgid "Behavior:"
@@ -118,20 +83,6 @@ msgstr "Opførsel:"
 msgctxt "@option:check"
 msgid "Sort applications alphabetically"
 msgstr "Sortér programmer alfabetisk"
-
-#: ConfigGeneral.qml:184
-#, fuzzy, kde-format
-#| msgid "Flatten sub-menus to a single level"
-msgctxt "@option:check"
-msgid "Flatten sub-menus to a single level"
-msgstr "Gør undermenuer flade til et enkelt niveau"
-
-#: ConfigGeneral.qml:192
-#, fuzzy, kde-format
-#| msgid "Show icons on the root level of the menu"
-msgctxt "@option:check"
-msgid "Show icons on the root level of the menu"
-msgstr "Vis ikoner i bunden af menuen"
 
 #: ConfigGeneral.qml:198
 #, fuzzy, kde-format
@@ -227,13 +178,6 @@ msgctxt "@option:check"
 msgid "Expand search to bookmarks, files and emails"
 msgstr "Udvid søgning til bogmærker, filer og e-mails"
 
-#: ConfigGeneral.qml:255
-#, fuzzy, kde-format
-#| msgid "Align search results to bottom"
-msgctxt "@option:check"
-msgid "Align search results to bottom"
-msgstr "Justér søgeresultater nederst"
-
 #: ConfigGeneral.qml:260
 #, fuzzy, kde-format
 #| msgid "Appearance"
@@ -263,13 +207,13 @@ msgctxt "@title:group for column with app and system action grids"
 msgid "Favorites"
 msgstr "Favoritter"
 
-#: DashboardRepresentation.qml:951 ItemListDelegate.qml:97
+#: DashboardRepresentation.qml:951
 #, kde-format
 msgctxt "Newly-installed app, badge, keep short"
 msgid "New!"
 msgstr ""
 
-#: DashboardRepresentation.qml:952 ItemListDelegate.qml:98
+#: DashboardRepresentation.qml:952
 #, fuzzy, kde-format
 #| msgid "Browse installed applications by categories"
 msgctxt "@info:whatsthis Accessible description for badge"
@@ -289,44 +233,12 @@ msgctxt "@label Accessible name for badge"
 msgid "Newly-installed application"
 msgstr "Alle installerede programmer"
 
-#: ItemListDelegate.qml:40
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening submenu"
-msgid "Open category"
-msgstr ""
-
-#: ItemListDelegate.qml:41
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening app or file"
-msgid "Launch"
-msgstr ""
-
-#: ItemListDelegate.qml:99
-#, fuzzy, kde-format
-#| msgid "All Installed Applications"
-msgctxt "@info:whatsthis Accessible description for badge"
-msgid "Newly-installed application"
-msgstr "Alle installerede programmer"
-
 #: main.qml:189
 #, fuzzy, kde-format
 #| msgid "Edit Applications…"
 msgctxt "@action:inmenu launches kmenuedit"
 msgid "Edit Applications…"
 msgstr "Redigér programmer…"
-
-#: MenuRepresentation.qml:198
-#, fuzzy, kde-format
-#| msgid "Favorites"
-msgctxt "@title:group accessible name for favorite group in sidebar"
-msgid "Favorites"
-msgstr "Favoritter"
-
-#: MenuRepresentation.qml:368
-#, kde-format
-msgctxt "@info:status"
-msgid "No matches"
-msgstr "Ingen fund"
 
 #~ msgctxt "@item:inmenu Reset icon to default"
 #~ msgid "Clear Icon"

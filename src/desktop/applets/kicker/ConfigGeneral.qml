@@ -20,16 +20,11 @@ import org.kde.plasma.plasmoid
 KCMUtils.SimpleKCM {
     id: configGeneral
 
-    readonly property bool isDash: Plasmoid.configuration.chengyuDashboard
-
     property string cfg_icon: Plasmoid.configuration.icon
     property bool cfg_useCustomButtonImage: Plasmoid.configuration.useCustomButtonImage
     property string cfg_customButtonImage: Plasmoid.configuration.customButtonImage
 
-    property alias cfg_appNameFormat: appNameFormat.currentIndex
-    property alias cfg_limitDepth: limitDepth.checked
     property alias cfg_alphaSort: alphaSort.checked
-    property alias cfg_showIconsRootLevel: showIconsRootLevel.checked
 
     property alias cfg_recentOrdering: recentOrdering.currentIndex
     property alias cfg_showRecentApps: showRecentApps.checked
@@ -38,7 +33,6 @@ KCMUtils.SimpleKCM {
 
     property alias cfg_highlightNewlyInstalledApps: highlightNewlyInstalledAppsCheckbox.checked
     property alias cfg_useExtraRunners: useExtraRunners.checked
-    property alias cfg_alignResultsToBottom: alignResultsToBottom.checked
     property alias cfg_forceDarkMode: forceDarkMode.checked
 
     Kirigami.FormLayout {
@@ -154,43 +148,12 @@ KCMUtils.SimpleKCM {
             Kirigami.FormData.isSection: true
         }
 
-        Chengyu.ComboBox {
-            id: appNameFormat
-
-            visible: !configGeneral.isDash
-
-            Kirigami.FormData.label: i18nc("@label:listbox", "Show applications as:")
-
-            model: [i18nc("@item:inlistbox", "Name only"), i18nc("@item:inlistbox", "Description only"),
-                    i18nc("@item:inlistbox", "Name (Description)"), i18nc("@item:inlistbox", "Description (Name)")]
-        }
-
-        Item {
-            Kirigami.FormData.isSection: true
-        }
-
         QQC2.CheckBox {
             id: alphaSort
 
             Kirigami.FormData.label: i18nc("@title:group prefix for checkbox group", "Behavior:")
 
             text: i18nc("@option:check", "Sort applications alphabetically")
-        }
-
-        QQC2.CheckBox {
-            id: limitDepth
-
-            visible: !configGeneral.isDash
-
-            text: i18nc("@option:check", "Flatten sub-menus to a single level")
-        }
-
-        QQC2.CheckBox {
-            id: showIconsRootLevel
-
-            visible: !configGeneral.isDash
-
-            text: i18nc("@option:check", "Show icons on the root level of the menu")
         }
 
         QQC2.CheckBox {
@@ -248,16 +211,7 @@ KCMUtils.SimpleKCM {
             text: i18nc("@option:check", "Expand search to bookmarks, files and emails")
         }
 
-        QQC2.CheckBox {
-            id: alignResultsToBottom
-
-            visible: !configGeneral.isDash
-
-            text: i18nc("@option:check", "Align search results to bottom")
-        }
-
         RowLayout {
-            visible: configGeneral.isDash
             Kirigami.FormData.label: i18nc("@label prefix for a checkbox toggling Dark Mode", "Appearance:")
             spacing: Kirigami.Units.smallSpacing
 

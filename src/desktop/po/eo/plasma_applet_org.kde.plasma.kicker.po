@@ -69,41 +69,6 @@ msgctxt "@item:inmenu Reset icon to default"
 msgid "Reset to default icon"
 msgstr ""
 
-#: ConfigGeneral.qml:161
-#, fuzzy, kde-format
-#| msgid "Show applications as:"
-msgctxt "@label:listbox"
-msgid "Show applications as:"
-msgstr "Montri aplikojn kiel:"
-
-#: ConfigGeneral.qml:163
-#, fuzzy, kde-format
-#| msgid "Name only"
-msgctxt "@item:inlistbox"
-msgid "Name only"
-msgstr "Nomo nur"
-
-#: ConfigGeneral.qml:163
-#, fuzzy, kde-format
-#| msgid "Description only"
-msgctxt "@item:inlistbox"
-msgid "Description only"
-msgstr "Nur priskribo"
-
-#: ConfigGeneral.qml:164
-#, fuzzy, kde-format
-#| msgid "Name (Description)"
-msgctxt "@item:inlistbox"
-msgid "Name (Description)"
-msgstr "Nomo (Priskribo)"
-
-#: ConfigGeneral.qml:164
-#, fuzzy, kde-format
-#| msgid "Description (Name)"
-msgctxt "@item:inlistbox"
-msgid "Description (Name)"
-msgstr "Priskribo (Nomo)"
-
 #: ConfigGeneral.qml:174
 #, fuzzy, kde-format
 #| msgid "Behavior:"
@@ -117,20 +82,6 @@ msgstr "Konduto:"
 msgctxt "@option:check"
 msgid "Sort applications alphabetically"
 msgstr "Ordigi aplikojn alfabete"
-
-#: ConfigGeneral.qml:184
-#, fuzzy, kde-format
-#| msgid "Flatten sub-menus to a single level"
-msgctxt "@option:check"
-msgid "Flatten sub-menus to a single level"
-msgstr "Platigi submenuojn al ununura nivelo"
-
-#: ConfigGeneral.qml:192
-#, fuzzy, kde-format
-#| msgid "Show icons on the root level of the menu"
-msgctxt "@option:check"
-msgid "Show icons on the root level of the menu"
-msgstr "Montri piktogramojn sur la radika nivelo de la menuo"
 
 #: ConfigGeneral.qml:198
 #, fuzzy, kde-format
@@ -226,13 +177,6 @@ msgctxt "@option:check"
 msgid "Expand search to bookmarks, files and emails"
 msgstr "Pligrandigi serĉon al legosignoj, dosieroj kaj retpoŝtoj"
 
-#: ConfigGeneral.qml:255
-#, fuzzy, kde-format
-#| msgid "Align search results to bottom"
-msgctxt "@option:check"
-msgid "Align search results to bottom"
-msgstr "Vicigi serĉrezultojn malsupre"
-
 #: ConfigGeneral.qml:260
 #, kde-format
 msgctxt "@label prefix for a checkbox toggling Dark Mode"
@@ -260,13 +204,13 @@ msgctxt "@title:group for column with app and system action grids"
 msgid "Favorites"
 msgstr "Plej ŝatataj"
 
-#: DashboardRepresentation.qml:951 ItemListDelegate.qml:97
+#: DashboardRepresentation.qml:951
 #, kde-format
 msgctxt "Newly-installed app, badge, keep short"
 msgid "New!"
 msgstr ""
 
-#: DashboardRepresentation.qml:952 ItemListDelegate.qml:98
+#: DashboardRepresentation.qml:952
 #, kde-format
 msgctxt "@info:whatsthis Accessible description for badge"
 msgid "There is a newly-installed application in this category"
@@ -285,44 +229,12 @@ msgctxt "@label Accessible name for badge"
 msgid "Newly-installed application"
 msgstr "Ofte uzataj aplikoj"
 
-#: ItemListDelegate.qml:40
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening submenu"
-msgid "Open category"
-msgstr ""
-
-#: ItemListDelegate.qml:41
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening app or file"
-msgid "Launch"
-msgstr ""
-
-#: ItemListDelegate.qml:99
-#, fuzzy, kde-format
-#| msgid "Often used applications"
-msgctxt "@info:whatsthis Accessible description for badge"
-msgid "Newly-installed application"
-msgstr "Ofte uzataj aplikoj"
-
 #: main.qml:189
 #, fuzzy, kde-format
 #| msgid "Edit Applications…"
 msgctxt "@action:inmenu launches kmenuedit"
 msgid "Edit Applications…"
 msgstr "Redakti Aplikaĵojn…"
-
-#: MenuRepresentation.qml:198
-#, fuzzy, kde-format
-#| msgid "Favorites"
-msgctxt "@title:group accessible name for favorite group in sidebar"
-msgid "Favorites"
-msgstr "Plej ŝatataj"
-
-#: MenuRepresentation.qml:368
-#, kde-format
-msgctxt "@info:status"
-msgid "No matches"
-msgstr ""
 
 #~ msgctxt "@item:inmenu Reset icon to default"
 #~ msgid "Clear Icon"

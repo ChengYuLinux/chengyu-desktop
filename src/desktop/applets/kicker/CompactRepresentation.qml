@@ -18,7 +18,6 @@ import org.kde.plasma.private.kicker as Kicker
 Item {
     id: root
 
-    readonly property bool isDash: Plasmoid.configuration.chengyuDashboard
     readonly property bool vertical: (Plasmoid.formFactor === PlasmaCore.Types.Vertical)
     readonly property bool useCustomButtonImage: (Plasmoid.configuration.useCustomButtonImage
         && Plasmoid.configuration.customButtonImage.length !== 0)
@@ -123,8 +122,6 @@ Item {
 
         anchors.fill: parent
 
-        property bool wasExpanded: false;
-
         activeFocusOnTab: true
         hoverEnabled: !root.dashWindow || !root.dashWindow.visible
 
@@ -137,24 +134,11 @@ Item {
         Accessible.description: root.toolTipSubText
         Accessible.role: Accessible.Button
 
-        onPressed: mouse => {
-            if (!root.isDash) {
-                wasExpanded = kicker.expanded
-            }
-        }
-
-        onClicked: mouse => {
-            if (root.isDash) {
-                root.toggleDashboard();
-            } else {
-                kicker.expanded = !wasExpanded;
-            }
-        }
+        onClicked: root.toggleDashboard()
     }
 
     Connections {
         target: Plasmoid
-        enabled: root.isDash
 
         function onActivated(): void {
             root.toggleDashboard();
