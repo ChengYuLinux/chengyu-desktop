@@ -67,36 +67,6 @@ msgctxt "@item:inmenu Reset icon to default"
 msgid "Reset to default icon"
 msgstr "Palauta oletuskuvake"
 
-#: ConfigGeneral.qml:161
-#, kde-format
-msgctxt "@label:listbox"
-msgid "Show applications as:"
-msgstr "Näytä sovelluksista:"
-
-#: ConfigGeneral.qml:163
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Name only"
-msgstr "vain nimi"
-
-#: ConfigGeneral.qml:163
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Description only"
-msgstr "vain kuvaus"
-
-#: ConfigGeneral.qml:164
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Name (Description)"
-msgstr "nimi (Kuvaus)"
-
-#: ConfigGeneral.qml:164
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Description (Name)"
-msgstr "kuvaus (Nimi)"
-
 #: ConfigGeneral.qml:174
 #, kde-format
 msgctxt "@title:group prefix for checkbox group"
@@ -108,18 +78,6 @@ msgstr "Toiminta:"
 msgctxt "@option:check"
 msgid "Sort applications alphabetically"
 msgstr "aakkosta sovellukset"
-
-#: ConfigGeneral.qml:184
-#, kde-format
-msgctxt "@option:check"
-msgid "Flatten sub-menus to a single level"
-msgstr "tasoita alivalikot yhteen tasoon"
-
-#: ConfigGeneral.qml:192
-#, kde-format
-msgctxt "@option:check"
-msgid "Show icons on the root level of the menu"
-msgstr "näytä kuvakkeet valikon juuritasolla"
 
 #: ConfigGeneral.qml:198
 #, kde-format
@@ -202,12 +160,6 @@ msgctxt "@option:check"
 msgid "Expand search to bookmarks, files and emails"
 msgstr "laajenna haku kirjanmerkkeihin, tiedostoihin ja sähköposteihin"
 
-#: ConfigGeneral.qml:255
-#, kde-format
-msgctxt "@option:check"
-msgid "Align search results to bottom"
-msgstr "tasaa hakutulokset alareunaan"
-
 #: ConfigGeneral.qml:260
 #, kde-format
 msgctxt "@label prefix for a checkbox toggling Dark Mode"
@@ -236,13 +188,13 @@ msgctxt "@title:group for column with app and system action grids"
 msgid "Favorites"
 msgstr "Suosikit"
 
-#: DashboardRepresentation.qml:951 ItemListDelegate.qml:97
+#: DashboardRepresentation.qml:951
 #, kde-format
 msgctxt "Newly-installed app, badge, keep short"
 msgid "New!"
 msgstr "Uutta!"
 
-#: DashboardRepresentation.qml:952 ItemListDelegate.qml:98
+#: DashboardRepresentation.qml:952
 #, kde-format
 msgctxt "@info:whatsthis Accessible description for badge"
 msgid "There is a newly-installed application in this category"
@@ -260,41 +212,11 @@ msgctxt "@label Accessible name for badge"
 msgid "Newly-installed application"
 msgstr "Vasta-asennettu sovellus"
 
-#: ItemListDelegate.qml:40
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening submenu"
-msgid "Open category"
-msgstr "Avaa luokka"
-
-#: ItemListDelegate.qml:41
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening app or file"
-msgid "Launch"
-msgstr "Käynnistä"
-
-#: ItemListDelegate.qml:99
-#, kde-format
-msgctxt "@info:whatsthis Accessible description for badge"
-msgid "Newly-installed application"
-msgstr "Vasta-asennettu sovellus"
-
 #: main.qml:189
 #, kde-format
 msgctxt "@action:inmenu launches kmenuedit"
 msgid "Edit Applications…"
 msgstr "Muokkaa sovelluksia…"
-
-#: MenuRepresentation.qml:198
-#, kde-format
-msgctxt "@title:group accessible name for favorite group in sidebar"
-msgid "Favorites"
-msgstr "Suosikit"
-
-#: MenuRepresentation.qml:368
-#, kde-format
-msgctxt "@info:status"
-msgid "No matches"
-msgstr "Ei osumia"
 
 #~ msgctxt "@item:inmenu Reset icon to default"
 #~ msgid "Clear Icon"

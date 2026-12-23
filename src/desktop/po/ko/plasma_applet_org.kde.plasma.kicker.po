@@ -66,36 +66,6 @@ msgctxt "@item:inmenu Reset icon to default"
 msgid "Reset to default icon"
 msgstr "기본 아이콘으로 초기화"
 
-#: ConfigGeneral.qml:161
-#, kde-format
-msgctxt "@label:listbox"
-msgid "Show applications as:"
-msgstr "앱 표시 형식:"
-
-#: ConfigGeneral.qml:163
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Name only"
-msgstr "이름만"
-
-#: ConfigGeneral.qml:163
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Description only"
-msgstr "설명만"
-
-#: ConfigGeneral.qml:164
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Name (Description)"
-msgstr "이름(설명)"
-
-#: ConfigGeneral.qml:164
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Description (Name)"
-msgstr "설명(이름)"
-
 #: ConfigGeneral.qml:174
 #, kde-format
 msgctxt "@title:group prefix for checkbox group"
@@ -107,18 +77,6 @@ msgstr "행동:"
 msgctxt "@option:check"
 msgid "Sort applications alphabetically"
 msgstr "가나다순으로 앱 정렬"
-
-#: ConfigGeneral.qml:184
-#, kde-format
-msgctxt "@option:check"
-msgid "Flatten sub-menus to a single level"
-msgstr "단일 단계로 하위 메뉴 축소"
-
-#: ConfigGeneral.qml:192
-#, kde-format
-msgctxt "@option:check"
-msgid "Show icons on the root level of the menu"
-msgstr "최상위 단계 메뉴 아이콘 표시"
 
 #: ConfigGeneral.qml:198
 #, kde-format
@@ -200,12 +158,6 @@ msgctxt "@option:check"
 msgid "Expand search to bookmarks, files and emails"
 msgstr "책갈피, 파일, 이메일에서도 검색"
 
-#: ConfigGeneral.qml:255
-#, kde-format
-msgctxt "@option:check"
-msgid "Align search results to bottom"
-msgstr "검색 결과를 아래로 정렬"
-
 #: ConfigGeneral.qml:260
 #, kde-format
 msgctxt "@label prefix for a checkbox toggling Dark Mode"
@@ -234,13 +186,13 @@ msgctxt "@title:group for column with app and system action grids"
 msgid "Favorites"
 msgstr "책갈피"
 
-#: DashboardRepresentation.qml:951 ItemListDelegate.qml:97
+#: DashboardRepresentation.qml:951
 #, kde-format
 msgctxt "Newly-installed app, badge, keep short"
 msgid "New!"
 msgstr "새 앱!"
 
-#: DashboardRepresentation.qml:952 ItemListDelegate.qml:98
+#: DashboardRepresentation.qml:952
 #, kde-format
 msgctxt "@info:whatsthis Accessible description for badge"
 msgid "There is a newly-installed application in this category"
@@ -258,41 +210,11 @@ msgctxt "@label Accessible name for badge"
 msgid "Newly-installed application"
 msgstr "새로 설치한 앱"
 
-#: ItemListDelegate.qml:40
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening submenu"
-msgid "Open category"
-msgstr "분류 열기"
-
-#: ItemListDelegate.qml:41
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening app or file"
-msgid "Launch"
-msgstr "실행"
-
-#: ItemListDelegate.qml:99
-#, kde-format
-msgctxt "@info:whatsthis Accessible description for badge"
-msgid "Newly-installed application"
-msgstr "새로 설치한 앱"
-
 #: main.qml:189
 #, kde-format
 msgctxt "@action:inmenu launches kmenuedit"
 msgid "Edit Applications…"
 msgstr "앱 편집…"
-
-#: MenuRepresentation.qml:198
-#, kde-format
-msgctxt "@title:group accessible name for favorite group in sidebar"
-msgid "Favorites"
-msgstr "책갈피"
-
-#: MenuRepresentation.qml:368
-#, kde-format
-msgctxt "@info:status"
-msgid "No matches"
-msgstr "검색 결과 없음"
 
 #~ msgctxt "@item:inmenu Reset icon to default"
 #~ msgid "Clear Icon"

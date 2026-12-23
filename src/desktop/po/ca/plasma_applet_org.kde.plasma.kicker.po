@@ -71,36 +71,6 @@ msgctxt "@item:inmenu Reset icon to default"
 msgid "Reset to default icon"
 msgstr "Restableix a la icona predeterminada"
 
-#: ConfigGeneral.qml:161
-#, kde-format
-msgctxt "@label:listbox"
-msgid "Show applications as:"
-msgstr "Mostra les aplicacions amb:"
-
-#: ConfigGeneral.qml:163
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Name only"
-msgstr "Només el nom"
-
-#: ConfigGeneral.qml:163
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Description only"
-msgstr "Només la descripció"
-
-#: ConfigGeneral.qml:164
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Name (Description)"
-msgstr "Nom (Descripció)"
-
-#: ConfigGeneral.qml:164
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Description (Name)"
-msgstr "Descripció (Nom)"
-
 #: ConfigGeneral.qml:174
 #, kde-format
 msgctxt "@title:group prefix for checkbox group"
@@ -112,18 +82,6 @@ msgstr "Comportament:"
 msgctxt "@option:check"
 msgid "Sort applications alphabetically"
 msgstr "Ordena alfabèticament les aplicacions"
-
-#: ConfigGeneral.qml:184
-#, kde-format
-msgctxt "@option:check"
-msgid "Flatten sub-menus to a single level"
-msgstr "Aplana els submenús a un únic nivell"
-
-#: ConfigGeneral.qml:192
-#, kde-format
-msgctxt "@option:check"
-msgid "Show icons on the root level of the menu"
-msgstr "Mostra les icones al nivell arrel del menú"
 
 #: ConfigGeneral.qml:198
 #, kde-format
@@ -205,12 +163,6 @@ msgctxt "@option:check"
 msgid "Expand search to bookmarks, files and emails"
 msgstr "Amplia la cerca a les adreces d'interès, fitxers i correus electrònics"
 
-#: ConfigGeneral.qml:255
-#, kde-format
-msgctxt "@option:check"
-msgid "Align search results to bottom"
-msgstr "Alinea els resultats de la cerca a la part inferior"
-
 #: ConfigGeneral.qml:260
 #, kde-format
 msgctxt "@label prefix for a checkbox toggling Dark Mode"
@@ -239,13 +191,13 @@ msgctxt "@title:group for column with app and system action grids"
 msgid "Favorites"
 msgstr "Preferides"
 
-#: DashboardRepresentation.qml:951 ItemListDelegate.qml:97
+#: DashboardRepresentation.qml:951
 #, kde-format
 msgctxt "Newly-installed app, badge, keep short"
 msgid "New!"
 msgstr "Nova!"
 
-#: DashboardRepresentation.qml:952 ItemListDelegate.qml:98
+#: DashboardRepresentation.qml:952
 #, kde-format
 msgctxt "@info:whatsthis Accessible description for badge"
 msgid "There is a newly-installed application in this category"
@@ -263,38 +215,8 @@ msgctxt "@label Accessible name for badge"
 msgid "Newly-installed application"
 msgstr "Aplicació instal·lada nova"
 
-#: ItemListDelegate.qml:40
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening submenu"
-msgid "Open category"
-msgstr "Obre una categoria"
-
-#: ItemListDelegate.qml:41
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening app or file"
-msgid "Launch"
-msgstr "Llança"
-
-#: ItemListDelegate.qml:99
-#, kde-format
-msgctxt "@info:whatsthis Accessible description for badge"
-msgid "Newly-installed application"
-msgstr "Aplicació instal·lada nova"
-
 #: main.qml:189
 #, kde-format
 msgctxt "@action:inmenu launches kmenuedit"
 msgid "Edit Applications…"
 msgstr "Edita les aplicacions…"
-
-#: MenuRepresentation.qml:198
-#, kde-format
-msgctxt "@title:group accessible name for favorite group in sidebar"
-msgid "Favorites"
-msgstr "Preferits"
-
-#: MenuRepresentation.qml:368
-#, kde-format
-msgctxt "@info:status"
-msgid "No matches"
-msgstr "Sense coincidències"

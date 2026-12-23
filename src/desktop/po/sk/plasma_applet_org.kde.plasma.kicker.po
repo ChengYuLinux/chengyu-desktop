@@ -68,36 +68,6 @@ msgctxt "@item:inmenu Reset icon to default"
 msgid "Reset to default icon"
 msgstr "Obnoviť predvolenú ikonu"
 
-#: ConfigGeneral.qml:161
-#, kde-format
-msgctxt "@label:listbox"
-msgid "Show applications as:"
-msgstr "Zobraziť aplikáciu ako:"
-
-#: ConfigGeneral.qml:163
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Name only"
-msgstr "Iba názov"
-
-#: ConfigGeneral.qml:163
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Description only"
-msgstr "Len popis"
-
-#: ConfigGeneral.qml:164
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Name (Description)"
-msgstr "Názov (popis)"
-
-#: ConfigGeneral.qml:164
-#, kde-format
-msgctxt "@item:inlistbox"
-msgid "Description (Name)"
-msgstr "Popis (názov)"
-
 #: ConfigGeneral.qml:174
 #, kde-format
 msgctxt "@title:group prefix for checkbox group"
@@ -109,18 +79,6 @@ msgstr "Správanie:"
 msgctxt "@option:check"
 msgid "Sort applications alphabetically"
 msgstr "Zoradiť podľa abecedy"
-
-#: ConfigGeneral.qml:184
-#, kde-format
-msgctxt "@option:check"
-msgid "Flatten sub-menus to a single level"
-msgstr "Sploštiť ponuku na jednoduchú úroveň"
-
-#: ConfigGeneral.qml:192
-#, kde-format
-msgctxt "@option:check"
-msgid "Show icons on the root level of the menu"
-msgstr "Zobraziť ikony na koreňovej úrovni ponuky"
 
 #: ConfigGeneral.qml:198
 #, kde-format
@@ -202,12 +160,6 @@ msgctxt "@option:check"
 msgid "Expand search to bookmarks, files and emails"
 msgstr "Rozbaliť hľadanie na záložky, súbory a e-maily"
 
-#: ConfigGeneral.qml:255
-#, kde-format
-msgctxt "@option:check"
-msgid "Align search results to bottom"
-msgstr "Zarovnať výsledky hľadania na spodok"
-
 #: ConfigGeneral.qml:260
 #, kde-format
 msgctxt "@label prefix for a checkbox toggling Dark Mode"
@@ -236,13 +188,13 @@ msgctxt "@title:group for column with app and system action grids"
 msgid "Favorites"
 msgstr "Obľúbené"
 
-#: DashboardRepresentation.qml:951 ItemListDelegate.qml:97
+#: DashboardRepresentation.qml:951
 #, kde-format
 msgctxt "Newly-installed app, badge, keep short"
 msgid "New!"
 msgstr "Nové!"
 
-#: DashboardRepresentation.qml:952 ItemListDelegate.qml:98
+#: DashboardRepresentation.qml:952
 #, kde-format
 msgctxt "@info:whatsthis Accessible description for badge"
 msgid "There is a newly-installed application in this category"
@@ -260,41 +212,11 @@ msgctxt "@label Accessible name for badge"
 msgid "Newly-installed application"
 msgstr "Novo nainštalovaná aplikácia"
 
-#: ItemListDelegate.qml:40
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening submenu"
-msgid "Open category"
-msgstr "Otvoriť kategóriu"
-
-#: ItemListDelegate.qml:41
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening app or file"
-msgid "Launch"
-msgstr "Spustiť"
-
-#: ItemListDelegate.qml:99
-#, kde-format
-msgctxt "@info:whatsthis Accessible description for badge"
-msgid "Newly-installed application"
-msgstr "Novo nainštalovaná aplikácia"
-
 #: main.qml:189
 #, kde-format
 msgctxt "@action:inmenu launches kmenuedit"
 msgid "Edit Applications…"
 msgstr "Upraviť aplikácie..."
-
-#: MenuRepresentation.qml:198
-#, kde-format
-msgctxt "@title:group accessible name for favorite group in sidebar"
-msgid "Favorites"
-msgstr "Obľúbené"
-
-#: MenuRepresentation.qml:368
-#, kde-format
-msgctxt "@info:status"
-msgid "No matches"
-msgstr "Žiadne zhody"
 
 #~ msgctxt "@item:inmenu Reset icon to default"
 #~ msgid "Clear Icon"

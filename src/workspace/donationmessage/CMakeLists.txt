@@ -10,11 +10,18 @@ kcoreaddons_add_plugin(donationmessage
     INSTALL_NAMESPACE "kf6/kded"
 )
 
+qt_add_resources(donationmessage "donation_assets"
+    PREFIX "/chengyu/donationmessage"
+    FILES donation-qr.png
+)
+
 target_link_libraries(donationmessage
     KF6::ConfigCore
+    KF6::CoreAddons
     KF6::DBusAddons
     KF6::I18n
-    KF6::KIOGui
+    KF6::WindowSystem
+    Qt6::Widgets
     KF6::Notifications
 )
 
@@ -22,7 +29,7 @@ ecm_qt_declare_logging_category(donationmessage
     HEADER donationmessage_debug.h
     IDENTIFIER DONATION_MESSAGE
     CATEGORY_NAME org.kde.donationmessage
-    DESCRIPTION "KDED module showing yearly request to donate to KDE"
+    DESCRIPTION "KDED module showing yearly request to donate to Chengyu Desktop"
     EXPORT PLASMAWORKSPACE
 )
 

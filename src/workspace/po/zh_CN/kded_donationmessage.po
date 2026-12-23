@@ -18,23 +18,19 @@ msgstr ""
 "pot\n"
 "X-Crowdin-File-ID: 55758\n"
 
-#: donationmessage.cpp:80
+#: donationmessage.cpp:86
 #, kde-format
 msgctxt "@title of a system notification"
-msgid "Donate to KDE"
-msgstr "捐款给 KDE"
+msgid "Donate to Chengyu Desktop"
+msgstr "向澄屿桌面捐款"
 
-#: donationmessage.cpp:82
+#: donationmessage.cpp:88
 #, kde-format
 msgctxt "@info body text of a system notification"
-msgid ""
-"KDE needs your help! Donations fund development and infrastructure important "
-"for KDE's continued existence."
-msgstr ""
-"KDE 需要您的帮助！捐款将被用于维持 KDE 的开发经费和基础设施，这对 KDE 的存续"
-"非常重要。"
+msgid "Support development of Chengyu Desktop with a WeChat Pay donation."
+msgstr "您可以通过微信支付捐款，支持澄屿桌面的开发。"
 
-#: donationmessage.cpp:84
+#: donationmessage.cpp:90
 #, kde-format
 msgctxt ""
 "@action:button Make a donation now; translate this in as short a form as "
@@ -42,10 +38,22 @@ msgctxt ""
 msgid "Donate…"
 msgstr "捐款…"
 
-#: donationmessage.cpp:85
+#: donationmessage.cpp:91
 #, kde-format
 msgctxt ""
 "@action:button don't donate this year; translate this in as short a form as "
 "possible"
 msgid "No Thanks"
 msgstr "不用了，谢谢"
+
+#: donationmessage.cpp:129
+#, kde-format
+msgctxt "@title:window"
+msgid "Donate to Chengyu Desktop"
+msgstr "向澄屿桌面捐款"
+
+#: donationmessage.cpp:132
+#, kde-format
+msgctxt "@info"
+msgid "Scan this QR code with WeChat Pay to make a donation."
+msgstr "请使用微信支付扫描此二维码捐款。"

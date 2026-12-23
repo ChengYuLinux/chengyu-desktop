@@ -731,15 +731,15 @@ void ShellCorona::sanitizeScreenLayout(const QString &configFileName)
         KConfigGroup contCg(&cg, idStr);
         int lastScreen = contCg.readEntry(QStringLiteral("lastScreen"), -1);
 
-        if (panelLocations.contains(Plasma::Types::Location(contCg.readEntry(QStringLiteral("location"), 0)))) {
-            auto applets = contCg.group(QStringLiteral("Applets"));
-            for (const auto &id : applets.groupList()) {
-                auto applet = applets.group(id);
-                if (applet.readEntry("plugin", QString()) == u"org.kde.plasma.kickerdash") {
-                    applet.writeEntry("plugin", QStringLiteral("org.kde.plasma.kicker"));
-                    applet.group(QStringLiteral("Configuration")).group(QStringLiteral("General")).writeEntry("chengyuDashboard", true);
-                }
+        auto applets = contCg.group(QStringLiteral("Applets"));
+        for (const auto &id : applets.groupList()) {
+            auto applet = applets.group(id);
+            if (applet.readEntry("plugin", QString()) == u"org.kde.plasma.kickerdash") {
+                applet.writeEntry("plugin", QStringLiteral("org.kde.plasma.kicker"));
             }
+        }
+
+        if (panelLocations.contains(Plasma::Types::Location(contCg.readEntry(QStringLiteral("location"), 0)))) {
             if (lastScreen >= 0) {
                 panelContainments.append(idStr);
             }
@@ -3331,6 +3331,18 @@ void ShellCorona::activateLauncherMenu(const QString &screenName)
 
         return key(conta) < key(contb);
     });
+
+    if (Chengyu::isSession()) {
+        for (auto *cont : std::as_const(conts)) {
+            const auto applets = cont->applets();
+            for (auto *applet : applets) {
+                if (applet->pluginMetaData().pluginId() == u"org.kde.plasma.kicker") {
+                    Q_EMIT applet->activated();
+                    return;
+                }
+            }
+        }
+    }
 
     for (auto *cont : std::as_const(conts)) {
         const auto applets = cont->applets();

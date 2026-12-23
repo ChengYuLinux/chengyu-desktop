@@ -60,6 +60,12 @@ SessionManagementScreen {
 
         PlasmaExtras.PasswordField {
             id: passwordBox
+            ChengyuControlSurface {
+                control: passwordBox
+                controlBackground: passwordBox.background
+                hovered: passwordBox.hovered
+                branded: root.chengyuTheme
+            }
             font.pointSize: Kirigami.Theme.defaultFont.pointSize + 1
             Layout.fillWidth: true
             text: PasswordSync.password
@@ -112,6 +118,13 @@ SessionManagementScreen {
 
         PlasmaComponents3.Button {
             id: loginButton
+            ChengyuControlSurface {
+                control: loginButton
+                controlBackground: loginButton.background
+                hovered: loginButton.hovered
+                branded: root.chengyuTheme
+                pressed: loginButton.down
+            }
             Accessible.name: i18ndc("plasma_shell_org.kde.plasma.desktop", "@action:button accessible only", "Unlock")
             Layout.preferredHeight: passwordBox.implicitHeight
             Layout.preferredWidth: loginButton.Layout.preferredHeight

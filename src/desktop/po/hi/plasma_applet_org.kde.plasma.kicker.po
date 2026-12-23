@@ -68,41 +68,6 @@ msgctxt "@item:inmenu Reset icon to default"
 msgid "Reset to default icon"
 msgstr ""
 
-#: ConfigGeneral.qml:161
-#, fuzzy, kde-format
-#| msgid "Show applications as:"
-msgctxt "@label:listbox"
-msgid "Show applications as:"
-msgstr "अनुप्रयोगों को एसे प्रदर्शित करें:"
-
-#: ConfigGeneral.qml:163
-#, fuzzy, kde-format
-#| msgid "Name only"
-msgctxt "@item:inlistbox"
-msgid "Name only"
-msgstr "केवल नाम:"
-
-#: ConfigGeneral.qml:163
-#, fuzzy, kde-format
-#| msgid "Description only"
-msgctxt "@item:inlistbox"
-msgid "Description only"
-msgstr "केवल वर्णन"
-
-#: ConfigGeneral.qml:164
-#, fuzzy, kde-format
-#| msgid "Name (Description)"
-msgctxt "@item:inlistbox"
-msgid "Name (Description)"
-msgstr "नाम (वर्णन)"
-
-#: ConfigGeneral.qml:164
-#, fuzzy, kde-format
-#| msgid "Description (Name)"
-msgctxt "@item:inlistbox"
-msgid "Description (Name)"
-msgstr "वर्णन (नाम)"
-
 #: ConfigGeneral.qml:174
 #, fuzzy, kde-format
 #| msgid "Behavior:"
@@ -116,20 +81,6 @@ msgstr "बर्ताव:"
 msgctxt "@option:check"
 msgid "Sort applications alphabetically"
 msgstr "अनुप्रयोगों को वर्णानुक्रम में क्रमबद्ध करें"
-
-#: ConfigGeneral.qml:184
-#, fuzzy, kde-format
-#| msgid "Flatten sub-menus to a single level"
-msgctxt "@option:check"
-msgid "Flatten sub-menus to a single level"
-msgstr "उप-मेनू को एक स्तर पर समतल करें"
-
-#: ConfigGeneral.qml:192
-#, fuzzy, kde-format
-#| msgid "Show icons on the root level of the menu"
-msgctxt "@option:check"
-msgid "Show icons on the root level of the menu"
-msgstr "मेनू के मूल स्तर पर प्रतीक दिखाएं"
 
 #: ConfigGeneral.qml:198
 #, fuzzy, kde-format
@@ -225,13 +176,6 @@ msgctxt "@option:check"
 msgid "Expand search to bookmarks, files and emails"
 msgstr "खोज को पुस्तचिह्न, फ़ाइलों और ईमेल तक विस्तृत करें"
 
-#: ConfigGeneral.qml:255
-#, fuzzy, kde-format
-#| msgid "Align search results to bottom"
-msgctxt "@option:check"
-msgid "Align search results to bottom"
-msgstr "खोज परिणामों को नीचे से संरेखित करें"
-
 #: ConfigGeneral.qml:260
 #, kde-format
 msgctxt "@label prefix for a checkbox toggling Dark Mode"
@@ -259,13 +203,13 @@ msgctxt "@title:group for column with app and system action grids"
 msgid "Favorites"
 msgstr "पसंदीदा"
 
-#: DashboardRepresentation.qml:951 ItemListDelegate.qml:97
+#: DashboardRepresentation.qml:951
 #, kde-format
 msgctxt "Newly-installed app, badge, keep short"
 msgid "New!"
 msgstr ""
 
-#: DashboardRepresentation.qml:952 ItemListDelegate.qml:98
+#: DashboardRepresentation.qml:952
 #, kde-format
 msgctxt "@info:whatsthis Accessible description for badge"
 msgid "There is a newly-installed application in this category"
@@ -284,44 +228,12 @@ msgctxt "@label Accessible name for badge"
 msgid "Newly-installed application"
 msgstr "अक्सर उपयोग किए जाने वाले अनुप्रयोग "
 
-#: ItemListDelegate.qml:40
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening submenu"
-msgid "Open category"
-msgstr ""
-
-#: ItemListDelegate.qml:41
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening app or file"
-msgid "Launch"
-msgstr ""
-
-#: ItemListDelegate.qml:99
-#, fuzzy, kde-format
-#| msgid "Often used applications"
-msgctxt "@info:whatsthis Accessible description for badge"
-msgid "Newly-installed application"
-msgstr "अक्सर उपयोग किए जाने वाले अनुप्रयोग "
-
 #: main.qml:189
 #, fuzzy, kde-format
 #| msgid "Edit Applications…"
 msgctxt "@action:inmenu launches kmenuedit"
 msgid "Edit Applications…"
 msgstr "अनुप्रयोगों का सम्पादन करें…"
-
-#: MenuRepresentation.qml:198
-#, fuzzy, kde-format
-#| msgid "Favorites"
-msgctxt "@title:group accessible name for favorite group in sidebar"
-msgid "Favorites"
-msgstr "पसंदीदा"
-
-#: MenuRepresentation.qml:368
-#, kde-format
-msgctxt "@info:status"
-msgid "No matches"
-msgstr ""
 
 #~ msgctxt "@item:inmenu Reset icon to default"
 #~ msgid "Clear Icon"

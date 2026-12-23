@@ -19,23 +19,19 @@ msgstr ""
 "%100>=20) ? 1 : n%10==0 || (n%100>10 && n%100<20) ? 2 : 3);\n"
 "X-Generator: Poedit 3.8\n"
 
-#: donationmessage.cpp:80
+#: donationmessage.cpp:86
 #, kde-format
 msgctxt "@title of a system notification"
-msgid "Donate to KDE"
-msgstr "Paremkite KDE"
+msgid "Donate to Chengyu Desktop"
+msgstr "Paremkite Chengyu Desktop"
 
-#: donationmessage.cpp:82
+#: donationmessage.cpp:88
 #, kde-format
 msgctxt "@info body text of a system notification"
-msgid ""
-"KDE needs your help! Donations fund development and infrastructure important "
-"for KDE's continued existence."
-msgstr ""
-"KDE reikia jūsų pagalbos! Paaukojimai finansuoja plėtojimą ir ilgalaikiam "
-"KDE egzistavimui svarbią infrastruktūrą."
+msgid "Support development of Chengyu Desktop with a WeChat Pay donation."
+msgstr "Paremkite „Chengyu Desktop“ kūrimą paaukodami per „WeChat Pay“."
 
-#: donationmessage.cpp:84
+#: donationmessage.cpp:90
 #, kde-format
 msgctxt ""
 "@action:button Make a donation now; translate this in as short a form as "
@@ -43,10 +39,22 @@ msgctxt ""
 msgid "Donate…"
 msgstr "Paremti…"
 
-#: donationmessage.cpp:85
+#: donationmessage.cpp:91
 #, kde-format
 msgctxt ""
 "@action:button don't donate this year; translate this in as short a form as "
 "possible"
 msgid "No Thanks"
 msgstr "Ne, ačiū"
+
+#: donationmessage.cpp:129
+#, kde-format
+msgctxt "@title:window"
+msgid "Donate to Chengyu Desktop"
+msgstr "Paremkite Chengyu Desktop"
+
+#: donationmessage.cpp:132
+#, kde-format
+msgctxt "@info"
+msgid "Scan this QR code with WeChat Pay to make a donation."
+msgstr "Norėdami paaukoti, nuskaitykite šį QR kodą naudodami „WeChat Pay“."

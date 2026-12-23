@@ -18,23 +18,19 @@ msgstr ""
 "%100==4 ? 3 : 0);\n"
 "X-Generator: Poedit 3.8\n"
 
-#: donationmessage.cpp:80
+#: donationmessage.cpp:86
 #, kde-format
 msgctxt "@title of a system notification"
-msgid "Donate to KDE"
-msgstr "Donirajte KDE"
+msgid "Donate to Chengyu Desktop"
+msgstr "Donirajte Chengyu Desktop"
 
-#: donationmessage.cpp:82
+#: donationmessage.cpp:88
 #, kde-format
 msgctxt "@info body text of a system notification"
-msgid ""
-"KDE needs your help! Donations fund development and infrastructure important "
-"for KDE's continued existence."
-msgstr ""
-"KDE potrebuje vašo pomoč! Donacije financirajo razvoj in pomembno "
-"infrastrukturo za nadaljnji obstoj KDE."
+msgid "Support development of Chengyu Desktop with a WeChat Pay donation."
+msgstr "Podprite razvoj Chengyu Desktop z donacijo prek WeChat Pay."
 
-#: donationmessage.cpp:84
+#: donationmessage.cpp:90
 #, kde-format
 msgctxt ""
 "@action:button Make a donation now; translate this in as short a form as "
@@ -42,10 +38,22 @@ msgctxt ""
 msgid "Donate…"
 msgstr "Doniraj…"
 
-#: donationmessage.cpp:85
+#: donationmessage.cpp:91
 #, kde-format
 msgctxt ""
 "@action:button don't donate this year; translate this in as short a form as "
 "possible"
 msgid "No Thanks"
 msgstr "Ne hvala"
+
+#: donationmessage.cpp:129
+#, kde-format
+msgctxt "@title:window"
+msgid "Donate to Chengyu Desktop"
+msgstr "Donirajte Chengyu Desktop"
+
+#: donationmessage.cpp:132
+#, kde-format
+msgctxt "@info"
+msgid "Scan this QR code with WeChat Pay to make a donation."
+msgstr "Za donacijo skenirajte to kodo QR z aplikacijo WeChat Pay."

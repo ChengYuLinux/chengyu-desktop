@@ -7,16 +7,24 @@
 #include "donationmessage.h"
 #include "donationmessage_debug.h"
 
+#include <QCursor>
 #include <QDate>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QGuiApplication>
+#include <QLabel>
 #include <QLoggingCategory>
+#include <QPixmap>
+#include <QScreen>
 #include <QStandardPaths>
+#include <QVBoxLayout>
 
 #include <KConfigGroup>
-#include <KIO/OpenUrlJob>
 #include <KLocalizedString>
 #include <KNotification>
 #include <KPluginFactory>
 #include <KSharedConfig>
+#include <KWindowSystem>
 
 using namespace Qt::StringLiterals;
 
@@ -31,7 +39,6 @@ static const QString DONATION_GROUP_NAME = u"ShowDonationMessage"_s;
 static const QString LAST_DONATION_KEY_NAME = u"yearLastSuppressedOrDonated"_s;
 static const int SHOW_IN_MONTH = 12;
 static const int MIN_INSTALLED_DAYS_BEFORE_ASKING = 14;
-static const QUrl DONATION_URL = QUrl(u"https://kde.org/donate/?app=plasma-donation-request-notification"_s);
 
 DonationMessage::DonationMessage(QObject *parent, const QList<QVariant> &)
     : KDEDModule(parent)
@@ -74,46 +81,88 @@ DonationMessage::DonationMessage(QObject *parent, const QList<QVariant> &)
 
     qCDebug(DONATION_MESSAGE) << "Haven't suppressed the donation message or donated this year, and it's month" << SHOW_IN_MONTH << "; asking now!";
 
-    auto *notification = new KNotification(u"ShowDonationMessage"_s);
+    auto *notification = new KNotification(u"ShowDonationMessage"_s, KNotification::NotificationFlag::Persistent, this);
     notification->setComponentName(u"donationmessage"_s);
-    notification->setFlags(KNotification::NotificationFlag::Persistent);
-    notification->setTitle(i18nc("@title of a system notification", "Donate to KDE"));
+    notification->setTitle(i18nc("@title of a system notification", "Donate to Chengyu Desktop"));
     notification->setText(i18nc("@info body text of a system notification",
-                                "KDE needs your help! Donations fund development and infrastructure important for KDE's continued existence."));
+                                "Support development of Chengyu Desktop with a WeChat Pay donation."));
 
     const QString donateActionText = i18nc("@action:button Make a donation now; translate this in as short a form as possible", "Donate…");
     const QString dontShowAgainActionText = i18nc("@action:button don't donate this year; translate this in as short a form as possible", "No Thanks");
 
+    const auto showDonationDialog = [this, notification] {
+        donate(notification->xdgActivationToken());
+    };
     const KNotificationAction *defaultDonateAction = notification->addDefaultAction(donateActionText);
-    connect(defaultDonateAction, &KNotificationAction::activated, this, &DonationMessage::donate);
+    connect(defaultDonateAction, &KNotificationAction::activated, this, showDonationDialog);
 
     const KNotificationAction *donateAction = notification->addAction(donateActionText);
-    connect(donateAction, &KNotificationAction::activated, this, &DonationMessage::donate);
+    connect(donateAction, &KNotificationAction::activated, this, showDonationDialog);
 
     const KNotificationAction *dontShowAgainAction = notification->addAction(dontShowAgainActionText);
     connect(dontShowAgainAction, &KNotificationAction::activated, notification, &KNotification::close);
 
     // Everything you can do with the notification ends up here
-    connect(notification, &KNotification::closed, this, &DonationMessage::suppressForThisYear);
+    connect(notification, &KNotification::closed, this, [currentYear] {
+        suppressForYear(currentYear);
+    });
 
     notification->sendEvent();
 }
 
-void DonationMessage::donate()
-{
-    qCDebug(DONATION_MESSAGE) << "Woohoo, the user wants to make a donation!";
+DonationMessage::~DonationMessage() = default;
 
-    auto *job = new KIO::OpenUrlJob(DONATION_URL);
-    job->start();
+void DonationMessage::donate(const QString &activationToken)
+{
+    if (!m_donationDialog) {
+        auto *screen = QGuiApplication::screenAt(QCursor::pos());
+        if (!screen) {
+            screen = QGuiApplication::primaryScreen();
+        }
+        if (!screen) {
+            return;
+        }
+
+        m_donationDialog = std::make_unique<QDialog>();
+        auto *dialog = m_donationDialog.get();
+        dialog->setAttribute(Qt::WA_QuitOnClose, false);
+        dialog->setWindowTitle(i18nc("@title:window", "Donate to Chengyu Desktop"));
+
+        auto *layout = new QVBoxLayout(dialog);
+        auto *instructions = new QLabel(i18nc("@info", "Scan this QR code with WeChat Pay to make a donation."), dialog);
+        instructions->setTextFormat(Qt::PlainText);
+        instructions->setWordWrap(true);
+        layout->addWidget(instructions);
+
+        dialog->setScreen(screen);
+        const QSize bounds = (screen->availableGeometry().size() * 0.7).boundedTo(QSize(420, 560));
+        const qreal scale = screen->devicePixelRatio();
+        const QPixmap source(u":/chengyu/donationmessage/donation-qr.png"_s);
+        QPixmap image = source.scaled((bounds * scale).boundedTo(source.size()), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        image.setDevicePixelRatio(scale);
+
+        auto *qrCode = new QLabel(dialog);
+        qrCode->setPixmap(image);
+        qrCode->setAlignment(Qt::AlignCenter);
+        layout->addWidget(qrCode);
+
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+        connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+    }
+
+    KWindowSystem::setCurrentXdgActivationToken(activationToken);
+    m_donationDialog->show();
+    KWindowSystem::activateWindow(m_donationDialog->windowHandle());
 }
 
-void DonationMessage::suppressForThisYear()
+void DonationMessage::suppressForYear(int year)
 {
     qCDebug(DONATION_MESSAGE) << "Not showing a donation message again this year.";
 
     KSharedConfigPtr config = KSharedConfig::openStateConfig(STATE_FILE_NAME);
     KConfigGroup group(config, DONATION_GROUP_NAME);
-    group.writeEntry(LAST_DONATION_KEY_NAME, QDate::currentDate().year());
+    group.writeEntry(LAST_DONATION_KEY_NAME, year);
 }
 
 #include "donationmessage.moc"

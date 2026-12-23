@@ -62,41 +62,6 @@ msgctxt "@item:inmenu Reset icon to default"
 msgid "Reset to default icon"
 msgstr ""
 
-#: ConfigGeneral.qml:161
-#, fuzzy, kde-format
-#| msgid "Show applications as:"
-msgctxt "@label:listbox"
-msgid "Show applications as:"
-msgstr "അപ്ലിക്കേഷനുകൾ ഇതായി കാണിക്കുക:"
-
-#: ConfigGeneral.qml:163
-#, fuzzy, kde-format
-#| msgid "Name only"
-msgctxt "@item:inlistbox"
-msgid "Name only"
-msgstr "പേര് മാത്രം"
-
-#: ConfigGeneral.qml:163
-#, fuzzy, kde-format
-#| msgid "Description only"
-msgctxt "@item:inlistbox"
-msgid "Description only"
-msgstr "വിവരണം മാത്രം"
-
-#: ConfigGeneral.qml:164
-#, fuzzy, kde-format
-#| msgid "Name (Description)"
-msgctxt "@item:inlistbox"
-msgid "Name (Description)"
-msgstr "പേര് (വിവരണം)"
-
-#: ConfigGeneral.qml:164
-#, fuzzy, kde-format
-#| msgid "Description (Name)"
-msgctxt "@item:inlistbox"
-msgid "Description (Name)"
-msgstr "വിവരണം (പേര്)"
-
 #: ConfigGeneral.qml:174
 #, fuzzy, kde-format
 #| msgid "Behavior:"
@@ -110,19 +75,6 @@ msgstr "പെരുമാറ്റം:"
 msgctxt "@option:check"
 msgid "Sort applications alphabetically"
 msgstr "അപ്ലിക്കേഷനുകൾ അക്ഷരമാലാക്രമത്തിൽ അടുക്കുക"
-
-#: ConfigGeneral.qml:184
-#, fuzzy, kde-format
-#| msgid "Flatten sub-menus to a single level"
-msgctxt "@option:check"
-msgid "Flatten sub-menus to a single level"
-msgstr "ഒരൊറ്റ തലത്തിലേക്ക് ഉപമെനു പരത്തുക"
-
-#: ConfigGeneral.qml:192
-#, kde-format
-msgctxt "@option:check"
-msgid "Show icons on the root level of the menu"
-msgstr ""
 
 #: ConfigGeneral.qml:198
 #, fuzzy, kde-format
@@ -216,13 +168,6 @@ msgctxt "@option:check"
 msgid "Expand search to bookmarks, files and emails"
 msgstr "ബുക്ക്മാർക്കുകൾ, ഫയലുകൾ, ഇമെയിലുകൾ എന്നിവയിലേക്ക് തിരയൽ വിപുലീകരിക്കുക"
 
-#: ConfigGeneral.qml:255
-#, fuzzy, kde-format
-#| msgid "Align search results to bottom"
-msgctxt "@option:check"
-msgid "Align search results to bottom"
-msgstr "തിരയൽ ഫലങ്ങൾ താഴേക്ക് വിന്യസിക്കുക"
-
 #: ConfigGeneral.qml:260
 #, kde-format
 msgctxt "@label prefix for a checkbox toggling Dark Mode"
@@ -250,13 +195,13 @@ msgctxt "@title:group for column with app and system action grids"
 msgid "Favorites"
 msgstr "ഇഷ്ടപ്പെട്ടവ"
 
-#: DashboardRepresentation.qml:951 ItemListDelegate.qml:97
+#: DashboardRepresentation.qml:951
 #, kde-format
 msgctxt "Newly-installed app, badge, keep short"
 msgid "New!"
 msgstr ""
 
-#: DashboardRepresentation.qml:952 ItemListDelegate.qml:98
+#: DashboardRepresentation.qml:952
 #, kde-format
 msgctxt "@info:whatsthis Accessible description for badge"
 msgid "There is a newly-installed application in this category"
@@ -275,44 +220,12 @@ msgctxt "@label Accessible name for badge"
 msgid "Newly-installed application"
 msgstr "കൂടുതലായി ഉപയോഗിക്കുന്ന പ്രയോഗങ്ങൾ"
 
-#: ItemListDelegate.qml:40
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening submenu"
-msgid "Open category"
-msgstr ""
-
-#: ItemListDelegate.qml:41
-#, kde-format
-msgctxt "@action:inmenu accessible description for opening app or file"
-msgid "Launch"
-msgstr ""
-
-#: ItemListDelegate.qml:99
-#, fuzzy, kde-format
-#| msgid "Often used applications"
-msgctxt "@info:whatsthis Accessible description for badge"
-msgid "Newly-installed application"
-msgstr "കൂടുതലായി ഉപയോഗിക്കുന്ന പ്രയോഗങ്ങൾ"
-
 #: main.qml:189
 #, fuzzy, kde-format
 #| msgid "Edit Applications..."
 msgctxt "@action:inmenu launches kmenuedit"
 msgid "Edit Applications…"
 msgstr "പ്രയോഗങ്ങൾ തിരുത്തുക..."
-
-#: MenuRepresentation.qml:198
-#, fuzzy, kde-format
-#| msgid "Favorites"
-msgctxt "@title:group accessible name for favorite group in sidebar"
-msgid "Favorites"
-msgstr "ഇഷ്ടപ്പെട്ടവ"
-
-#: MenuRepresentation.qml:368
-#, kde-format
-msgctxt "@info:status"
-msgid "No matches"
-msgstr ""
 
 #~ msgid "Searching for '%1'"
 #~ msgstr "'%1' എന്നതിനായി തിരയുന്നു "

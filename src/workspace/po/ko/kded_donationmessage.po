@@ -17,23 +17,19 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 "X-Generator: Lokalize 25.08.1\n"
 
-#: donationmessage.cpp:80
+#: donationmessage.cpp:86
 #, kde-format
 msgctxt "@title of a system notification"
-msgid "Donate to KDE"
-msgstr "KDE에 기부하기"
+msgid "Donate to Chengyu Desktop"
+msgstr "Chengyu Desktop에 기부하기"
 
-#: donationmessage.cpp:82
+#: donationmessage.cpp:88
 #, kde-format
 msgctxt "@info body text of a system notification"
-msgid ""
-"KDE needs your help! Donations fund development and infrastructure important "
-"for KDE's continued existence."
-msgstr ""
-"KDE를 도와 주세요! 기부를 통해서 KDE가 지속될 수 있도록 개발과 인프라 유지에 "
-"재정적 도움을 줄 수 있습니다."
+msgid "Support development of Chengyu Desktop with a WeChat Pay donation."
+msgstr "WeChat Pay로 기부하여 Chengyu Desktop 개발을 지원해 주세요."
 
-#: donationmessage.cpp:84
+#: donationmessage.cpp:90
 #, kde-format
 msgctxt ""
 "@action:button Make a donation now; translate this in as short a form as "
@@ -41,10 +37,22 @@ msgctxt ""
 msgid "Donate…"
 msgstr "기부하기…"
 
-#: donationmessage.cpp:85
+#: donationmessage.cpp:91
 #, kde-format
 msgctxt ""
 "@action:button don't donate this year; translate this in as short a form as "
 "possible"
 msgid "No Thanks"
 msgstr "괜찮습니다"
+
+#: donationmessage.cpp:129
+#, kde-format
+msgctxt "@title:window"
+msgid "Donate to Chengyu Desktop"
+msgstr "Chengyu Desktop에 기부하기"
+
+#: donationmessage.cpp:132
+#, kde-format
+msgctxt "@info"
+msgid "Scan this QR code with WeChat Pay to make a donation."
+msgstr "기부하려면 WeChat Pay로 이 QR 코드를 스캔하세요."
