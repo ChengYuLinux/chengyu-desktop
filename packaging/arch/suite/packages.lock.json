@@ -1,7 +1,7 @@
 {
-  "desktop": "chengyu-desktop=1.2.8-1",
+  "desktop": "chengyu-desktop=2.0.0-1",
   "runtime_version": "6.8.3",
-  "runtime_pkgrel": 34,
+  "runtime_pkgrel": 35,
   "runtime": [
     {
       "name": "attica",
@@ -982,8 +982,8 @@
       "version": "26.08.3-1",
       "filename": "konsole-26.08.3-1-x86_64.pkg.tar.zst",
       "sha256": "4f6c37f725a0e6ae78f98799f9c633821b81db31c4a603127ff1243f38eca0c1",
-      "commit": "e3acaca717f5509400bf4003e4a180f1dc7353ae",
-      "pkgrel": 3
+      "commit": "df22f944a2a41b54829f258252cc011680c756c4",
+      "pkgrel": 4
     },
     "krdp": {
       "name": "krdp",
@@ -991,8 +991,8 @@
       "version": "6.8.3-1",
       "filename": "krdp-6.8.3-1-x86_64.pkg.tar.zst",
       "sha256": "237f8205e301323f74a6f67c37bb09fc7b3c9f709721700b41f13469afb66a39",
-      "commit": "ea010d825bbb610a46bacc0fef14b6c335f3bdb3",
-      "pkgrel": 2
+      "commit": "8f55502b911561ea760340efcfe8eed836c071d6",
+      "pkgrel": 3
     },
     "kup": {
       "name": "kup",
@@ -1000,8 +1000,8 @@
       "version": "6.8.3-1",
       "filename": "kup-6.8.3-1-x86_64.pkg.tar.zst",
       "sha256": "2ca56ed97aff78077d25afd3eef193fbdce3740348e95ab2a37e833ef9b3b29e",
-      "commit": "41d0bedceb6673e835bc112c92d7aa6e7c2a4f0a",
-      "pkgrel": 2
+      "commit": "8b81c537ac8e232ae59a4fb40afa85cfcc44082c",
+      "pkgrel": 3
     },
     "okular": {
       "name": "okular",
@@ -1009,8 +1009,8 @@
       "version": "26.08.3-1",
       "filename": "okular-26.08.3-1-x86_64.pkg.tar.zst",
       "sha256": "4946df8e37526784a516e5a2dab95229b0bde8950fb3003b7d33a37cc5621e10",
-      "commit": "0d07f7853d52eb191d14f1e8a9cfd7f53e85dfc9",
-      "pkgrel": 4,
+      "commit": "42577801f2db748d4f5906c06f2a38569280fe79",
+      "pkgrel": 5,
       "extra_depends": [
         "libpoppler.so=167-64"
       ]
@@ -1021,8 +1021,8 @@
       "version": "26.08.3-1",
       "filename": "partitionmanager-26.08.3-1-x86_64.pkg.tar.zst",
       "sha256": "b9c635070faaf87968ffe35fca13a0f869f528643bfc72b826cc93fdea5813a3",
-      "commit": "3134ac86a94ec4f0aa27162022392d36271f71f6",
-      "pkgrel": 2
+      "commit": "8101120926b719e23e6a39cb9fbb90b0acf16335",
+      "pkgrel": 3
     },
     "plasma-systemmonitor": {
       "name": "plasma-systemmonitor",
@@ -1030,8 +1030,8 @@
       "version": "6.8.3-1",
       "filename": "plasma-systemmonitor-6.8.3-1-x86_64.pkg.tar.zst",
       "sha256": "59ecab91b706951599e218212b88fccf43f10b2486771284fde9fa5f6d8ba7ba",
-      "commit": "a80ec08bc625818becfb9ec6802f22dace4f4cf3",
-      "pkgrel": 3
+      "commit": "98683c44cdd2a11fdb39e025b0da9762a590ce44",
+      "pkgrel": 5
     },
     "spectacle": {
       "name": "spectacle",
@@ -1039,8 +1039,8 @@
       "version": "1:6.8.3-1",
       "filename": "spectacle-1:6.8.3-1-x86_64.pkg.tar.zst",
       "sha256": "54b4a9f8c8708c05ff038e18c704356603aa569d630f98329235f052a0809d0c",
-      "commit": "00ec64c50419228fd0f75930f5ac2b1c2d03ebfd",
-      "pkgrel": 2
+      "commit": "94c7791cdb305ac50d97a710adc773512b1d0c14",
+      "pkgrel": 3
     }
   },
   "runtime_backports": {

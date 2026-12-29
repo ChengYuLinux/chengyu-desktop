@@ -102,25 +102,31 @@ sudo pacman -S --needed sddm &&
 
 ## 升级已有套件（保版最小升级）
 
-已启用 `[chengyu]` 仓库的用户执行完整系统升级。pacman 会在同一笔事务中升级桌面、运行库、已安装的套件元包以及其他可升级的包。
+已启用 `[chengyu]` 仓库的用户执行完整系统升级。pacman 会在同一笔事务中升级桌面、运行库、应用和已安装的套件元包。
 
 ```bash
 sudo pacman -Syu
 ```
 
-> [!IMPORTANT]
-> 请区分**全新安装**与**已有环境保版最小升级**：若下载目录中放入了全部 13 个包，直接执行 `sudo pacman -U ./chengyu-*.pkg.tar.zst` 会将本机较新的定制包（例如 `chengyu-plasma-systemmonitor 6.8.3-4`）降级为发行清单里的旧版（如 `6.8.3-3`）。手动升级已安装澄屿的环境时，请仅将本轮更新的包加入事务（2 包；若本机已安装旧版 `chengyu-suite`，则必须一并带上新版元包共 3 包），不要把未变更的旧版应用包传入 `pacman -U`，以保留本机较新或定制包。
+手动升级时，从 `v2.0.0` 发布页下载下列桌面、运行库和七个新版应用包及其 `.sig`，以及 `SHA256SUMS` 和 `SHA256SUMS.sig`。Dolphin、Gwenview 和可选的 Fcitx 5 XCB 附加包可保留现有版本。若某个应用已安装同版或更新版本，可从列表中去掉该应用包。若已安装 `chengyu-suite`，还需下载新版元包及其 `.sig`。元包精确依赖桌面和运行库版本，并允许套件应用使用满足最低版本要求的更新版本。
 
-手动保版最小升级时，在 `v1.2.8` 发布页下载桌面 `1.2.8-1`、运行库 `6.8.3-34`、对应的 `.sig`、`SHA256SUMS` 和 `SHA256SUMS.sig`。若本机已安装旧版 `chengyu-suite`，还必须同时下载 `chengyu-suite-1.2.8-1-any.pkg.tar.zst` 及其 `.sig`（共 3 包）；未安装 `chengyu-suite` 时仅需前述 2 包。元包精确依赖对应版本的桌面和运行库，并要求受管应用版本不低于锁定下限（如 `chengyu-plasma-systemmonitor>=6.8.3-3`），因此 2 包或 3 包事务均会保留本机较新的定制包。所有对应包需在同一笔事务中升级。基础 `SHA256SUMS` 的校验范围是发布包及源码记录，仓库元包使用独立签名校验。若系统尚未信任发行密钥，请先按[首次安装](#首次安装全新环境)中的步骤导入密钥。
+按下面的命令校验发布清单和软件包签名，再在同一笔事务中安装所选包。元包使用独立签名校验。若系统尚未信任发行密钥，请先按[首次安装](#首次安装全新环境)中的步骤导入密钥。
 
 ```bash
 (
   packages=(
-    ./chengyu-desktop-1.2.8-1-x86_64.pkg.tar.zst
-    ./chengyu-runtime-6.8.3-34-x86_64.pkg.tar.zst
+    ./chengyu-desktop-2.0.0-1-x86_64.pkg.tar.zst
+    ./chengyu-runtime-6.8.3-35-x86_64.pkg.tar.zst
+    ./chengyu-konsole-26.08.3-4-x86_64.pkg.tar.zst
+    ./chengyu-krdp-6.8.3-3-x86_64.pkg.tar.zst
+    ./chengyu-kup-6.8.3-3-x86_64.pkg.tar.zst
+    ./chengyu-okular-26.08.3-5-x86_64.pkg.tar.zst
+    ./chengyu-partitionmanager-26.08.3-3-x86_64.pkg.tar.zst
+    ./chengyu-plasma-systemmonitor-6.8.3-5-x86_64.pkg.tar.zst
+    ./chengyu-spectacle-6.8.3-3-x86_64.pkg.tar.zst
   )
   if pacman -Q chengyu-suite >/dev/null 2>&1; then
-    packages+=(./chengyu-suite-1.2.8-1-any.pkg.tar.zst)
+    packages+=(./chengyu-suite-2.0.0-1-any.pkg.tar.zst)
   fi
   sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
   sha256sum -c --ignore-missing SHA256SUMS || exit 1

@@ -1,10 +1,8 @@
 # 澄屿运行库与应用套件
 
-套件包含桌面、运行库和九个澄屿应用包。本版的 `chengyu-runtime 6.8.3-34` 依赖 `chengyu-desktop 1.2.8-1`。运行库使用锁定版本的 Arch 签名包以及[从源码构建的 KDE 回移组件](runtime-overlays.md)。本版更新了登录界面、锁屏和应用启动器。九个应用包沿用上一发行版的版本。各包沿用二进制、插件和桌面文件的系统路径，供现有应用调用。
+套件包含桌面、运行库和九个澄屿应用包。`chengyu-runtime 6.8.3-35` 精确依赖 `chengyu-desktop=2.0.0-1`。本版更新 Konsole、KRdp、Kup、Okular、KDE Partition Manager、Plasma System Monitor 和 Spectacle 的包发行号，Dolphin 和 Gwenview 沿用上一版。运行库使用锁定版本的 Arch 签名包以及[从源码构建的 KDE 回移组件](runtime-overlays.md)。各包沿用二进制、插件和桌面文件的系统路径，供现有应用调用。
 
 pacman 在同一次事务中用等价的包版本替换被套件接管的发行版包。套件仍使用系统提供的 Qt、图形驱动、音频服务和其他通用依赖。后续更新运行库时，需要更新锁定清单、重新生成包并复验桌面会话。完整构建来源记录在 `/usr/share/chengyu/suite/`。
-
-已安装澄屿套件的用户可通过 `[chengyu]` 仓库执行完整系统升级。手动升级时，应在同一笔事务中升级桌面、运行库和已安装的 `chengyu-suite` 元包。
 
 ## 首次安装和验证
 
@@ -46,7 +44,7 @@ pacman 在同一次事务中用等价的包版本替换被套件接管的发行�
 
 ## 升级已有套件
 
-已启用 `[chengyu]` 仓库的用户执行 `sudo pacman -Syu`。手动升级请区分全新安装与保版最小升级：若直接传入全部 `./chengyu-*.pkg.tar.zst`，pacman 会将本机较新或定制包（如 `chengyu-plasma-systemmonitor 6.8.3-4`）降级为套件锁定版；保版最小升级时仅按[安装指南](../../../docs/install.md#升级已有套件保版最小升级)验证并成对传入本轮变更包（`chengyu-desktop 1.2.8-1`、`chengyu-runtime 6.8.3-34`），若已安装 `chengyu-suite` 必须将经过独立签名验证的 `chengyu-suite-1.2.8-1-any.pkg.tar.zst` 加入同一笔事务。
+已启用 `[chengyu]` 仓库的用户执行 `sudo pacman -Syu`。手动升级请按[安装指南](../../../docs/install.md#升级已有套件保版最小升级)验证软件包，在同一笔事务中升级桌面、运行库和本版更新的应用。若已安装 `chengyu-suite`，将验证签名后的 `chengyu-suite-2.0.0-1-any.pkg.tar.zst` 加入同一笔事务。
 
 ## 重新打包
 
