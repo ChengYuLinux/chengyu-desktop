@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "../../../common/glass/material.h"
 #include "../../../common/settings/panelappearance.h"
 #include "../../../common/settings/shellpreview.h"
 
@@ -20,17 +21,35 @@ class ChengyuPanels : public KQuickConfigModule
     Q_PROPERTY(QVariantMap appearance READ appearance NOTIFY appearanceChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(bool available READ available NOTIFY appearanceChanged)
+    Q_PROPERTY(bool glassMaterialActive READ glassMaterialActive NOTIFY glassMaterialActiveChanged)
+    Q_PROPERTY(bool solidTheme READ solidTheme NOTIFY glassMaterialActiveChanged)
 
 public:
     ChengyuPanels(QObject *parent, const KPluginMetaData &metadata)
         : KQuickConfigModule(parent, metadata)
     {
         setButtons(Apply | Default);
+        const auto watcher = KConfigWatcher::create(KSharedConfig::openConfig(u"plasmarc"_s));
+        connect(watcher.get(), &KConfigWatcher::configChanged, this, [this, watcher](const KConfigGroup &group) {
+            if (group.name() == u"Theme") {
+                if (!glassMaterialActive() && m_picker) {
+                    m_picker->reject();
+                }
+                Q_EMIT glassMaterialActiveChanged();
+                updateState();
+            }
+        });
     }
 
     QVariantMap appearance() const { return m_draft; }
     QString error() const { return m_error; }
     bool available() const { return !m_saved.isEmpty(); }
+    bool glassMaterialActive() const { return Chengyu::isCompatibleGlassTheme(Chengyu::plasmaTheme()); }
+    bool solidTheme() const
+    {
+        const auto theme = Chengyu::plasmaTheme();
+        return theme == u"chengyu-light" || theme == u"chengyu-dark";
+    }
 
     Q_INVOKABLE void change(const QString &role, const QString &key, int value)
     {
@@ -56,7 +75,7 @@ public:
 
     Q_INVOKABLE void chooseColor(const QString &key, const QString &title, const QColor &initial)
     {
-        if (!available() || m_picker) {
+        if (!available() || !glassMaterialActive() || m_picker) {
             return;
         }
         auto *picker = new QColorDialog(initial, QApplication::activeWindow());
@@ -113,7 +132,7 @@ public Q_SLOTS:
     void defaults() override
     {
         if (available()) {
-            setDraft(Chengyu::normalizedPanelAppearances());
+            setDraft(defaultAppearance());
         }
     }
 
@@ -136,6 +155,7 @@ public Q_SLOTS:
 Q_SIGNALS:
     void appearanceChanged();
     void errorChanged();
+    void glassMaterialActiveChanged();
 
 private:
     QString localized(const char *english, const char *chinese) const
@@ -187,10 +207,31 @@ private:
         }
     }
 
+    QVariantMap defaultAppearance() const
+    {
+        auto defaults = Chengyu::normalizedPanelAppearances();
+        if (glassMaterialActive()) {
+            return defaults;
+        }
+        defaults[u"glass"_s] = m_draft.value(u"glass"_s);
+        for (const auto *role : {u"topBar", u"dock"}) {
+            const QString name = QString::fromUtf16(role);
+            auto panel = defaults.value(name).toMap();
+            const auto current = m_draft.value(name).toMap();
+            panel[u"inheritGlass"_s] = current.value(u"inheritGlass"_s);
+            for (const auto *key : Chengyu::materialKeys) {
+                const QString setting = QString::fromUtf16(key);
+                panel[setting] = current.value(setting);
+            }
+            defaults[name] = panel;
+        }
+        return defaults;
+    }
+
     void updateState()
     {
         setNeedsSave(m_draft != m_saved);
-        setRepresentsDefaults(m_draft == Chengyu::normalizedPanelAppearances());
+        setRepresentsDefaults(m_draft == defaultAppearance());
         Q_EMIT appearanceChanged();
     }
 

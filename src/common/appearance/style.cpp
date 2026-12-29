@@ -429,9 +429,24 @@ public:
 
     void drawControl(ControlElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const override
     {
-        if (element == CE_MenuItem && builtinMaterial() && glassActive()) {
+        if (element == CE_MenuItem && usesGlassPopupProfile()) {
             if (const auto *menu = qstyleoption_cast<const QStyleOptionMenuItem *>(option)) {
-                Chengyu::drawGlassMenuItem(baseStyle(), *menu, painter, widget);
+                Chengyu::drawGlassMenuItem(baseStyle(), *menu, painter, widget, popupSurface(option, false));
+                return;
+            }
+        }
+        if (element == CE_ItemViewItem && usesGlassPopupProfile() && (isPopupContentSurface(widget) || isItemViewPopupWindow(widget))) {
+            const auto *item = qstyleoption_cast<const QStyleOptionViewItem *>(option);
+            const auto profile = Chengyu::liveGlassProfile();
+            const auto surface = popupSurface(option, false);
+            if (item && !item->state.testFlag(State_Selected) && !profile.isEmpty() && surface.alpha() == 255
+                && profile.value(QStringLiteral("automaticContrast"), 1).toBool()) {
+                auto label = *item;
+                for (const auto group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+                    const auto preferred = item->palette.color(group, QPalette::Text);
+                    label.palette.setColor(group, QPalette::Text, Chengyu::contrastingForeground(preferred, surface));
+                }
+                QProxyStyle::drawControl(element, &label, painter, widget);
                 return;
             }
         }
@@ -664,6 +679,7 @@ public:
                     label.rect = visualRect(button->direction, bounds, bounds.adjusted(0, 0, -menuWidth, 0));
                     painter->save();
                     painter->setClipRect(label.rect, Qt::IntersectClip);
+                    drawTerminalToolButtonTextEdge(label, painter, widget);
                     QProxyStyle::drawControl(CE_ToolButtonLabel, &label, painter, widget);
                     painter->restore();
 
@@ -674,6 +690,7 @@ public:
                 } else if (button->features.testFlag(QStyleOptionToolButton::MenuButtonPopup)) {
                     auto label = *button;
                     label.rect = subControlRect(CC_ToolButton, button, SC_ToolButton, widget);
+                    drawTerminalToolButtonTextEdge(label, painter, widget);
                     QProxyStyle::drawControl(CE_ToolButtonLabel, &label, painter, widget);
 
                     auto arrow = *button;
@@ -692,6 +709,7 @@ public:
                     if (delayed) {
                         foreground.features.setFlag(QStyleOptionToolButton::HasMenu, false);
                     }
+                    drawTerminalToolButtonTextEdge(foreground, painter, widget);
                     QProxyStyle::drawComplexControl(control, &foreground, painter, widget);
                 }
                 return;
@@ -1023,6 +1041,34 @@ private:
         return m_application == Application::Terminal && Chengyu::isSession() && widget;
     }
 
+    void drawTerminalToolButtonTextEdge(const QStyleOptionToolButton &button, QPainter *painter, const QWidget *widget) const
+    {
+        if (!isTerminalControl(widget) || !button.state.testFlag(State_Enabled) || button.text.isEmpty()
+            || button.toolButtonStyle == Qt::ToolButtonIconOnly || button.features.testFlag(QStyleOptionToolButton::Arrow)) {
+            return;
+        }
+        const auto profile = Chengyu::liveGlassProfile();
+        if (profile.isEmpty() || !profile.value(QStringLiteral("automaticContrast"), 1).toBool() || windowTint().alpha() == 255) {
+            return;
+        }
+        auto edge = button;
+        if (!button.icon.isNull() && !button.iconSize.isEmpty()) {
+            QPixmap transparentIcon(button.iconSize);
+            transparentIcon.fill(Qt::transparent);
+            edge.icon = QIcon(transparentIcon);
+        }
+        const auto ink = button.palette.color(QPalette::ButtonText);
+        QColor outline = ink.lightnessF() > 0.55 ? Qt::black : Qt::white;
+        outline.setAlphaF(0.85);
+        for (const auto role : {QPalette::ButtonText, QPalette::WindowText, QPalette::Text}) {
+            edge.palette.setColor(role, outline);
+        }
+        for (const QPoint offset : {QPoint(-1, 0), QPoint(1, 0), QPoint(0, -1), QPoint(0, 1)}) {
+            edge.rect = button.rect.translated(offset);
+            QProxyStyle::drawControl(CE_ToolButtonLabel, &edge, painter, widget);
+        }
+    }
+
     bool isSearchBar(const QWidget *widget) const
     {
         return isTerminalControl(widget) && widget->inherits("Konsole::IncrementalSearchBar");
@@ -1114,12 +1160,18 @@ private:
         return Chengyu::isSession() && Chengyu::isPanelTheme(m_plasmaTheme);
     }
 
+    bool usesGlassPopupProfile() const
+    {
+        return builtinMaterial() && Chengyu::isGlass(m_plasmaTheme)
+            && (m_application != Application::Suite || !qApp->property("_chengyuPreservePalette").toBool());
+    }
+
     QColor popupSurface(const QStyleOption *option, bool tooltip) const
     {
         if (!builtinMaterial()) {
             return Chengyu::popupTint(surface(option));
         }
-        return glassActive() ? Chengyu::glassPopupWidgetTint(m_blurAvailable)
+        return usesGlassPopupProfile() ? Chengyu::glassPopupWidgetTint(m_blurAvailable)
             : Chengyu::solidPopupColor(option->palette, tooltip ? QPalette::ToolTipBase : QPalette::Window);
     }
 

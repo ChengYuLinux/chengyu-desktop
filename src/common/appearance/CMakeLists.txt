@@ -41,6 +41,10 @@ if(BUILD_TESTING)
     add_test(NAME chengyu-sidebar COMMAND chengyu-sidebar-test "$<TARGET_FILE:chengyuappearance>")
 
     find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(chengyu-appearance-profile-test autotests/appearanceprofile.cpp)
+    target_link_libraries(chengyu-appearance-profile-test PRIVATE Qt6::Gui Qt6::Test KF6::ConfigCore chengyu_blur_availability)
+    add_test(NAME chengyu-appearance-profile COMMAND dbus-run-session $<TARGET_FILE:chengyu-appearance-profile-test>)
+
     add_executable(chengyu-popup-overlap-test autotests/popupoverlap.cpp)
     target_link_libraries(chengyu-popup-overlap-test PRIVATE Qt6::Widgets Qt6::Test)
     add_dependencies(chengyu-popup-overlap-test chengyuappearance)

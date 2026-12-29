@@ -62,6 +62,7 @@ class ShellCorona : public Plasma::Corona, QDBusContext
     Q_PROPERTY(bool managingPanelWidgets READ managingPanelWidgets NOTIFY managedPanelChanged)
     Q_PROPERTY(int managedPanelRevision READ managedPanelRevision NOTIFY managedPanelChanged)
     Q_PROPERTY(QVariantMap chengyuGlassProfile READ chengyuGlassProfile NOTIFY chengyuGlassProfileChanged)
+    Q_PROPERTY(QVariantMap chengyuSolidPalette READ chengyuSolidPalette NOTIFY chengyuGlassProfileChanged)
     Q_CLASSINFO("D-Bus Interface", "org.kde.PlasmaShell")
 
 public:
@@ -80,11 +81,12 @@ public:
     Q_INVOKABLE QRect screenGeometry(uint id) const override;
     Q_INVOKABLE QRegion availableScreenRegion(uint id) const override;
     Q_INVOKABLE QRect availableScreenRect(uint id) const override;
+    Q_INVOKABLE QRect desktopWidgetScreenRect(uint id) const;
     QRect strictAvailableScreenRect(uint id) const;
 
     // plasmashellCorona's value
     QRegion _availableScreenRegion(uint id) const;
-    QRect _availableScreenRect(uint id) const;
+    QRect _availableScreenRect(uint id, bool includeDock = true) const;
 
     Q_INVOKABLE QStringList availableActivities() const;
 
@@ -168,6 +170,7 @@ public:
     Plasma::Containment *managedPanel(Chengyu::PanelRole role) const;
     QVariantMap managedPanelAppearance(Chengyu::PanelRole role) const;
     QVariantMap chengyuGlassProfile() const;
+    QVariantMap chengyuSolidPalette() const;
     DesktopView *desktopForScreen(QScreen *screen) const;
     void showManagedPanelWidgets(Plasma::Containment *panel);
     bool managingPanelWidgets() const;
@@ -292,6 +295,7 @@ private Q_SLOTS:
     void checkActivities();
     void cleanupOldPanelConfig();
     void reconcileManagedPanels();
+    void seedManagedLayout(bool seedTopBar, bool seedDock, bool seedDesktop);
     void setManagedPanel(Plasma::Containment *panel, Chengyu::PanelRole role);
     void currentActivityChanged(const QString &newActivity);
     void activityAdded(const QString &id);
@@ -342,6 +346,7 @@ private:
     QPointer<Plasma::Containment> m_topBar;
     QPointer<Plasma::Containment> m_dock;
     QList<Chengyu::PanelRole> m_pendingPanelRoles;
+    bool m_seedDesktopDefaults = false;
     ManagedPanelWidgets *m_panelWidgets = nullptr;
     int m_managedPanelRevision = 0;
     void updateManagedPanelAppearance(const QVariantMap &values, bool preview);

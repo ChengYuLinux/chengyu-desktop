@@ -21,7 +21,7 @@ class StrutManager : public QObject
 public:
     explicit StrutManager(ShellCorona *plasmashellCorona);
 
-    QRect availableScreenRect(int id) const;
+    QRect availableScreenRect(int id, bool includeDock = true) const;
     QRegion availableScreenRegion(int id) const;
 
 public Q_SLOTS:

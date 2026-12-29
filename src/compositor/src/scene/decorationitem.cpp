@@ -6,6 +6,7 @@
 */
 
 #include "scene/decorationitem.h"
+#include "decorations/glasscontrastinterface.h"
 #include "core/gpumanager.h"
 #include "decorations/decoratedwindow.h"
 #include "scene/atlas.h"
@@ -93,6 +94,12 @@ Atlas *DecorationRenderer::atlas(RenderDevice *device) const
     return it == m_atlas.end() ? nullptr : it->second.get();
 }
 
+Atlas *DecorationRenderer::contrastBackingAtlas(RenderDevice *device) const
+{
+    const auto it = m_backingAtlas.find(device);
+    return it == m_backingAtlas.end() ? nullptr : it->second.get();
+}
+
 bool DecorationRenderer::needsRepaint(RenderDevice *device) const
 {
     return !m_imageSizesNotDirty.contains(device) || !damage(device).isEmpty();
@@ -100,6 +107,14 @@ bool DecorationRenderer::needsRepaint(RenderDevice *device) const
 
 void DecorationRenderer::render(ItemRenderer *itemRenderer, const RegionF &region)
 {
+    auto *contrastDecoration = qobject_cast<GlassContrastDecoration *>(m_client->decoration());
+    if (contrastDecoration && !contrastDecoration->contrastForeground().isValid()) {
+        contrastDecoration = nullptr;
+    }
+    if (!contrastDecoration) {
+        m_backingAtlas.erase(itemRenderer->renderDevice());
+    }
+    const bool initializeBacking = contrastDecoration && !contrastBackingAtlas(itemRenderer->renderDevice());
     const RectF geometry = region.boundingRect();
 
     RectF decorationRects[4];
@@ -125,8 +140,19 @@ void DecorationRenderer::render(ItemRenderer *itemRenderer, const RegionF &regio
         }
         m_imageSizesNotDirty.insert(itemRenderer->renderDevice());
     }
+    if (contrastDecoration && (resized || initializeBacking)) {
+        const qreal dpr = effectiveDevicePixelRatio();
+        for (int i = 0; i < 4; ++i) {
+            const QSize size = decorationRects[i].scaled(dpr).rounded().size();
+            if (m_backingImages[i].size() != size || m_backingImages[i].devicePixelRatio() != dpr) {
+                m_backingImages[i] = QImage(size, QImage::Format_ARGB32_Premultiplied);
+                m_backingImages[i].setDevicePixelRatio(dpr);
+                m_backingImages[i].fill(Qt::transparent);
+            }
+        }
+    }
 
-    const auto renderPart = [this](QImage &image, const RectF &partRect, const RectF &damageRect) {
+    const auto renderPart = [this, contrastDecoration](QImage &image, const RectF &partRect, const RectF &damageRect, bool backing) {
         const RectF dirtyRect = partRect.intersected(damageRect);
         if (dirtyRect.isEmpty()) {
             return Rect();
@@ -153,7 +179,11 @@ void DecorationRenderer::render(ItemRenderer *itemRenderer, const RegionF &regio
         painter.fillRect(snappedDirtyRect, Qt::transparent);
         painter.restore();
 
-        m_client->decoration()->paint(&painter, snappedDirtyRect);
+        if (backing) {
+            contrastDecoration->paintContrastBacking(&painter, snappedDirtyRect);
+        } else {
+            m_client->decoration()->paint(&painter, snappedDirtyRect);
+        }
 
         return nativeDirtyRect
             .translated(-nativePartRect.topLeft())
@@ -162,16 +192,16 @@ void DecorationRenderer::render(ItemRenderer *itemRenderer, const RegionF &regio
 
     Rect repainted[4];
     for (int i = 0; i < 4; ++i) {
-        repainted[i] = renderPart(m_images[i], decorationRects[i], geometry);
+        repainted[i] = renderPart(m_images[i], decorationRects[i], geometry, false);
+        if (contrastDecoration) {
+            renderPart(m_backingImages[i], decorationRects[i], initializeBacking ? decorationRects[i] : geometry, true);
+        }
     }
 
     auto &atlas = m_atlas[itemRenderer->renderDevice()];
     if (!atlas) {
         atlas = itemRenderer->createAtlas({m_images[0], m_images[1], m_images[2], m_images[3]});
-        return;
-    }
-
-    if (resized) {
+    } else if (resized) {
         atlas->reset({m_images[0], m_images[1], m_images[2], m_images[3]});
     } else {
         for (int i = 0; i < 4; ++i) {
@@ -180,10 +210,28 @@ void DecorationRenderer::render(ItemRenderer *itemRenderer, const RegionF &regio
             }
         }
     }
+    if (contrastDecoration) {
+        auto &backing = m_backingAtlas[itemRenderer->renderDevice()];
+        if (!backing) {
+            backing = itemRenderer->createAtlas({m_backingImages[0], m_backingImages[1], m_backingImages[2], m_backingImages[3]});
+        } else if (resized) {
+            if (!backing->reset({m_backingImages[0], m_backingImages[1], m_backingImages[2], m_backingImages[3]})) {
+                backing.reset();
+            }
+        } else {
+            for (int i = 0; i < 4; ++i) {
+                if (!repainted[i].isEmpty() && !backing->update(i, m_backingImages[i], repainted[i])) {
+                    backing.reset();
+                    break;
+                }
+            }
+        }
+    }
 }
 
 void DecorationRenderer::releaseResources(RenderDevice *device)
 {
+    m_backingAtlas.erase(device);
     m_atlas.erase(device);
     m_damage.remove(device);
     m_imageSizesNotDirty.erase(device);
@@ -281,6 +329,17 @@ void DecorationItem::handleDecorationGeometryChanged()
 Atlas *DecorationItem::atlas(RenderDevice *device) const
 {
     return m_renderer ? m_renderer->atlas(device) : nullptr;
+}
+
+Atlas *DecorationItem::contrastBackingAtlas(RenderDevice *device) const
+{
+    return m_renderer ? m_renderer->contrastBackingAtlas(device) : nullptr;
+}
+
+QColor DecorationItem::contrastForeground() const
+{
+    const auto *decoration = qobject_cast<GlassContrastDecoration *>(m_decoration.data());
+    return decoration ? decoration->contrastForeground() : QColor();
 }
 
 Window *DecorationItem::window() const

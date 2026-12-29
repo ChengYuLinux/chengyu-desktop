@@ -123,7 +123,7 @@ public:
     {
         if (element == CE_MenuItem && Chengyu::isGlass(Chengyu::plasmaTheme())) {
             if (const auto *menu = qstyleoption_cast<const QStyleOptionMenuItem *>(option)) {
-                Chengyu::drawGlassMenuItem(baseStyle(), *menu, painter, widget, true);
+                Chengyu::drawGlassMenuItem(baseStyle(), *menu, painter, widget, Chengyu::glassPopupWidgetTint(), true);
                 return;
             }
         }

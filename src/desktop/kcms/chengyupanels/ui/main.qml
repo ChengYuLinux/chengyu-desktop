@@ -13,9 +13,10 @@ KCM.SimpleKCM {
     readonly property bool chinese: Qt.locale().name.startsWith("zh")
     readonly property bool shared: tabs.currentIndex === 0
     readonly property bool dock: tabs.currentIndex === 2
+    readonly property bool solidTopBar: !shared && !dock && kcm.solidTheme
     readonly property string role: shared ? "glass" : dock ? "dock" : "topBar"
     readonly property var values: kcm.appearance[role] ?? ({})
-    readonly property bool showMaterial: shared || values.inheritGlass === 0
+    readonly property bool showMaterial: kcm.glassMaterialActive && (shared || values.inheritGlass === 0)
     readonly property bool materialVisible: shared || values.shape !== 2
 
     function change(key, value) {
@@ -48,15 +49,23 @@ KCM.SimpleKCM {
         Controls.Label {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
-            text: page.shared
-                ? page.label("Colors preview live. Confirm in the picker to keep the color in the preview. Select Apply to save all changes.",
-                             "调色时实时预览，点击取色器中的“确定”保留预览颜色。点击“应用”保存所有修改。")
-                : page.label("Changes are previewed on the desktop. Select Apply to save them.",
-                             "调整会立即在桌面预览。点击应用后保存。")
+            text: {
+                if (!page.shared) {
+                    return page.label("Changes are previewed on the desktop. Select Apply to save them.",
+                                      "调整会立即在桌面预览。点击应用后保存。");
+                }
+                if (!kcm.glassMaterialActive) {
+                    return page.label("Switch to a glass theme to preview or change your saved glass material.",
+                                      "切换到玻璃主题即可预览或调整已保存的玻璃材质。");
+                }
+                return page.label("Colors preview live. Confirm in the picker to keep the color in the preview. Select Apply to save all changes.",
+                                  "调色时实时预览，点击取色器中的“确定”保留预览颜色。点击“应用”保存所有修改。");
+            }
         }
 
         Kirigami.FormLayout {
             Layout.fillWidth: true
+            visible: !page.shared || kcm.glassMaterialActive
             enabled: kcm.available
 
             GridLayout {
@@ -111,14 +120,20 @@ KCM.SimpleKCM {
             Choice {
                 setting: "shape"
                 visible: !page.shared
+                currentIndex: page.solidTopBar && page.values.shape === 2 ? 0 : (page.values.shape ?? 0)
                 Kirigami.FormData.label: page.label("Layout", "布局")
-                model: [page.dock ? page.label("Full-width taskbar", "全宽任务栏") : page.label("Edge to edge", "全宽"),
-                        page.label("Floating capsule", "浮动胶囊"),
-                        page.label("Fully transparent", "完全透明")]
+                model: {
+                    const layouts = [page.dock ? page.label("Full-width taskbar", "全宽任务栏") : page.label("Edge to edge", "全宽"),
+                                     page.label("Floating capsule", "浮动胶囊")];
+                    if (!page.solidTopBar) {
+                        layouts.push(page.label("Fully transparent", "完全透明"));
+                    }
+                    return layouts;
+                }
             }
 
             Controls.CheckBox {
-                visible: !page.shared && page.materialVisible
+                visible: !page.shared && kcm.glassMaterialActive && page.materialVisible
                 text: page.label("Use the shared glass material", "使用共用玻璃材质")
                 checked: page.values.inheritGlass === 1
                 onToggled: page.change("inheritGlass", checked ? 1 : 0)

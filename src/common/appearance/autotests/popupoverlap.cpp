@@ -252,6 +252,17 @@ int main(int argc, char **argv)
     config.write(("[Theme]\nname=" + theme + "\n").toUtf8());
     config.close();
 
+    const bool glass = theme.endsWith(QStringLiteral("glass"));
+    const QColor savedTint(theme.startsWith(QStringLiteral("chengyu-dark")) ? QStringLiteral("#263248") : QStringLiteral("#d4c3e8"));
+    QFile appearanceConfig(profile.filePath(QStringLiteral("chengyu-panelsrc")));
+    if (!appearanceConfig.open(QIODevice::WriteOnly)) {
+        return 1;
+    }
+    const auto swatch = savedTint.name().toUtf8();
+    appearanceConfig.write("[Appearance]\nPanels={\"glass\":{\"baseColor\":\"" + swatch
+        + "\",\"textColor\":\"" + swatch + "\",\"tint\":18,\"backing\":24,\"automaticContrast\":1}}\n");
+    appearanceConfig.close();
+
     const auto profilePath = profile.path().toUtf8();
     const auto prefixPath = prefix.toUtf8();
     qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -278,11 +289,8 @@ int main(int argc, char **argv)
     QApplication::setStyle(style);
     QApplication::processEvents();
 
-    const bool glass = theme.endsWith(QStringLiteral("glass"));
     const QColor window = app.palette().color(QPalette::Window);
-    const QColor expected = glass
-        ? (theme.startsWith(QStringLiteral("chengyu-dark")) ? QColor(25, 35, 49) : QColor(245, 247, 250))
-        : QColor(window.red(), window.green(), window.blue());
+    const QColor expected = glass ? savedTint : QColor(window.red(), window.green(), window.blue());
 
     QDialog page;
     auto *layout = new QVBoxLayout(&page);

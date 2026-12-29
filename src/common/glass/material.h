@@ -163,9 +163,8 @@ inline const ChromeMaterial &chromeMaterial()
 }
 
 // Composite a white reflection over a local fill, leaving the window backdrop untouched.
-inline qreal adjustedGlassOpacity(qreal fallback)
+inline qreal adjustedGlassOpacity(const QVariantMap &profile, qreal fallback)
 {
-    const auto profile = liveGlassProfile();
     if (profile.isEmpty()) {
         return fallback;
     }
@@ -176,6 +175,11 @@ inline qreal adjustedGlassOpacity(qreal fallback)
     const qreal minimum = profile.value(QStringLiteral("backing"), 48).toReal() / 100;
     const qreal alpha = minimum + (1 - minimum) * tint;
     return profile.value(QStringLiteral("material")).toInt() == 2 ? alpha + (1 - alpha) * 0.44 : alpha;
+}
+
+inline qreal adjustedGlassOpacity(qreal fallback)
+{
+    return adjustedGlassOpacity(liveGlassProfile(), fallback);
 }
 
 inline qreal glassSheenStrength()

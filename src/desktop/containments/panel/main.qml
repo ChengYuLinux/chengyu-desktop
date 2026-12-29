@@ -293,7 +293,7 @@ ContainmentItem {
                     radius: Math.min(6, height / 2)
                     // These applets can retain the native light or dark palette
                     // when the rest of a transparent panel adapts to its wallpaper.
-                    visible: root.appearance.role === "topBar"
+                    visible: root.appearance.role === "topBar" && root.appearance.backing !== undefined
                         && (root.appearance.shape === 2 || (root.appearance.material !== 3 && root.appearance.tint < 54))
                         && (container.applet?.Plasmoid?.pluginName === "org.kde.plasma.digitalclock"
                             || container.applet?.Plasmoid?.pluginName === "org.kde.plasma.appmenu")
@@ -302,14 +302,15 @@ ContainmentItem {
                     readonly property color ink: root.appearance.textColor ?? "transparent"
                     readonly property bool darkInk: root.appearance.textColor ? ink.hslLightness < 0.55 : lightTheme
                     readonly property color base: root.appearance.baseColor ?? (darkInk ? "#f4f8fb" : "#08131e")
-                    color: Qt.alpha(base, (root.appearance.backing ?? 48) / 100)
+                    color: Qt.alpha(base, (root.appearance.backing ?? 0) / 100)
                 }
 
                 Binding {
                     target: container.applet?.Kirigami.Theme ?? null
                     property: "textColor"
                     when: !!container.applet && !!root.appearance.textColor
-                    value: root.appearance.textColor ?? "transparent"
+                    value: root.appearance.automaticContrast === 1 ? root.Kirigami.Theme.textColor
+                        : root.appearance.textColor ?? "transparent"
                     restoreMode: Binding.RestoreBindingOrValue
                 }
 

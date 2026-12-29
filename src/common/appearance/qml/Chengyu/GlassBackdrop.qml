@@ -11,18 +11,11 @@ Rectangle {
     readonly property bool builtinMaterial: Material.isBuiltinTheme(themeName)
     property bool overWindowTint: true
     readonly property var profile: typeof chengyuGlassProfile === "undefined" ? ({}) : chengyuGlassProfile
-    readonly property color ink: profile.textColor ?? Kirigami.Theme.textColor
     readonly property color requestedTint: profile.baseColor ?? tint
-    readonly property color popupTint: {
-        // Standalone controls can precede publication of the session palette.
-        if (!profile.textColor) return requestedTint;
-        if (ink.hslLightness > 0.55 && requestedTint.hslLightness > 0.40) {
-            return "#15232e";
-        }
-        if (ink.hslLightness <= 0.55 && requestedTint.hslLightness < 0.60) {
-            return "#eff4f8";
-        }
-        return requestedTint;
+    readonly property color ink: {
+        const preferred = profile.textColor ?? Kirigami.Theme.textColor;
+        return profile.material !== undefined && !!(profile.automaticContrast ?? 1) && fillColor.a === 1
+            ? Material.contrastingForeground(preferred, fillColor) : preferred;
     }
     property color tint: themeName === "MacTahoe-Glass"
         ? Qt.alpha(baseTint.a > 0 ? baseTint : Kirigami.Theme.backgroundColor, 0.86)
@@ -32,7 +25,7 @@ Rectangle {
     radius: builtinMaterial && glass ? Math.min(profile.radius ?? Material.popupRadius, width / 2, height / 2) : Material.popupRadius
     // A stronger tint keeps page labels from competing with popup text.
     // Sampling the scene again can capture the popup or an incomplete frame.
-    readonly property color defaultFill: builtinMaterial && glass ? Qt.alpha(popupTint, 1)
+    readonly property color defaultFill: builtinMaterial && glass ? Qt.alpha(requestedTint, 1)
         : glass ? (overWindowTint ? Material.overlayTint(tint, baseTint) : tint)
                 : Qt.alpha(Kirigami.Theme.backgroundColor, 1)
     readonly property bool liquid: glass && !builtinMaterial && typeof chengyuLiquidMaterial !== "undefined" && chengyuLiquidMaterial

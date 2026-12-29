@@ -28,9 +28,9 @@ inline QVariantMap defaultPanelAppearance(bool dock)
             {u"border"_s, 1},
             {u"shadow"_s, 1},
             {u"inheritGlass"_s, 1},
-            {u"radius"_s, dock ? 24 : 14},
-            {u"gap"_s, 8},
-            {u"visibility"_s, dock ? 2 : 0},
+            {u"radius"_s, dock ? 33 : 14},
+            {u"gap"_s, dock ? 9 : 8},
+            {u"visibility"_s, dock ? 1 : 0},
             {u"zoom"_s, dock ? 119 : 100},
             {u"showTasks"_s, dock ? 1 : 0}};
 }
@@ -70,17 +70,30 @@ inline constexpr std::array materialKeys{u"material", u"tint", u"blur", u"refrac
 
 inline QVariantMap normalizedGlassAppearance(const QVariantMap &values)
 {
+    QVariantMap glass{
+        {u"material"_s, 0},
+        {u"tint"_s, 0},
+        {u"blur"_s, 1},
+        {u"refraction"_s, 52},
+        {u"highlight"_s, 51},
+        {u"border"_s, 0},
+        {u"shadow"_s, 1},
+    };
+    if (values.isEmpty()) {
+        glass.insert(u"baseColor"_s, u"#ffffff"_s);
+    }
     const auto panel = normalizedPanelAppearance(values, true);
-    QVariantMap glass;
     for (const auto *key : materialKeys) {
         const QString name(QString::fromUtf16(key));
-        glass.insert(name, panel.value(name));
+        if (values.contains(name)) {
+            glass.insert(name, panel.value(name));
+        }
     }
     bool ok = false;
     const int radius = values.value(u"radius"_s).toInt(&ok);
-    glass.insert(u"radius"_s, ok ? std::clamp(radius, 0, 32) : 16);
+    glass.insert(u"radius"_s, ok ? std::clamp(radius, 0, 32) : 4);
     const int backing = values.value(u"backing"_s).toInt(&ok);
-    glass.insert(u"backing"_s, ok ? std::clamp(backing, 0, 100) : 48);
+    glass.insert(u"backing"_s, ok ? std::clamp(backing, 0, 100) : 9);
     for (const auto *key : {u"baseColor", u"textColor", u"iconColor", u"disabledColor", u"shortcutColor", u"selectedColor"}) {
         const auto name = QString::fromUtf16(key);
         const auto value = values.value(name).toString();
@@ -106,7 +119,16 @@ inline QVariantMap resolvedPanelAppearance(const QVariantMap &values, bool dock)
 {
     auto panel = values.value(dock ? u"dock"_s : u"topBar"_s).toMap();
     const auto colors = values.value(u"glass"_s).toMap();
+    if (colors.isEmpty()) {
+        for (const auto *key : materialKeys) {
+            panel.remove(QString::fromUtf16(key));
+        }
+        panel.remove(u"inheritGlass"_s);
+        panel.insert(u"material"_s, 3);
+        return panel;
+    }
     panel.insert(u"backing"_s, colors.value(u"backing"_s));
+    panel.insert(u"automaticContrast"_s, colors.value(u"automaticContrast"_s));
     for (const auto *key : {u"baseColor", u"textColor", u"iconColor"}) {
         const auto name = QString::fromUtf16(key);
         if (colors.contains(name)) {
@@ -114,10 +136,9 @@ inline QVariantMap resolvedPanelAppearance(const QVariantMap &values, bool dock)
         }
     }
     if (panel.value(u"inheritGlass"_s).toBool()) {
-        const auto glass = values.value(u"glass"_s).toMap();
         for (const auto *key : materialKeys) {
             const QString name(QString::fromUtf16(key));
-            panel.insert(name, glass.value(name));
+            panel.insert(name, colors.value(name));
         }
     }
     return panel;

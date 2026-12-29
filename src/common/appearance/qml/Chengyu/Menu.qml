@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import org.kde.desktop as Desktop
+import org.kde.kirigami as Kirigami
 
 Desktop.Menu {
     id: control
@@ -21,5 +22,12 @@ Desktop.Menu {
         value: false
     }
 
-    background: GlassBackdrop {}
+    background: GlassBackdrop { id: backdrop }
+    Binding {
+        target: control.Kirigami.Theme
+        property: "textColor"
+        when: backdrop.glass && backdrop.builtinMaterial && backdrop.profile.material !== undefined
+        value: backdrop.ink
+        restoreMode: Binding.RestoreBindingOrValue
+    }
 }

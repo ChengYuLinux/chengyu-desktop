@@ -827,6 +827,11 @@ void ShellCorona::load()
 
     loadLayout(configFileName);
 
+#if USE_SCRIPTING
+    m_seedDesktopDefaults = Chengyu::isSession() && m_testModeLayout.isEmpty()
+        && config()->group(u"Chengyu"_s).readEntry("SeedDesktopDefaults", false);
+#endif
+
     checkActivities();
 
     cleanupOldPanelConfig();
@@ -870,6 +875,7 @@ void ShellCorona::load()
             addOutput(screen);
         }
     }
+    seedManagedLayout(false, false, true);
     connect(m_screenPool, &ScreenPool::screenOrderChanged, this, &ShellCorona::handleScreenOrderChanged, Qt::UniqueConnection);
     connect(m_screenPool, &ScreenPool::screenRemoved, this, &ShellCorona::handleScreenRemoved, Qt::UniqueConnection);
 
@@ -1231,30 +1237,49 @@ void ShellCorona::reconcileManagedPanels()
         }
     }
 
-#if USE_SCRIPTING
-    if (!m_topBar || !m_dock) {
-        QFile file(u":/chengyu/org.kde.plasma.desktop-layout.js"_s);
-        if (file.open(QIODevice::ReadOnly)) {
-            if (!m_topBar) {
-                m_pendingPanelRoles.append(PanelRole::TopBar);
-            }
-            if (!m_dock) {
-                m_pendingPanelRoles.append(PanelRole::Dock);
-            }
-            const QString options = QStringLiteral("var chengyuSeedTopBar = %1; var chengyuSeedDock = %2;\n")
-                                        .arg(m_topBar ? u"false"_s : u"true"_s, m_dock ? u"false"_s : u"true"_s);
-            WorkspaceScripting::ScriptEngine engine(this);
-            connect(&engine, &WorkspaceScripting::ScriptEngine::printError, this, [](const QString &error) {
-                qCWarning(PLASMASHELL) << error;
-            });
-            engine.evaluateScript(options + QString::fromUtf8(file.readAll()), file.fileName());
-            m_pendingPanelRoles.clear();
-        }
-    }
-#endif
+    seedManagedLayout(!m_topBar, !m_dock, false);
     ++m_managedPanelRevision;
     Q_EMIT managedPanelChanged();
     requestConfigSync();
+}
+
+void ShellCorona::seedManagedLayout(bool seedTopBar, bool seedDock, bool seedDesktop)
+{
+#if USE_SCRIPTING
+    seedDesktop = seedDesktop && m_seedDesktopDefaults && m_desktopViewForScreen.contains(0);
+    if (!seedTopBar && !seedDock && !seedDesktop) {
+        return;
+    }
+    QFile file(u":/chengyu/org.kde.plasma.desktop-layout.js"_s);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return;
+    }
+
+    if (seedTopBar) {
+        m_pendingPanelRoles.append(Chengyu::PanelRole::TopBar);
+    }
+    if (seedDock) {
+        m_pendingPanelRoles.append(Chengyu::PanelRole::Dock);
+    }
+    const auto jsBool = [](bool value) { return value ? u"true"_s : u"false"_s; };
+    const QString options = QStringLiteral("var chengyuSeedTopBar = %1; var chengyuSeedDock = %2; var chengyuSeedDesktop = %3;\n")
+                                .arg(jsBool(seedTopBar), jsBool(seedDock), jsBool(seedDesktop));
+    WorkspaceScripting::ScriptEngine engine(this);
+    connect(&engine, &WorkspaceScripting::ScriptEngine::printError, this, [](const QString &error) {
+        qCWarning(PLASMASHELL) << error;
+    });
+    const bool seeded = engine.evaluateScript(options + QString::fromUtf8(file.readAll()), file.fileName());
+    m_pendingPanelRoles.clear();
+    if (seeded && seedDesktop) {
+        m_seedDesktopDefaults = false;
+        config()->group(u"Chengyu"_s).deleteEntry("SeedDesktopDefaults");
+    }
+    requestConfigSync();
+#else
+    Q_UNUSED(seedTopBar)
+    Q_UNUSED(seedDock)
+    Q_UNUSED(seedDesktop)
+#endif
 }
 
 void ShellCorona::showManagedPanelWidgets(Plasma::Containment *panel)
@@ -1304,6 +1329,10 @@ QVariantMap ShellCorona::managedPanelPreview(uint containmentId) const
 void ShellCorona::loadDefaultLayout()
 {
 #if USE_SCRIPTING
+    m_seedDesktopDefaults = Chengyu::isSession() && m_testModeLayout.isEmpty();
+    if (m_seedDesktopDefaults) {
+        config()->group(u"Chengyu"_s).writeEntry("SeedDesktopDefaults", true);
+    }
     // pre-startup scripts
     QString script = m_lookAndFeelPackage.filePath("layouts", QString(shell() + u"-prelayout.js"));
     if (!script.isEmpty()) {
@@ -1476,7 +1505,12 @@ QRect ShellCorona::availableScreenRect(uint id) const
     return m_strutManager->availableScreenRect(id);
 }
 
-QRect ShellCorona::_availableScreenRect(uint id) const
+QRect ShellCorona::desktopWidgetScreenRect(uint id) const
+{
+    return m_strutManager->availableScreenRect(id, !Chengyu::isSession());
+}
+
+QRect ShellCorona::_availableScreenRect(uint id, bool includeDock) const
 {
     QScreen *screen = m_screenPool->screenForId(id);
     if (!screen) {
@@ -1503,6 +1537,9 @@ QRect ShellCorona::_availableScreenRect(uint id) const
     int topThickness, leftThickness, rightThickness, bottomThickness;
     topThickness = leftThickness = rightThickness = bottomThickness = 0;
     for (PanelView *v : m_panelViews) {
+        if (!includeDock && Chengyu::panelRole(v->containment()) == Chengyu::PanelRole::Dock) {
+            continue;
+        }
         if (v->isVisible() && v->screen() == screen && v->visibilityMode() != PanelView::AutoHide) {
             switch (v->location()) {
             case Plasma::Types::LeftEdge:
@@ -1680,6 +1717,7 @@ void ShellCorona::handleScreenOrderChanged(QList<QScreen *> screens)
     }
 
     m_screenReorderInProgress = false;
+    seedManagedLayout(false, false, true);
     Q_EMIT screenOrderChanged(screens);
 
     Q_ASSERT(m_desktopViewForScreen.count() == screens.count());
@@ -2269,9 +2307,7 @@ QString ShellCorona::chengyuThemePreview() const
 QVariantMap ShellCorona::managedPanelAppearance(Chengyu::PanelRole role) const
 {
     const auto values = m_panelAppearanceDraft.isEmpty() ? Chengyu::savedPanelAppearances() : m_panelAppearanceDraft;
-    auto effective = values;
-    effective[u"glass"_s] = Chengyu::readableGlassProfile(values.value(u"glass"_s).toMap(), Chengyu::plasmaTheme());
-    return Chengyu::resolvedPanelAppearance(effective, role == Chengyu::PanelRole::Dock);
+    return Chengyu::effectiveManagedPanelAppearance(values, role == Chengyu::PanelRole::Dock, Chengyu::plasmaTheme());
 }
 
 QVariantMap ShellCorona::chengyuGlassProfile() const
@@ -2280,7 +2316,12 @@ QVariantMap ShellCorona::chengyuGlassProfile() const
         return {};
     }
     const auto values = m_panelAppearanceDraft.isEmpty() ? Chengyu::savedPanelAppearances() : m_panelAppearanceDraft;
-    return Chengyu::readableGlassProfile(values.value(u"glass"_s).toMap(), Chengyu::plasmaTheme());
+    return Chengyu::effectiveGlassProfile(values.value(u"glass"_s).toMap(), Chengyu::plasmaTheme());
+}
+
+QVariantMap ShellCorona::chengyuSolidPalette() const
+{
+    return Chengyu::isSession() ? Chengyu::solidThemePalette(Chengyu::plasmaTheme()) : QVariantMap{};
 }
 
 QByteArray ShellCorona::chengyuPanelAppearance() const
@@ -2297,12 +2338,11 @@ void ShellCorona::updateManagedPanelAppearance(const QVariantMap &values, bool p
 {
     Q_EMIT chengyuPanelRenderingChanged(Chengyu::encodePanelAppearances(values));
     Q_EMIT chengyuGlassProfileChanged();
-    auto effective = values;
-    effective[u"glass"_s] = Chengyu::readableGlassProfile(values.value(u"glass"_s).toMap(), Chengyu::plasmaTheme());
+    const auto theme = Chengyu::plasmaTheme();
     for (auto *view : std::as_const(m_panelViews)) {
         const auto role = Chengyu::panelRole(view->containment());
         if (role != Chengyu::PanelRole::None) {
-            view->setManagedAppearance(Chengyu::resolvedPanelAppearance(effective, role == Chengyu::PanelRole::Dock), preview);
+            view->setManagedAppearance(Chengyu::effectiveManagedPanelAppearance(values, role == Chengyu::PanelRole::Dock, theme), preview);
         }
     }
 }

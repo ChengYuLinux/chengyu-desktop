@@ -17,7 +17,7 @@ AbstractButton {
     property bool menuIsOpen: false
 
     readonly property var chengyuPanel: Window.window?.chengyuAppearance ?? ({})
-    readonly property bool onChengyuBacking: chengyuPanel.role === "topBar"
+    readonly property bool onChengyuBacking: chengyuPanel.role === "topBar" && chengyuPanel.backing !== undefined
         && (chengyuPanel.shape === 2 || (chengyuPanel.material !== 3 && chengyuPanel.tint < 54))
     readonly property bool lightChengyuTheme: KSvg.ImageSet.imageSetName.startsWith("chengyu-light")
 
@@ -81,7 +81,11 @@ AbstractButton {
         textFormat: Text.StyledText
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
+        style: controlRoot.chengyuPanel.automaticContrast === 1 && controlRoot.menuState === MenuDelegate.State.Rest
+            && (controlRoot.chengyuPanel.shape === 2 || controlRoot.chengyuPanel.material !== 3) ? Text.Outline : Text.Normal
+        styleColor: Qt.alpha(Kirigami.ColorUtils.brightnessForColor(color) === Kirigami.ColorUtils.Light ? "black" : "white", 0.85)
         color: controlRoot.menuState !== MenuDelegate.State.Rest ? Kirigami.Theme.highlightedTextColor
+            : controlRoot.chengyuPanel.automaticContrast === 1 ? Kirigami.Theme.textColor
             : controlRoot.chengyuPanel.textColor ? controlRoot.chengyuPanel.textColor
             : controlRoot.onChengyuBacking ? (controlRoot.lightChengyuTheme ? "#152332" : "#f2f6fa")
             : Kirigami.Theme.textColor

@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include "material.h"
+#include "readableprofile.h"
 
 #include <KWindowEffects>
 #include <QGuiApplication>
@@ -53,23 +53,25 @@ inline QColor glassPopupWidgetTint(bool blurAvailable = true)
     const auto profile = liveGlassProfile();
     if (!blurAvailable || profile.isEmpty()) {
         tint.setAlpha(255);
-    } else if (!profile.contains(QStringLiteral("baseColor"))) {
-        const auto ink = glassForeground(light);
-        const auto alpha = tint.alphaF();
-        tint = solidTint(ink.lightnessF() < 0.55);
-        tint.setAlphaF(alpha);
     }
     return tint;
 }
 
-inline void drawGlassMenuItem(QStyle *style, const QStyleOptionMenuItem &original, QPainter *painter, const QWidget *widget, bool windowMenu = false)
+inline void drawGlassMenuItem(QStyle *style, const QStyleOptionMenuItem &original, QPainter *painter,
+                             const QWidget *widget, const QColor &surface, bool windowMenu = false)
 {
     auto item = original;
     const auto profile = liveGlassProfile();
-    const auto ink = glassForeground(plasmaTheme() == u"chengyu-light-glass");
+    const bool automatic = !profile.isEmpty() && profile.value(QStringLiteral("automaticContrast"), 1).toBool();
+    const auto foreground = [&](const QColor &color) {
+        return automatic && surface.alpha() == 255 ? contrastingForeground(color, surface) : color;
+    };
+    const auto ink = foreground(glassForeground(plasmaTheme() == u"chengyu-light-glass"));
     auto disabled = ink;
     disabled.setAlphaF(0.68);
-    disabled = profile.value(QStringLiteral("disabledColor"), disabled).value<QColor>();
+    if (profile.contains(QStringLiteral("disabledColor"))) {
+        disabled = foreground(profile.value(QStringLiteral("disabledColor")).value<QColor>());
+    }
     const auto selected = profile.value(QStringLiteral("selectedColor"), item.palette.highlightedText().color()).value<QColor>();
     for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) {
         item.palette.setColor(QPalette::Active, role, ink);
@@ -104,7 +106,7 @@ inline void drawGlassMenuItem(QStyle *style, const QStyleOptionMenuItem &origina
     if (customShortcut) {
         painter->save();
         painter->setFont(item.font);
-        painter->setPen(profile.value(QStringLiteral("shortcutColor")).value<QColor>());
+        painter->setPen(foreground(profile.value(QStringLiteral("shortcutColor")).value<QColor>()));
         const auto alignment = item.direction == Qt::RightToLeft ? Qt::AlignLeft : Qt::AlignRight;
         const int margin = style->pixelMetric(QStyle::PM_SmallIconSize, &item, widget) + 6;
         painter->drawText(item.rect.adjusted(margin, 0, -margin, 0), alignment | Qt::AlignVCenter,

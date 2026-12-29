@@ -294,6 +294,20 @@ bool ItemRendererOpenGL::createRenderNode(Item *item, RenderContext *context, co
                     .paintHole = hole,
                 });
                 renderNode.geometry.postProcessTextureCoordinates(atlas->texture()->matrix(UnnormalizedCoordinates));
+                if (currentGlassContrast().decoration == decorationItem) {
+                    const auto backing = static_cast<const AtlasOpenGL *>(decorationItem->contrastBackingAtlas(m_renderDevice));
+                    const QColor ink = decorationItem->contrastForeground();
+                    bool sameLayout = backing && backing->texture() && backing->texture()->size() == atlas->texture()->size();
+                    for (uint i = 0; sameLayout && i < 4; ++i) {
+                        sameLayout = backing->sprite(i).geometry == atlas->sprite(i).geometry
+                            && backing->sprite(i).rotated == atlas->sprite(i).rotated;
+                    }
+                    if (sameLayout && ink.isValid()) {
+                        renderNode.traits |= ShaderTrait::GlassContrast;
+                        renderNode.contrastBacking = backing->texture();
+                        renderNode.contrastForeground = ink;
+                    }
+                }
                 if (decorationItem->usesWindowClip() && !context->cornerStack.isEmpty()) {
                     applyRoundedClip(renderNode);
                 }
@@ -321,7 +335,7 @@ bool ItemRendererOpenGL::createRenderNode(Item *item, RenderContext *context, co
                     renderNode.traits = ShaderTrait::MapExternalTexture;
                 } else {
                     renderNode.traits = ShaderTrait::MapTexture;
-                    if (currentGlassContrast().texture && renderNode.hasAlpha) {
+                    if (currentGlassContrast().surface == surfaceItem && renderNode.hasAlpha) {
                         renderNode.traits |= ShaderTrait::GlassContrast;
                     }
                 }
@@ -555,7 +569,7 @@ bool ItemRendererOpenGL::renderItem(const RenderTarget &renderTarget, const Rend
         if (traits & ShaderTrait::Modulate) {
             shader->setUniform(GLShader::Vec4Uniform::ModulationConstant, modulate(renderNode.opacity, data.brightness()));
         }
-        if (traits & ShaderTrait::TransformColorspace) {
+        if (traits.testAnyFlags(ShaderTrait::TransformColorspace | ShaderTrait::GlassContrast)) {
             shader->setColorspaceUniforms(renderNode.colorDescription, renderTarget.colorDescription(), renderNode.renderingIntent);
         }
         if (traits & ShaderTrait::RoundedCorners) {
@@ -574,12 +588,25 @@ bool ItemRendererOpenGL::renderItem(const RenderTarget &renderTarget, const Rend
 
         if (traits & ShaderTrait::GlassContrast) {
             const QSize size = renderNode.texture->size();
+            const QSize backdropSize = contrast.texture->size();
             glActiveTexture(GL_TEXTURE1);
             contrast.texture->bind();
             shader->setUniform("glassBackdrop", 1);
             shader->setUniform("glassBounds", contrast.bounds);
-            shader->setUniform("glassInk", contrast.ink);
+            shader->setUniform("glassBackdropTexelSize", QVector2D(1.0f / backdropSize.width(), 1.0f / backdropSize.height()));
+            const QColor &foreground = renderNode.contrastForeground;
+            shader->setUniform("glassDecoration", renderNode.contrastBacking ? 1 : 0);
+            shader->setUniform("glassInk", renderNode.contrastBacking
+                                   ? QVector3D(foreground.redF(), foreground.greenF(), foreground.blueF()) : contrast.ink);
+            shader->setUniform("glassInkAlpha", renderNode.contrastBacking ? foreground.alphaF() : 1.0f);
+            shader->setUniform("glassPaper", contrast.paper);
+            shader->setUniform("glassTargetLuminance", renderTarget.colorDescription()->containerColorimetry().toXYZ().row(1).toVector3D());
             shader->setUniform("surfaceTexelSize", QVector2D(1.0f / size.width(), 1.0f / size.height()));
+            if (renderNode.contrastBacking) {
+                glActiveTexture(GL_TEXTURE2);
+                renderNode.contrastBacking->bind();
+                shader->setUniform("glassBacking", 2);
+            }
             glActiveTexture(GL_TEXTURE0);
         }
         if (renderNode.texture && !renderNode.paintHole) {
@@ -596,6 +623,10 @@ bool ItemRendererOpenGL::renderItem(const RenderTarget &renderTarget, const Rend
         }
 
         if (traits & ShaderTrait::GlassContrast) {
+            if (renderNode.contrastBacking) {
+                glActiveTexture(GL_TEXTURE2);
+                renderNode.contrastBacking->unbind();
+            }
             glActiveTexture(GL_TEXTURE1);
             contrast.texture->unbind();
             glActiveTexture(GL_TEXTURE0);

@@ -30,6 +30,8 @@ struct BlurRenderData
     /// contains not blurred background behind the window, it's cached.
     std::vector<std::unique_ptr<GLTexture>> textures;
     std::vector<std::unique_ptr<GLFramebuffer>> framebuffers;
+    std::unique_ptr<GLTexture> contrastBackdrop;
+    QByteArrayView terminalContrastStatus;
     Rect liquidCaptureRect;
     Region liquidSourceCoverage;
     Region liquidDestinationCoverage;

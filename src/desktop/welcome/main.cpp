@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "../../common/glass/quickwindow.h"
+#include "../../common/settings/themepreviewwatcher.h"
 
 #include <QGuiApplication>
 #include <QIcon>
@@ -18,21 +19,31 @@ int main(int argc, char *argv[])
     app.setApplicationDisplayName(chinese ? QStringLiteral("欢迎使用澄屿桌面") : QStringLiteral("Welcome to Chengyu Desktop"));
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("chengyu-launcher")));
 
+    if (Chengyu::isSession()) {
+        new Chengyu::ThemePreviewWatcher(&app);
+    }
+
     QQmlApplicationEngine engine;
-    const auto theme = Chengyu::plasmaTheme();
-    const bool light = theme == u"chengyu-light";
-    const bool lightGlass = theme == u"chengyu-light-glass";
-    const auto surface = Chengyu::solidTint(light || lightGlass);
+    auto *context = engine.rootContext();
     const auto icon = QStandardPaths::locate(QStandardPaths::GenericDataLocation, QStringLiteral("icons/hicolor/128x128/apps/chengyu-launcher.png"));
-    engine.rootContext()->setContextProperty(QStringLiteral("welcomeIcon"), QUrl::fromLocalFile(icon));
-    engine.rootContext()->setContextProperty(QStringLiteral("welcomeSurface"), surface);
-    engine.rootContext()->setContextProperty(QStringLiteral("welcomeForeground"), Chengyu::glassForeground(light || lightGlass));
-    engine.rootContext()->setContextProperty(QStringLiteral("welcomeTitle"), app.applicationDisplayName());
-    engine.rootContext()->setContextProperty(QStringLiteral("welcomeChinese"), chinese);
+    context->setContextProperties({
+        {QStringLiteral("welcomeIcon"), QUrl::fromLocalFile(icon)},
+        {QStringLiteral("welcomeTitle"), app.applicationDisplayName()},
+        {QStringLiteral("welcomeChinese"), chinese},
+        {QStringLiteral("chengyuGlassProfile"), QVariantMap{}},
+        {QStringLiteral("chengyuGlassActive"), false},
+        {QStringLiteral("chengyuWindowTint"), app.palette().color(QPalette::Window)},
+        {QStringLiteral("chengyuWindowForeground"), app.palette().color(QPalette::WindowText)},
+    });
     engine.load(QUrl(QStringLiteral("qrc:/welcome/Welcome.qml")));
     if (engine.rootObjects().isEmpty()) {
         return 1;
     }
-    Chengyu::setupQuickWindowMaterial(qobject_cast<QQuickWindow *>(engine.rootObjects().first()), engine.rootContext());
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    if (!window) {
+        return 1;
+    }
+    Chengyu::setupQuickWindowMaterial(window, context);
+    window->show();
     return app.exec();
 }
