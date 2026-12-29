@@ -37,6 +37,12 @@ GlassProfileWatcher::GlassProfileWatcher(QObject *parent)
             fetch();
         }
     });
+    const auto themeWatcher = KConfigWatcher::create(KSharedConfig::openConfig(u"plasmarc"_s));
+    connect(themeWatcher.get(), &KConfigWatcher::configChanged, this, [this, themeWatcher](const KConfigGroup &group) {
+        if (group.name() == u"Theme") {
+            updateProfile();
+        }
+    });
     receive({});
     fetch();
 }
@@ -51,8 +57,14 @@ void GlassProfileWatcher::receive(const QByteArray &appearance)
     if (values.isEmpty()) {
         return;
     }
+    m_profile = values.value(u"glass"_s).toMap();
+    updateProfile();
+}
+
+void GlassProfileWatcher::updateProfile()
+{
     auto *application = QCoreApplication::instance();
-    const QVariant profile = readableGlassProfile(values.value(u"glass"_s).toMap());
+    const QVariant profile = readableGlassProfile(m_profile, plasmaTheme());
     if (application && application->property(glassProfileProperty) != profile) {
         application->setProperty(glassProfileProperty, profile);
         Q_EMIT changed();

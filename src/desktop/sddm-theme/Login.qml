@@ -97,19 +97,9 @@ SessionManagementScreen {
 
         PlasmaExtras.PasswordField {
             id: passwordBox
-            // Keep direct Latin input even while the password is revealed.
-            inputMethodHints: Qt.ImhLatinOnly | Qt.ImhPreferLatin | Qt.ImhSensitiveData
+            // Preserve password input policy while the text is revealed.
+            inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhLatinOnly | Qt.ImhPreferLatin
                 | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
-            onActiveFocusChanged: {
-                if (activeFocus) {
-                    Qt.inputMethod.reset()
-                }
-            }
-            onPreeditTextChanged: {
-                if (activeFocus && preeditText.length > 0) {
-                    Qt.inputMethod.reset()
-                }
-            }
             ChengyuControlSurface {
                 control: passwordBox
                 controlBackground: passwordBox.background

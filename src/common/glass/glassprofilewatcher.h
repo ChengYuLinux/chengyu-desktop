@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QObject>
+#include <QVariantMap>
 
 namespace Chengyu
 {
@@ -22,6 +23,8 @@ private Q_SLOTS:
 private:
     explicit GlassProfileWatcher(QObject *parent);
     void fetch();
+    void updateProfile();
+    QVariantMap m_profile;
     quint64 m_revision = 0;
 };
 }

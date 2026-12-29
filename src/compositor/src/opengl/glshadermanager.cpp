@@ -128,11 +128,12 @@ std::unique_ptr<GLShader> ShaderManager::generateShaderFromFile(ShaderTraits tra
 
 GLShader *ShaderManager::shader(ShaderTraits traits)
 {
-    std::unique_ptr<GLShader> &shader = m_shaderHash[traits];
-    if (!shader) {
-        shader = generateShader(traits);
+    auto [entry, inserted] = m_shaderHash.try_emplace(traits);
+    // The renderer can fall back without recompiling a failed optional variant on every frame.
+    if (inserted || (!entry->second && !traits.testFlag(ShaderTrait::GlassContrast))) {
+        entry->second = generateShader(traits);
     }
-    return shader.get();
+    return entry->second.get();
 }
 
 GLShader *ShaderManager::getBoundShader() const

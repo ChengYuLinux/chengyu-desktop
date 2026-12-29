@@ -46,6 +46,7 @@ uniform vec4 modulation;
 uniform sampler2D glassBackdrop;
 uniform vec4 glassBounds;
 uniform vec4 glassInk;
+uniform vec2 surfaceTexelSize;
 #endif
 
 out vec4 fragColor;
@@ -62,7 +63,7 @@ void main(void)
     vec2 backdropUV = (gl_FragCoord.xy - glassBounds.xy) / glassBounds.zw;
     float coverage = clamp((result.a - glassInk.a) / (1.0 - glassInk.a), 0.0, 1.0);
     if (coverage > 0.01 && all(greaterThanEqual(backdropUV, vec2(0.0))) && all(lessThanEqual(backdropUV, vec2(1.0)))) {
-        vec2 d = 3.0 / vec2(textureSize(sampler, 0));
+        vec2 d = 3.0 * surfaceTexelSize;
         vec4 nearX = texture(sampler, texcoord0 + vec2(d.x, 0.0));
         vec4 nearY = texture(sampler, texcoord0 + vec2(0.0, d.y));
         vec4 base = nearX.a < nearY.a ? nearX : nearY;

@@ -71,23 +71,11 @@ public:
         connect(picker, &QDialog::finished, this, [this, picker, key](int result) {
             m_picker.clear();
             if (result == QDialog::Accepted) {
-                const auto color = picker->currentColor();
-                const auto committed = withColor(m_saved, key, color);
-                if (committed != m_saved) {
-                    // The shell accepts only the exact draft owned by this editor.
-                    const auto payload = Chengyu::encodePanelAppearances(committed);
-                    m_preview.update({payload});
-                    const QDBusReply<bool> reply = call(u"applyChengyuPanels"_s, {payload});
-                    if (!reply.isValid() || !reply.value()) {
-                        setError(localized("Could not save the color.", "无法保存颜色。"));
-                        previewDraft();
-                        return;
-                    }
-                    m_saved = committed;
+                const auto next = withColor(m_draft, key, picker->currentColor());
+                if (next != m_draft) {
+                    setDraft(next);
+                    return;
                 }
-                m_draft = withColor(m_draft, key, color);
-                setError({});
-                updateState();
             }
             previewDraft();
         });
@@ -111,6 +99,9 @@ public:
 public Q_SLOTS:
     void load() override
     {
+        if (m_picker) {
+            m_picker->reject();
+        }
         m_preview.reset();
         const QDBusReply<QByteArray> reply = call(u"chengyuPanelAppearance"_s);
         m_saved = reply.isValid() ? Chengyu::decodePanelAppearances(reply.value()) : QVariantMap{};

@@ -485,7 +485,9 @@ bool ItemRendererOpenGL::renderItem(const RenderTarget &renderTarget, const Rend
         scissorRegion &= viewport.transform().map(deviceRegion & renderTarget.transformedRect(), renderTarget.transformedSize());
     }
 
-    ShaderTraits lastTraits;
+    ShaderTraits lastRequestedTraits;
+    ShaderTraits activeTraits;
+    auto *shaderManager = ShaderManager::instance();
     GLShader *shader = nullptr;
     for (int i = 0; i < renderContext.renderNodes.count(); i++) {
         const RenderNode &renderNode = renderContext.renderNodes[i];
@@ -521,15 +523,20 @@ bool ItemRendererOpenGL::renderItem(const RenderTarget &renderTarget, const Rend
             setBlendEnabled(renderNode.hasAlpha || renderNode.opacity < 1.0);
         }
 
-        if (!shader || traits != lastTraits) {
-            lastTraits = traits;
+        if (!shader || traits != lastRequestedTraits) {
+            lastRequestedTraits = traits;
             if (shader) {
-                ShaderManager::instance()->popShader();
+                shaderManager->popShader();
             }
-            shader = ShaderManager::instance()->pushShader(traits);
+            shader = shaderManager->pushShader(traits);
+            if (!shader && traits.testFlag(ShaderTrait::GlassContrast)) {
+                traits.setFlag(ShaderTrait::GlassContrast, false);
+                shader = shaderManager->pushShader(traits);
+            }
             if (!shader) {
                 continue;
             }
+            activeTraits = traits;
             if (traits & ShaderTrait::AdjustSaturation) {
                 const auto toXYZ = renderTarget.colorDescription()->containerColorimetry().toXYZ();
                 shader->setUniform(GLShader::FloatUniform::Saturation, data.saturation());
@@ -543,6 +550,7 @@ bool ItemRendererOpenGL::renderItem(const RenderTarget &renderTarget, const Rend
                 shader->setUniform(GLShader::IntUniform::Sampler1, 1);
             }
         }
+        traits = activeTraits;
         shader->setUniform(GLShader::Mat4Uniform::ModelViewProjectionMatrix, renderContext.projectionMatrix * renderNode.transformMatrix);
         if (traits & ShaderTrait::Modulate) {
             shader->setUniform(GLShader::Vec4Uniform::ModulationConstant, modulate(renderNode.opacity, data.brightness()));
@@ -565,11 +573,13 @@ bool ItemRendererOpenGL::renderItem(const RenderTarget &renderTarget, const Rend
         }
 
         if (traits & ShaderTrait::GlassContrast) {
+            const QSize size = renderNode.texture->size();
             glActiveTexture(GL_TEXTURE1);
             contrast.texture->bind();
             shader->setUniform("glassBackdrop", 1);
             shader->setUniform("glassBounds", contrast.bounds);
             shader->setUniform("glassInk", contrast.ink);
+            shader->setUniform("surfaceTexelSize", QVector2D(1.0f / size.width(), 1.0f / size.height()));
             glActiveTexture(GL_TEXTURE0);
         }
         if (renderNode.texture && !renderNode.paintHole) {
@@ -600,8 +610,9 @@ bool ItemRendererOpenGL::renderItem(const RenderTarget &renderTarget, const Rend
             if (shader) {
                 ShaderManager::instance()->popShader();
             }
-            lastTraits = ShaderTrait::Border;
-            shader = ShaderManager::instance()->pushShader(lastTraits);
+            lastRequestedTraits = ShaderTrait::Border;
+            activeTraits = lastRequestedTraits;
+            shader = shaderManager->pushShader(activeTraits);
             if (!shader) {
                 continue;
             }

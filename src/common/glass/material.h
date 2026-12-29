@@ -229,7 +229,7 @@ inline QColor popupTint(QColor surface)
     return surface;
 }
 
-inline QColor glassForeground(bool light = false)
+inline QColor legacyGlassForeground(bool light)
 {
     const auto readForeground = [](bool lighter) {
         const auto path = appearanceFile(u"glass.ini");
@@ -244,7 +244,12 @@ inline QColor glassForeground(bool light = false)
     };
     static const QColor darkForeground = readForeground(false);
     static const QColor lightForeground = readForeground(true);
-    return liveGlassProfile().value(QStringLiteral("textColor"), light ? lightForeground : darkForeground).value<QColor>();
+    return light ? lightForeground : darkForeground;
+}
+
+inline QColor glassForeground(bool light = false)
+{
+    return liveGlassProfile().value(QStringLiteral("textColor"), legacyGlassForeground(light)).value<QColor>();
 }
 
 inline QColor surfaceEdge(const QColor &surface, bool divider = false)

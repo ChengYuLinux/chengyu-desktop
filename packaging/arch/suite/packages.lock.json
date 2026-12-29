@@ -982,7 +982,7 @@
       "version": "26.08.3-1",
       "filename": "konsole-26.08.3-1-x86_64.pkg.tar.zst",
       "sha256": "4f6c37f725a0e6ae78f98799f9c633821b81db31c4a603127ff1243f38eca0c1",
-      "commit": "df22f944a2a41b54829f258252cc011680c756c4",
+      "commit": "3cbc08ce3ac36d5dfc19e3b375fbc9da2b00b59c",
       "pkgrel": 4
     },
     "krdp": {
@@ -1039,7 +1039,7 @@
       "version": "1:6.8.3-1",
       "filename": "spectacle-1:6.8.3-1-x86_64.pkg.tar.zst",
       "sha256": "54b4a9f8c8708c05ff038e18c704356603aa569d630f98329235f052a0809d0c",
-      "commit": "94c7791cdb305ac50d97a710adc773512b1d0c14",
+      "commit": "71c70d3cc64ebc432554344a71dafce7b4f9328a",
       "pkgrel": 3
     }
   },

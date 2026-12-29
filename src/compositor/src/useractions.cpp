@@ -96,6 +96,7 @@ public:
         if (event->type() == QEvent::Show || event->type() == QEvent::Resize) {
             auto *menu = qobject_cast<QMenu *>(object);
             if (menu && menu->windowHandle() && !menu->rect().isEmpty()) {
+                menu->windowHandle()->setProperty("_chengyuGlassWindow", true);
                 const bool blur = Chengyu::glassEnabled() && Chengyu::liveGlassProfile().value(QStringLiteral("blur"), 5).toInt() > 0;
                 menu->windowHandle()->setProperty("kwin_blur", blur
                     ? QVariant::fromValue(RegionF(Chengyu::glassPopupRegion(menu->rect()))) : QVariant());

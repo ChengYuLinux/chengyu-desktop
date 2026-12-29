@@ -44,6 +44,7 @@
 #include <QTime>
 #include <QTimer>
 #include <QWindow>
+#include <algorithm>
 #include <array>
 #include <cmath> // for ceil()
 #include <cstdlib>
@@ -102,6 +103,29 @@ static bool isChengyuSettingsSurface(const Window *window)
     const QString appId = window->resourceClass();
     return appId == u"systemsettings" || appId == u"org.kde.systemsettings"
         || isPlasmaShell(window);
+}
+
+static bool isChengyuGlassSurface(const Window *window)
+{
+    const auto *effectWindow = window->effectWindow();
+    const auto *internal = effectWindow ? effectWindow->internalWindow() : nullptr;
+    if (internal && internal->property("_chengyuGlassWindow").toBool()) {
+        return true;
+    }
+    // The suite style owns these clients' glass, identified by their existing desktop IDs.
+    // Wayland popups can have only a parent identity, and X11 often reports a short class.
+    constexpr std::array<QStringView, 8> suiteClients{u"dolphin", u"gwenview", u"okular", u"spectacle", u"partitionmanager",
+                                                      u"plasma-systemmonitor", u"kup-filedigger", u"kup-purger"};
+    const bool popup = window->isPopupWindow();
+    for (auto *owner = window; owner; owner = owner->isPopupWindow() ? owner->transientFor() : nullptr) {
+        const auto app = owner->resourceClass();
+        const auto id = QStringView(app).startsWith(u"org.kde.") ? QStringView(app).sliced(8) : QStringView(app);
+        // Konsole's main window uses the active profile's blur request. Its menus use the desktop style.
+        if (isChengyuSettingsSurface(owner) || std::ranges::find(suiteClients, id) != suiteClients.end() || (popup && id == u"konsole")) {
+            return true;
+        }
+    }
+    return false;
 }
 
 
@@ -440,11 +464,6 @@ void BlurEffect::updateGlassMode()
     const auto &strength = blurStrengthValues[BlurConfig::blurStrength() - 1];
     m_iterationCount = strength.iteration;
     m_offset = strength.offset;
-    // A shallow pass leaves text legible behind the built-in glass presets.
-    if (m_chengyuGlass && m_iterationCount <= 3) {
-        m_offset = m_iterationCount == 3 ? std::max(m_offset, 3) : 3;
-        m_iterationCount = 3;
-    }
     m_expandSize = blurOffsets[m_iterationCount - 1].expandSize;
     m_macTahoeGlass = Chengyu::isMacTahoeGlass(theme);
     m_suppressRoundedLens = Chengyu::isLiquidEdgeTheme(theme) && Chengyu::highContrastColorScheme();
@@ -515,7 +534,7 @@ const BlurEffect::PanelBlur *BlurEffect::appearanceBlur(const Window *window) co
     if (const auto *panel = panelBlur(window)) {
         return panel;
     }
-    return m_chengyuGlass ? &m_sharedBlur : nullptr;
+    return m_chengyuGlass && isChengyuGlassSurface(window) ? &m_sharedBlur : nullptr;
 }
 
 int BlurEffect::repaintPadding(const Window *window) const
@@ -571,7 +590,8 @@ void BlurEffect::setLiquidThemePreview(const QString &theme)
 void BlurEffect::updateBlurRegion(EffectWindow *w)
 {
     // The surface request can disappear during close. Keep its last valid mask until the fade ends.
-    if (m_liquidEdge && w->window()->isDeleted() && m_windows.contains(w)) {
+    if (m_liquidEdge && w->window()->isDeleted() && m_windows.contains(w)
+        && (!m_chengyuGlass || appearanceBlur(w->window()))) {
         return;
     }
 
@@ -919,8 +939,8 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
     }
 
     // Keep the shallow pass for legacy notification and desktop popup paths.
-    const bool lightGlass = usesLightGlassBlur(w->window());
     const auto *panel = appearanceBlur(w->window());
+    const bool lightGlass = !panel && usesLightGlassBlur(w->window());
     if (panel && (panel->strength == 0 || panel->material == 3)) {
         return;
     }
@@ -928,26 +948,21 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
                                 : BlurValuesStruct{int(lightGlass ? 1 : m_iterationCount), lightGlass ? 0.75f : float(m_offset)};
     const size_t iterations = strength.iteration;
     const float offset = strength.offset;
-    const QMatrix4x4 colorMatrix = panel || lightGlass || m_chengyuGlass ? QMatrix4x4() : m_colorMatrix;
+    const QMatrix4x4 colorMatrix = panel || lightGlass ? QMatrix4x4() : m_colorMatrix;
     const auto app = w->window()->resourceClass();
     const bool terminal = app == u"konsole" || app == u"org.kde.konsole";
     const bool menu = w->window()->isPopupMenu() || w->window()->isDropdownMenu();
-    const bool suite = (isChengyuSettingsSurface(w->window()) && !isPlasmaShell(w->window())) || app == u"org.kde.dolphin"
-        || app == u"org.kde.gwenview" || app == u"org.kde.okular" || app == u"org.kde.spectacle"
-        || app == u"org.kde.partitionmanager" || app == u"org.kde.plasma-systemmonitor"
-        || app == u"org.kde.kup-filedigger" || app == u"org.kde.kup-purger";
     const auto profile = Chengyu::liveGlassProfile();
     const bool automatic = m_chengyuGlass && profile.value(QStringLiteral("automaticContrast"), 1).toBool();
     // Bound only the backdrop behind controls. The client paints document,
     // image and chart pixels afterwards, with their original color values.
     float contrastGuard = 0;
-    if (automatic && (suite || menu || isPlasmaShell(w->window()) || w->window()->isNotification()
-        || w->window()->isAppletPopup() || w->window()->isTooltip())) {
+    if (automatic && panel) {
         const auto ink = Chengyu::glassForeground(Chengyu::plasmaTheme() == u"chengyu-light-glass");
         contrastGuard = ink.lightnessF() > 0.55 ? -1.0f : 1.0f;
     }
     const bool allowLens = panel ? m_liquidOnscreenPass.shader && !m_suppressRoundedLens && panel->material == 0
-        && (panel->refraction > 0 || panel->highlight > 0) : m_liquidEdge;
+        && (panel->refraction > 0 || panel->highlight > 0) : !m_chengyuGlass && m_liquidEdge;
 
     // Compute the effective blur shape. Note that if the window is transformed, so will be the blur shape.
     RegionF blurShape = blurRegion(w);
@@ -1320,7 +1335,7 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
         ShaderManager::instance()->popShader();
     }
 
-    if (!lightGlass && !m_chengyuGlass && m_noiseStrength > 0) {
+    if (!lightGlass && !panel && m_noiseStrength > 0) {
         // Apply an additive noise onto the blurred image. The noise is useful to mask banding
         // artifacts, which often happens due to the smooth color transitions in the blurred image.
 

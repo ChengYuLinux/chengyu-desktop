@@ -49,8 +49,8 @@ KCM.SimpleKCM {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             text: page.shared
-                ? page.label("Colors preview live. Confirm in the picker to save a color. Use Apply for other changes.",
-                             "调色时实时预览，点击取色器中的“确定”保存该颜色。其他修改点击“应用”保存。")
+                ? page.label("Colors preview live. Confirm in the picker to keep the color in the preview. Select Apply to save all changes.",
+                             "调色时实时预览，点击取色器中的“确定”保留预览颜色。点击“应用”保存所有修改。")
                 : page.label("Changes are previewed on the desktop. Select Apply to save them.",
                              "调整会立即在桌面预览。点击应用后保存。")
         }

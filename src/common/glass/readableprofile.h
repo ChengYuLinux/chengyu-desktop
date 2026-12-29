@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include "material.h"
+
 #include <QColor>
 #include <QVariantMap>
 #include <algorithm>
@@ -18,16 +20,27 @@ inline double relativeLuminance(const QColor &color)
 
 // Only derive rendering values. The editor and the saved profile retain
 // the original swatches, including deliberately low-contrast combinations.
-inline QVariantMap readableGlassProfile(QVariantMap profile)
+inline QVariantMap readableGlassProfile(QVariantMap profile, QStringView theme)
 {
     using namespace Qt::StringLiterals;
-    if (profile.isEmpty() || !profile.value(u"automaticContrast"_s, 1).toBool()) {
+    if (profile.isEmpty()) {
         return profile;
     }
-    const auto ink = profile.value(u"textColor"_s, QColor(Qt::white)).value<QColor>();
+    const bool light = theme == u"chengyu-light-glass" || theme == u"chengyu-light";
+    const auto &chrome = chromeMaterial();
+    if (!profile.contains(u"baseColor"_s)) {
+        profile[u"baseColor"_s] = (light ? chrome.lightTint : chrome.darkTint).name();
+    }
+    if (!profile.contains(u"textColor"_s)) {
+        profile[u"textColor"_s] = legacyGlassForeground(light).name();
+    }
+    if (!profile.value(u"automaticContrast"_s, 1).toBool()) {
+        return profile;
+    }
+    const auto ink = profile.value(u"textColor"_s).value<QColor>();
     const bool lightInk = relativeLuminance(ink) >= 0.18;
     const QColor fallback = lightInk ? QColor(17, 28, 40) : QColor(246, 249, 252);
-    const auto base = profile.value(u"baseColor"_s, fallback).value<QColor>();
+    const auto base = profile.value(u"baseColor"_s).value<QColor>();
     const auto ratio = [](double a, double b) {
         return (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
     };

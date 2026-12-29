@@ -130,6 +130,15 @@ ShellCorona::ShellCorona(QObject *parent)
     qDBusRegisterMetaType<QColor>();
 
     setupLookAndFeel();
+    if (Chengyu::isSession()) {
+        const auto watcher = KConfigWatcher::create(m_config);
+        connect(watcher.get(), &KConfigWatcher::configChanged, this, [this, watcher](const KConfigGroup &group) {
+            if (group.name() == u"Theme") {
+                const bool preview = !m_panelAppearanceDraft.isEmpty();
+                updateManagedPanelAppearance(preview ? m_panelAppearanceDraft : Chengyu::savedPanelAppearances(), preview);
+            }
+        });
+    }
 }
 
 void ShellCorona::init()
@@ -2261,7 +2270,7 @@ QVariantMap ShellCorona::managedPanelAppearance(Chengyu::PanelRole role) const
 {
     const auto values = m_panelAppearanceDraft.isEmpty() ? Chengyu::savedPanelAppearances() : m_panelAppearanceDraft;
     auto effective = values;
-    effective[u"glass"_s] = Chengyu::readableGlassProfile(values.value(u"glass"_s).toMap());
+    effective[u"glass"_s] = Chengyu::readableGlassProfile(values.value(u"glass"_s).toMap(), Chengyu::plasmaTheme());
     return Chengyu::resolvedPanelAppearance(effective, role == Chengyu::PanelRole::Dock);
 }
 
@@ -2271,7 +2280,7 @@ QVariantMap ShellCorona::chengyuGlassProfile() const
         return {};
     }
     const auto values = m_panelAppearanceDraft.isEmpty() ? Chengyu::savedPanelAppearances() : m_panelAppearanceDraft;
-    return Chengyu::readableGlassProfile(values.value(u"glass"_s).toMap());
+    return Chengyu::readableGlassProfile(values.value(u"glass"_s).toMap(), Chengyu::plasmaTheme());
 }
 
 QByteArray ShellCorona::chengyuPanelAppearance() const
@@ -2289,7 +2298,7 @@ void ShellCorona::updateManagedPanelAppearance(const QVariantMap &values, bool p
     Q_EMIT chengyuPanelRenderingChanged(Chengyu::encodePanelAppearances(values));
     Q_EMIT chengyuGlassProfileChanged();
     auto effective = values;
-    effective[u"glass"_s] = Chengyu::readableGlassProfile(values.value(u"glass"_s).toMap());
+    effective[u"glass"_s] = Chengyu::readableGlassProfile(values.value(u"glass"_s).toMap(), Chengyu::plasmaTheme());
     for (auto *view : std::as_const(m_panelViews)) {
         const auto role = Chengyu::panelRole(view->containment());
         if (role != Chengyu::PanelRole::None) {
