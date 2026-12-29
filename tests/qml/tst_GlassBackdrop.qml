@@ -13,8 +13,10 @@ Item {
     property string chengyuPlasmaTheme: "chengyu-dark-glass"
     property bool chengyuGlassActive: true
     property var chengyuGlassProfile: ({})
+    property color chengyuPopupBaseTint: "transparent"
 
     Rectangle {
+        id: pageBackdrop
         anchors.fill: parent
         color: "#eb841f"
     }
@@ -24,6 +26,18 @@ Item {
         x: 40
         y: 30
         model: ["First", "Second", "Third"]
+    }
+
+    Item {
+        anchors.fill: parent
+
+        Chengyu.ComboBox {
+            id: glassBox
+            property bool allowGlassOverlay: true
+            x: 250
+            y: 30
+            model: ["First", "Second label", "Third"]
+        }
     }
 
     Chengyu.Menu {
@@ -67,12 +81,19 @@ Item {
         function test_profileContrast() {
             page.chengyuPlasmaTheme = "chengyu-dark-glass";
             try {
-                page.chengyuGlassProfile = {textColor: "white", baseColor: "white"};
-                verify(menu.background.color.hslLightness < 0.4);
-                page.chengyuGlassProfile = {textColor: "black", baseColor: "black"};
-                verify(box.popup.background.color.hslLightness > 0.6);
+                page.chengyuGlassActive = true;
+                page.chengyuGlassProfile = {material: 0, textColor: "white", baseColor: "white", automaticContrast: 1};
+                page.chengyuPopupBaseTint = Qt.rgba(1, 1, 1, 0.25);
+                compare(menu.background.color, "#ffffff");
+                compare(menu.background.ink, "#000000");
+                compare(glassBox.popup.background.color, Qt.rgba(1, 1, 1, 0.25));
+                compare(glassBox.popup.background.ink, "#ffffff");
+                page.chengyuGlassProfile = {material: 0, textColor: "black", baseColor: "black", automaticContrast: 1};
+                compare(box.popup.background.color, "#000000");
+                compare(box.popup.background.ink, "#ffffff");
             } finally {
                 page.chengyuGlassProfile = {};
+                page.chengyuPopupBaseTint = "transparent";
             }
             compare(menu.background.color, Chengyu.Material.darkPopupTint);
         }
@@ -89,6 +110,65 @@ Item {
             page.chengyuPlasmaTheme = "MacTahoe-Glass";
             compare(popup.enter.enabled, true);
             compare(tip.enter.enabled, true);
+        }
+
+        function countDarkPixels(label) {
+            const image = grabImage(page.Window.window.contentItem);
+            const origin = label.mapToItem(null, 0, 0);
+            const left = Math.floor(origin.x);
+            const top = Math.floor(origin.y);
+            let count = 0;
+            for (let y = top; y < top + label.height; ++y) {
+                for (let x = left; x < left + label.width; ++x) {
+                    if (image.red(x, y) < 120 && image.green(x, y) < 120 && image.blue(x, y) < 120) {
+                        ++count;
+                    }
+                }
+            }
+            return count;
+        }
+
+        function test_translucentComboTextEdge() {
+            const tint = Qt.rgba(1, 1, 1, 0.25);
+            const profile = {material: 0, baseColor: "white", textColor: "white", selectedColor: "#7642cc", automaticContrast: 1};
+            pageBackdrop.color = "white";
+            page.chengyuPlasmaTheme = "chengyu-dark-glass";
+            page.chengyuGlassActive = true;
+            page.chengyuGlassProfile = profile;
+            page.chengyuPopupBaseTint = tint;
+            try {
+                glassBox.popup.open();
+                tryVerify(() => glassBox.popup.opened);
+                tryVerify(() => glassBox.popup.contentItem.itemAtIndex(1)?.textLabel);
+                const label = glassBox.popup.contentItem.itemAtIndex(1).textLabel;
+                compare(glassBox.popup.background.color, tint);
+                compare(label.color, "#ffffff");
+                compare(label.style, Text.Outline);
+                tryVerify(() => countDarkPixels(label) > 20, 5000, "White popup text must have a visible dark edge over the white page");
+
+                page.chengyuGlassProfile = Object.assign({}, profile, {textColor: "#ffff00"});
+                compare(label.color, "#ffff00");
+                verify(label.styleColor.r < 0.1 && label.styleColor.g < 0.1 && label.styleColor.b < 0.1);
+
+                page.chengyuGlassProfile = Object.assign({}, profile, {automaticContrast: 0});
+                compare(glassBox.popup.background.color, tint);
+                compare(label.color, "#ffffff");
+                compare(label.style, Text.Normal);
+                tryVerify(() => countDarkPixels(label) === 0);
+
+                page.chengyuGlassProfile = Object.assign({}, profile, {automaticContrast: 0, textColor: "#ad1548"});
+                compare(label.color, "#ad1548");
+                compare(glassBox.highlightedIndex, 0);
+                const selectedLabel = glassBox.popup.contentItem.itemAtIndex(0).textLabel;
+                compare(selectedLabel.color, "#7642cc");
+                compare(selectedLabel.style, Text.Normal);
+                compare(glassBox.popup.background.color, tint);
+            } finally {
+                glassBox.popup.close();
+                pageBackdrop.color = "#eb841f";
+                page.chengyuGlassProfile = {};
+                page.chengyuPopupBaseTint = "transparent";
+            }
         }
 
         function test_popupAndSubmenu_data() {

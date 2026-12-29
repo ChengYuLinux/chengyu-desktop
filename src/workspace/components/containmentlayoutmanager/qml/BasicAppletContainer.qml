@@ -33,10 +33,13 @@ ContainmentLayoutManager.AppletContainer {
             : Kirigami.Theme.Window
 
     readonly property var glassProfile: applet?.plasmoid?.containment?.corona?.chengyuGlassProfile ?? ({})
+    readonly property var solidPalette: applet?.plasmoid?.containment?.corona?.chengyuSolidPalette ?? ({})
+    readonly property bool hasWidgetBackground: (displayBackgroundHints & PlasmaCore.Types.StandardBackground) !== 0
+        || (displayBackgroundHints & PlasmaCore.Types.TranslucentBackground) !== 0
     readonly property bool sharedGlass: glassProfile.material !== undefined
         && (KSvg.ImageSet.imageSetName === "chengyu-light-glass" || KSvg.ImageSet.imageSetName === "chengyu-dark-glass")
-        && ((displayBackgroundHints & PlasmaCore.Types.StandardBackground) !== 0
-            || (displayBackgroundHints & PlasmaCore.Types.TranslucentBackground) !== 0)
+        && hasWidgetBackground
+    readonly property var surfaceInk: sharedGlass ? glassProfile.textColor : hasWidgetBackground ? solidPalette.textColor : undefined
     readonly property real glassRadius: Math.min(glassProfile.radius ?? 16, width / 2, height / 2)
     readonly property bool wallpaperBlurAvailable: GraphicsInfo.api !== GraphicsInfo.Software
         && !!layout?.containmentItem?.wallpaper
@@ -44,8 +47,8 @@ ContainmentLayoutManager.AppletContainer {
     Binding {
         target: appletContainer.Kirigami.Theme
         property: "textColor"
-        when: appletContainer.sharedGlass && !!appletContainer.glassProfile.textColor
-        value: appletContainer.glassProfile.textColor ?? "transparent"
+        when: !!appletContainer.surfaceInk
+        value: appletContainer.surfaceInk ?? "transparent"
         restoreMode: Binding.RestoreBindingOrValue
     }
 
@@ -353,7 +356,7 @@ ContainmentLayoutManager.AppletContainer {
 
     PlasmaComponents.Label {
         anchors.centerIn: parent
-        width: Math.max(1, parent.width - appletContainer.leftPadding - appletContainer.rightPadding)
+        width: Math.max(1, (parent?.width ?? appletContainer.width) - appletContainer.leftPadding - appletContainer.rightPadding)
         visible: appletContainer.launchError.length > 0
         z: 1000
         horizontalAlignment: Text.AlignHCenter

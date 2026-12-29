@@ -64,7 +64,7 @@ void GlassProfileWatcher::receive(const QByteArray &appearance)
 void GlassProfileWatcher::updateProfile()
 {
     auto *application = QCoreApplication::instance();
-    const QVariant profile = readableGlassProfile(m_profile, plasmaTheme());
+    const QVariant profile = effectiveGlassProfile(m_profile, plasmaTheme());
     if (application && application->property(glassProfileProperty) != profile) {
         application->setProperty(glassProfileProperty, profile);
         Q_EMIT changed();

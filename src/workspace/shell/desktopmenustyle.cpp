@@ -78,9 +78,10 @@ void DesktopMenuStyle::drawPrimitive(PrimitiveElement element, const QStyleOptio
 
 void DesktopMenuStyle::drawControl(ControlElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const
 {
-    if (element == CE_MenuItem && Chengyu::glassEnabled() && !Chengyu::isMacTahoeGlass(Chengyu::plasmaTheme())) {
+    const auto theme = Chengyu::plasmaTheme();
+    if (element == CE_MenuItem && (Chengyu::isGlass(theme) || (Chengyu::glassEnabled() && !Chengyu::isMacTahoeGlass(theme)))) {
         if (const auto *menu = qstyleoption_cast<const QStyleOptionMenuItem *>(option)) {
-            Chengyu::drawGlassMenuItem(baseStyle(), *menu, painter, widget);
+            Chengyu::drawGlassMenuItem(baseStyle(), *menu, painter, widget, Chengyu::glassPopupWidgetTint());
             return;
         }
     }

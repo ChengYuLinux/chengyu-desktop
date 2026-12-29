@@ -8,6 +8,7 @@
 #include "../../../common/glass/bluravailability.h"
 #include "../../../common/glass/glassprofilewatcher.h"
 #include "../../../common/glass/material.h"
+#include "../../../common/glass/readableprofile.h"
 
 #include <KWindowEffects>
 #include <KWindowSystem>
@@ -16,7 +17,7 @@
 #include <PlasmaQuick/PlasmaShellWaylandIntegration>
 
 NotificationWindow::NotificationWindow()
-    : NotificationWindow(Chengyu::isSession() && Chengyu::isGlass(Chengyu::plasmaTheme()))
+    : NotificationWindow(Chengyu::isSession() && Chengyu::isPanelTheme(Chengyu::plasmaTheme()))
 {
 }
 
@@ -31,6 +32,12 @@ NotificationWindow::NotificationWindow(bool sharedSurface)
         };
         connect(Chengyu::GlassProfileWatcher::instance(), &Chengyu::GlassProfileWatcher::changed, this, refresh);
         connect(Chengyu::BlurAvailability::instance(), &Chengyu::BlurAvailability::changed, this, refresh);
+        const auto theme = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("plasmarc")));
+        connect(theme.get(), &KConfigWatcher::configChanged, this, [theme, refresh](const KConfigGroup &group) {
+            if (group.name() == u"Theme") {
+                refresh();
+            }
+        });
     }
     PlasmaShellWaylandIntegration::get(this)->setRole(QtWayland::org_kde_plasma_surface::role_notification);
     PlasmaShellWaylandIntegration::get(this)->setTakesFocus(false);
@@ -50,7 +57,13 @@ bool NotificationWindow::usesSharedSurface() const
 
 QVariantMap NotificationWindow::glassProfile() const
 {
-    return Chengyu::liveGlassProfile();
+    const auto glass = Chengyu::liveGlassProfile();
+    if (!glass.isEmpty()) {
+        return glass;
+    }
+    auto solid = Chengyu::solidThemePalette(Chengyu::plasmaTheme());
+    solid.insert(QStringLiteral("material"), 3);
+    return solid;
 }
 
 bool NotificationWindow::blurAvailable() const

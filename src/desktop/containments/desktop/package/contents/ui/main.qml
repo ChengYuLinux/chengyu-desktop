@@ -183,16 +183,28 @@ ContainmentItem {
     fullRepresentation: FolderViewDropArea {
         id: dropArea
 
+        readonly property rect folderRect: root.isContainment && root.availableScreenRect
+            ? root.availableScreenRect : Qt.rect(0, 0, parent?.width ?? 0, parent?.height ?? 0)
+        readonly property rect widgetRect: {
+            // Reading folderRect also tracks panel and screen work-area changes.
+            const fallback = folderRect;
+            const corona = Plasmoid.containment?.corona;
+            if (!root.isContainment || root.screen < 0 || typeof corona?.desktopWidgetScreenRect !== "function") {
+                return fallback;
+            }
+            const area = corona.desktopWidgetScreenRect(root.screen);
+            const screen = corona.screenGeometry(root.screen);
+            return area.width > 0 && area.height > 0
+                ? Qt.rect(area.x - screen.x, area.y - screen.y, area.width, area.height)
+                : fallback;
+        }
+
         anchors {
             fill: parent
-            leftMargin: (root.isContainment && root.availableScreenRect) ? root.availableScreenRect.x : 0
-            topMargin: (root.isContainment && root.availableScreenRect) ? root.availableScreenRect.y : 0
-
-            rightMargin: (root.isContainment && root.availableScreenRect && parent)
-                ? (parent.width - root.availableScreenRect.x - root.availableScreenRect.width) : 0
-
-            bottomMargin: (root.isContainment && root.availableScreenRect && parent)
-                ? (parent.height - root.availableScreenRect.y - root.availableScreenRect.height) : 0
+            leftMargin: dropArea.widgetRect.x
+            topMargin: dropArea.widgetRect.y
+            rightMargin: (parent?.width ?? 0) - dropArea.widgetRect.x - dropArea.widgetRect.width
+            bottomMargin: (parent?.height ?? 0) - dropArea.widgetRect.y - dropArea.widgetRect.height
         }
 
         LongDropBehavior on anchors.topMargin { }
@@ -298,10 +310,10 @@ ContainmentItem {
         ContainmentLayoutManager.AppletsLayout {
             id: appletsLayout
             anchors.fill: parent
-            relayoutLock: width !== root.availableScreenRect.width || height !== root.availableScreenRect.height
-            // NOTE: use root.availableScreenRect and not own width and height as they are updated not atomically
+            relayoutLock: width !== dropArea.widgetRect.width || height !== dropArea.widgetRect.height
+            // The layout size changes with the anchors, after the work-area binding.
             configKey: "ItemGeometries-" + Math.round(root.screenGeometry.width) + "x" + Math.round(root.screenGeometry.height)
-            fallbackConfigKey: root.availableScreenRect.width > root.availableScreenRect.height ? "ItemGeometriesHorizontal" : "ItemGeometriesVertical"
+            fallbackConfigKey: dropArea.widgetRect.width > dropArea.widgetRect.height ? "ItemGeometriesHorizontal" : "ItemGeometriesVertical"
 
             focusPolicy: Qt.StrongFocus
 
@@ -425,7 +437,13 @@ ContainmentItem {
             FolderViewLayerLoader {
                 id: folderViewLayer
 
-                anchors.fill: parent
+                anchors {
+                    fill: parent
+                    leftMargin: dropArea.folderRect.x - dropArea.widgetRect.x
+                    topMargin: dropArea.folderRect.y - dropArea.widgetRect.y
+                    rightMargin: dropArea.widgetRect.x + dropArea.widgetRect.width - dropArea.folderRect.x - dropArea.folderRect.width
+                    bottomMargin: dropArea.widgetRect.y + dropArea.widgetRect.height - dropArea.folderRect.y - dropArea.folderRect.height
+                }
 
                 focus: true
 

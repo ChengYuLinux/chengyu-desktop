@@ -20,6 +20,7 @@ NotificationsApplet.NotificationWindow {
     id: notificationPopup
 
     LayoutManager.ChengyuGlassSurface {
+        id: popupSurface
         parent: notificationPopup.contentItem
         anchors.fill: parent
         z: -1
@@ -73,6 +74,13 @@ NotificationsApplet.NotificationWindow {
     mainItem: KQuickAddons.MouseEventListener {
         id: focusListener
         property bool wantsFocus: false
+
+        Binding {
+            target: focusListener.Kirigami.Theme
+            property: "textColor"
+            when: notificationPopup.sharedSurface && !!notificationPopup.glassProfile.textColor
+            value: notificationPopup.glassProfile.textColor ?? "transparent"
+        }
 
         implicitWidth: Math.min(Math.max(notificationPopup.minimumContentWidth, notificationItem.Layout.preferredWidth), Math.max(notificationPopup.minimumContentWidth, notificationPopup.maximumContentWidth))
         implicitHeight: notificationItem.implicitHeight
@@ -206,6 +214,8 @@ NotificationsApplet.NotificationWindow {
             }
 
             contentItem: Delegates.DelegatePopup {
+                contrastTextEdge: popupSurface.visible && !popupSurface.solid && popupSurface.fillAlpha < 1
+                    && !!(notificationPopup.glassProfile.automaticContrast ?? 1)
                 id: notificationItem
 
                 Layout.preferredHeight: implicitHeight // Why is this necessary?

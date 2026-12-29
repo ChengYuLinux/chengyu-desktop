@@ -106,29 +106,30 @@ If you have enabled the `[chengyu]` repository, run a full system upgrade. Pacma
 sudo pacman -Syu
 ```
 
-For a manual upgrade, download the desktop, runtime, and seven updated application archives listed below from the `v2.0.0` release, along with their `.sig` files, `SHA256SUMS`, and `SHA256SUMS.sig`. Keep your installed versions of Dolphin, Gwenview, and the optional Fcitx 5 XCB add-on. If you already have the same or a newer version of an updated application, omit that archive. If `chengyu-suite` is installed, also download the new metapackage and its `.sig` file. The metapackage requires exact desktop and runtime versions and accepts applications at or above their minimum required versions.
+For a manual upgrade from **2.0.0**, download the desktop and runtime archives below from the `v2.0.1` release, their `.sig` files, `SHA256SUMS`, and `SHA256SUMS.sig`. If `chengyu-suite` is installed, also download the 2.0.1 metapackage and its signature. The nine application packages and optional Fcitx 5 XCB add-on are unchanged.
 
-Use the commands below to verify the release manifest and package signatures, then install the selected packages in one transaction. Verify the metapackage using its detached signature. If your system needs to trust the release key, follow the key import steps under [First install (clean system)](#first-install-clean-system).
+From an older release, download the existing full 2.0.1 suite and signatures as described under [Download and verify the release](#download-and-verify-the-release). Compare installed application versions with the suite requirements, add any missing or outdated application archives to `packages` below, and keep installed versions that are already sufficiently new. Include the metapackage only if it is installed. Inspect pacman’s proposed transaction and resolve all dependencies before confirming; do not blindly install older application packages over newer ones.
+
+Verify the signed manifest and each selected archive and signature against it, then verify each package signature and install the selected packages in one transaction. If needed, import the release key as described under [First install](#first-install-clean-system).
 
 ```bash
 (
   packages=(
-    ./chengyu-desktop-2.0.0-1-x86_64.pkg.tar.zst
-    ./chengyu-runtime-6.8.3-35-x86_64.pkg.tar.zst
-    ./chengyu-konsole-26.08.3-4-x86_64.pkg.tar.zst
-    ./chengyu-krdp-6.8.3-3-x86_64.pkg.tar.zst
-    ./chengyu-kup-6.8.3-3-x86_64.pkg.tar.zst
-    ./chengyu-okular-26.08.3-5-x86_64.pkg.tar.zst
-    ./chengyu-partitionmanager-26.08.3-3-x86_64.pkg.tar.zst
-    ./chengyu-plasma-systemmonitor-6.8.3-5-x86_64.pkg.tar.zst
-    ./chengyu-spectacle-6.8.3-3-x86_64.pkg.tar.zst
+    ./chengyu-desktop-2.0.1-1-x86_64.pkg.tar.zst
+    ./chengyu-runtime-6.8.3-36-x86_64.pkg.tar.zst
   )
   if pacman -Q chengyu-suite >/dev/null 2>&1; then
-    packages+=(./chengyu-suite-2.0.0-1-any.pkg.tar.zst)
+    packages+=(./chengyu-suite-2.0.1-1-any.pkg.tar.zst)
   fi
   sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
-  sha256sum -c --ignore-missing SHA256SUMS || exit 1
+  manifest_names=$(awk '{print $2}' SHA256SUMS) || exit 1
   for package in "${packages[@]}"; do
+    base=${package#./}
+    for obj in "$base" "$base.sig"; do
+      [[ -f ./$obj ]] || exit 1
+      [[ $(grep -Fxc -- "$obj" <<<"$manifest_names") -eq 1 ]] || exit 1
+      awk -v f="$obj" '$2 == f' SHA256SUMS | sha256sum -c - || exit 1
+    done
     sudo pacman-key --verify "$package.sig" "$package" || exit 1
   done
   sudo pacman -U "${packages[@]}"

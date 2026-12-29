@@ -192,7 +192,7 @@ QJSValue ScriptEngine::V1::desktopForScreen(const QJSValue &param) const
     // "null": don't create a containment if it doesn't exist,
     //         return nullptr instead.
     const auto containment = m_engine->m_corona->containmentForScreen(screen, currentActivity(), QStringLiteral("null"));
-    return m_engine->wrap(containment);
+    return containment ? m_engine->wrap(containment) : QJSValue();
 }
 
 // TODO Plasma6: remove this

@@ -301,12 +301,11 @@ def main(prefix):
                     surface_opacity = "1" if variant_dir == "solid" else opacity
                     target_frame = general_frame.replace("@GLASS_OPACITY@", surface_opacity)
                 install_text(theme / variant_dir / target, target_frame)
-        if glass:
-            # Keep the native notification geometry while its shared material paints the fill.
-            notification_frame = general_frame.replace("@GLASS_OPACITY@", "0").replace("@EDGE_OPACITY@", "0")
-            notification_frame = notification_frame.replace(f'stroke-opacity="{material["EdgeOpacity"]}"', 'stroke-opacity="0"')
-            for variant_dir in ("", "solid", "translucent"):
-                install_text(theme / variant_dir / "dialogs/chengyu-notification.svg", notification_frame)
+        # Keep the popup geometry as its shared surface switches between glass and solid themes.
+        notification_frame = general_frame.replace("@GLASS_OPACITY@", "0").replace("@EDGE_OPACITY@", "0")
+        notification_frame = notification_frame.replace(f'stroke-opacity="{material["EdgeOpacity"]}"', 'stroke-opacity="0"')
+        for variant_dir in ("", "solid", "translucent"):
+            install_text(theme / variant_dir / "dialogs/chengyu-notification.svg", notification_frame)
         install_text(theme / "widgets/translucentbackground.svg", general_frame.replace("@GLASS_OPACITY@", opacity))
         if glass:
             install_text(theme / "widgets/lineedit.svg", glass_line_edit(frame, tint, edge, material))

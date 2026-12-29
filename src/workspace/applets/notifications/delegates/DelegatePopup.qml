@@ -6,6 +6,7 @@
 */
 
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Layouts
 
 import org.kde.plasma.components as PlasmaComponents3
@@ -22,6 +23,9 @@ import "../components" as Components
 BaseDelegate {
     id: delegateRoot
 
+    property bool contrastTextEdge: false
+    readonly property color textEdgeColor: Qt.alpha(Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.textColor)
+        === Kirigami.ColorUtils.Light ? "black" : "white", 0.9)
     Layout.preferredWidth: (footerLoader.item as Item)?.implicitWidth ?? -1
 
     body: bodyLabel
@@ -99,6 +103,8 @@ BaseDelegate {
 
     Components.Summary {
         id: summary
+        style: delegateRoot.contrastTextEdge ? Text.Outline : Text.Normal
+        styleColor: delegateRoot.textEdgeColor
         // Base layout intentionally has no row spacing, so add top padding here when needed
         Layout.topMargin: delegateRoot.hasBodyText || icon.visible ? Kirigami.Units.smallSpacing : 0
         Layout.fillWidth: true
@@ -155,6 +161,15 @@ BaseDelegate {
                 id: bodyLabel
                 width: scroll.width - scroll.PlasmaComponents3.ScrollBar.vertical.width
                 modelInterface: delegateRoot.modelInterface
+                layer.enabled: delegateRoot.contrastTextEdge
+                layer.effect: MultiEffect {
+                    blurMax: 4
+                    shadowEnabled: true
+                    shadowColor: delegateRoot.textEdgeColor
+                    shadowOpacity: 1
+                    shadowBlur: 0.25
+                    shadowVerticalOffset: 1
+                }
                 Accessible.ignored: true // ignore HTML body in favor of Accessible.description on delegateRoot
             }
         }

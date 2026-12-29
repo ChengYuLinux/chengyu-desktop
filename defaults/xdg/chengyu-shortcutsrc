@@ -40,7 +40,7 @@ activate task manager entry 8=
 activate task manager entry 9=
 
 [services][org.kde.krunner.desktop]
-_launch=Meta+R,Search
+_launch=Search,Meta+R,Meta+S
 
 [services][org.kde.dolphin.desktop]
 _launch=Meta+F

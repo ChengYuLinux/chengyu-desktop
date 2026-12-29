@@ -40,6 +40,8 @@ public:
         bool paintHole = false;
         bool hasFloatingPointColor = false;
         std::optional<RectF> layerDebugBox;
+        GLTexture *contrastBacking = nullptr;
+        QColor contrastForeground;
     };
 
     struct RenderCorner

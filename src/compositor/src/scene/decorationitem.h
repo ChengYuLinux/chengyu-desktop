@@ -48,6 +48,7 @@ public:
     ~DecorationRenderer();
 
     Atlas *atlas(RenderDevice *device) const;
+    Atlas *contrastBackingAtlas(RenderDevice *device) const;
     bool needsRepaint(RenderDevice *device) const;
     void render(ItemRenderer *renderer, const RegionF &region);
     void invalidate();
@@ -72,7 +73,9 @@ private:
     qreal m_devicePixelRatio = 1;
     std::unordered_set<RenderDevice *> m_imageSizesNotDirty;
     QImage m_images[4];
+    QImage m_backingImages[4];
     std::unordered_map<RenderDevice *, std::unique_ptr<Atlas>> m_atlas;
+    std::unordered_map<RenderDevice *, std::unique_ptr<Atlas>> m_backingAtlas;
 };
 
 /**
@@ -87,6 +90,8 @@ public:
     ~DecorationItem() override;
 
     Atlas *atlas(RenderDevice *device) const;
+    Atlas *contrastBackingAtlas(RenderDevice *device) const;
+    QColor contrastForeground() const;
     Window *window() const;
     bool usesWindowClip() const;
 

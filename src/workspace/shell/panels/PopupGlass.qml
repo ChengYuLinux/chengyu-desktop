@@ -13,6 +13,7 @@ LayoutManager.ChengyuGlassSurface {
     readonly property bool chengyuPopupSurface: true
     readonly property color ink: profile.textColor ?? Kirigami.Theme.textColor
     readonly property bool paleInk: ink.hslLightness > 0.55
+    readonly property bool edgeLabels: visible && profile.material !== undefined && fillAlpha < 1 && !!(profile.automaticContrast ?? 1)
     parent: content
     anchors.fill: parent
     anchors.leftMargin: -content.x
@@ -35,13 +36,31 @@ LayoutManager.ChengyuGlassSurface {
     // Calendar delegates may establish their own Kirigami color scopes.
     Component {
         id: inkComponent
-        Binding {
+        QtObject {
+            id: inks
             required property Item label
-            target: label
-            property: "color"
-            when: surface.visible && !!surface.profile.textColor && !!label
-            value: label?.enabled ? surface.ink : (surface.profile.disabledColor ?? surface.ink)
-            restoreMode: Binding.RestoreBindingOrValue
+            readonly property color ink: label?.enabled ? surface.ink : (surface.profile.disabledColor ?? surface.ink)
+            property Binding foreground: Binding {
+                target: inks.label
+                property: "color"
+                when: surface.visible && !!surface.profile.textColor && !!inks.label
+                value: inks.ink
+                restoreMode: Binding.RestoreBindingOrValue
+            }
+            property Binding edgeStyle: Binding {
+                target: inks.label
+                property: "style"
+                when: surface.edgeLabels && !!inks.label
+                value: Text.Outline
+                restoreMode: Binding.RestoreBindingOrValue
+            }
+            property Binding edgeColor: Binding {
+                target: inks.label
+                property: "styleColor"
+                when: surface.edgeLabels && !!inks.label
+                value: Qt.alpha(Kirigami.ColorUtils.brightnessForColor(inks.ink) === Kirigami.ColorUtils.Light ? "black" : "white", 0.85)
+                restoreMode: Binding.RestoreBindingOrValue
+            }
         }
     }
 

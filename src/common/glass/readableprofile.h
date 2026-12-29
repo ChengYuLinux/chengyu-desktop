@@ -18,15 +18,35 @@ inline double relativeLuminance(const QColor &color)
     return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
 }
 
-// Only derive rendering values. The editor and the saved profile retain
-// the original swatches, including deliberately low-contrast combinations.
-inline QVariantMap readableGlassProfile(QVariantMap profile, QStringView theme)
+inline QColor contrastingForeground(const QColor &preferred, const QColor &background)
+{
+    const double ink = relativeLuminance(preferred) + 0.05;
+    const double paper = relativeLuminance(background) + 0.05;
+    if (std::max(ink, paper) / std::min(ink, paper) >= 4.5) {
+        return preferred;
+    }
+    return 1.05 / paper > paper / 0.05 ? Qt::white : Qt::black;
+}
+
+inline QVariantMap solidThemePalette(QStringView theme)
 {
     using namespace Qt::StringLiterals;
-    if (profile.isEmpty()) {
-        return profile;
+    const bool light = theme == u"chengyu-light";
+    if (!light && theme != u"chengyu-dark") {
+        return {};
     }
-    const bool light = theme == u"chengyu-light-glass" || theme == u"chengyu-light";
+    return {{u"baseColor"_s, solidTint(light).name()}, {u"textColor"_s, legacyGlassForeground(light).name()}};
+}
+
+// Only derive rendering values. The editor and the saved profile retain
+// the original swatches, including deliberately low-contrast combinations.
+inline QVariantMap effectiveGlassProfile(QVariantMap profile, QStringView theme)
+{
+    using namespace Qt::StringLiterals;
+    if (!isCompatibleGlassTheme(theme) || profile.isEmpty()) {
+        return {};
+    }
+    const bool light = theme == u"chengyu-light-glass";
     const auto &chrome = chromeMaterial();
     if (!profile.contains(u"baseColor"_s)) {
         profile[u"baseColor"_s] = (light ? chrome.lightTint : chrome.darkTint).name();
@@ -34,35 +54,31 @@ inline QVariantMap readableGlassProfile(QVariantMap profile, QStringView theme)
     if (!profile.contains(u"textColor"_s)) {
         profile[u"textColor"_s] = legacyGlassForeground(light).name();
     }
-    if (!profile.value(u"automaticContrast"_s, 1).toBool()) {
-        return profile;
-    }
-    const auto ink = profile.value(u"textColor"_s).value<QColor>();
-    const bool lightInk = relativeLuminance(ink) >= 0.18;
-    const QColor fallback = lightInk ? QColor(17, 28, 40) : QColor(246, 249, 252);
-    const auto base = profile.value(u"baseColor"_s).value<QColor>();
-    const auto ratio = [](double a, double b) {
-        return (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
-    };
-    // The same ink must work at both ends of the glass opacity slider.
-    const double baseLuma = relativeLuminance(base);
-    const auto paper = (lightInk ? baseLuma <= 0.08 : baseLuma >= 0.47) ? base : fallback;
-    const double luma = lightInk ? 0.08 : 0.47;
-    const QColor strong = lightInk ? Qt::white : Qt::black;
-    const auto foreground = ratio(luma, relativeLuminance(ink)) >= 4.5 ? ink : strong;
-    profile[u"baseColor"_s] = paper.name();
-    profile[u"textColor"_s] = foreground.name();
-    for (const auto *key : {u"iconColor", u"shortcutColor", u"disabledColor", u"selectedColor"}) {
-        const auto name = QString::fromUtf16(key);
-        const auto color = profile.value(name, foreground).value<QColor>();
-        if (ratio(luma, relativeLuminance(color)) < 4.5 || !profile.contains(name)) {
-            if (name == u"disabledColor") {
-                profile[name] = (lightInk ? u"#bfcbd5"_s : u"#354555"_s);
-            } else {
-                profile[name] = foreground.name();
+    if (profile.value(u"automaticContrast"_s, 1).toBool() && adjustedGlassOpacity(profile, 0) >= 1) {
+        const auto base = profile.value(u"baseColor"_s).value<QColor>();
+        for (const auto *key : {u"textColor", u"shortcutColor", u"disabledColor"}) {
+            const auto name = QString::fromUtf16(key);
+            if (profile.contains(name)) {
+                profile[name] = contrastingForeground(profile.value(name).value<QColor>(), base).name();
             }
         }
     }
     return profile;
+}
+
+inline QVariantMap effectiveManagedPanelAppearance(QVariantMap values, bool dock, QStringView theme)
+{
+    using namespace Qt::StringLiterals;
+    values[u"glass"_s] = effectiveGlassProfile(values.value(u"glass"_s).toMap(), theme);
+    auto panel = resolvedPanelAppearance(values, dock);
+    const auto palette = solidThemePalette(theme);
+    if (!palette.isEmpty()) {
+        panel.insert(palette);
+        panel[u"iconColor"_s] = palette.value(u"textColor"_s);
+        if (!dock && panel.value(u"shape"_s).toInt() == 2) {
+            panel[u"shape"_s] = 0;
+        }
+    }
+    return panel;
 }
 }

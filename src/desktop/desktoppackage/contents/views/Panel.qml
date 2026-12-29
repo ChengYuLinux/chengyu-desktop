@@ -37,7 +37,7 @@ Item {
     readonly property bool hasChengyuSurface: appearance.shape !== undefined
     readonly property int chengyuFloatingGap: appearance.gap ?? 8
     readonly property bool transparentSurface: hasChengyuSurface && appearance.shape === 2
-    readonly property bool adaptivePanelInk: hasChengyuSurface && (transparentSurface || appearance.material !== 3)
+    readonly property bool adaptivePanelInk: appearance.backing !== undefined && appearance.automaticContrast === 1
     readonly property rect chengyuSurfaceRect: Qt.rect(floatingTranslucentItem.x, floatingTranslucentItem.y,
                                                       floatingTranslucentItem.width, floatingTranslucentItem.height)
     readonly property real chengyuSurfaceRadius: hasChengyuSurface && appearance.shape === 1
@@ -402,19 +402,35 @@ Item {
         source: root.adaptivePanelInk ? panel.chengyuDesktopRoot?.chengyuWallpaper ?? null : null
     }
 
+    function readablePanelInk(preferred, background) {
+        const linear = channel => channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+        const luminance = color => 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b);
+        const ink = luminance(preferred) + 0.05;
+        const paper = luminance(background) + 0.05;
+        if (Math.max(ink, paper) / Math.min(ink, paper) >= 4.5) {
+            return preferred;
+        }
+        return 1.05 / paper > paper / 0.05 ? "white" : "black";
+    }
+
     Binding {
         target: containmentParent.Kirigami.Theme
         property: "textColor"
-        when: root.adaptivePanelInk || !!root.appearance.textColor
+        when: !!root.appearance.textColor
         value: {
-            if (root.appearance.textColor) {
-                return root.appearance.textColor;
+            const preferred = Qt.color(root.appearance.textColor ?? "transparent");
+            if (!root.adaptivePanelInk) {
+                return preferred;
             }
-            // Blend the estimated backdrop and the tint before choosing symbol contrast.
             const tintCoverage = root.transparentSurface ? 0 : chengyuSurface.fillAlpha;
-            const backdrop = wallpaperColors.palette.length > 0 ? wallpaperColors.dominant.hslLightness : 0.26;
-            const lightness = backdrop * (1 - tintCoverage) + chengyuSurface.tint.hslLightness * tintCoverage;
-            return lightness >= 0.58 ? "#15202b" : "#f2f6fa";
+            if (tintCoverage === 1) {
+                return root.readablePanelInk(preferred, chengyuSurface.tint);
+            }
+            if (wallpaperColors.palette.length === 0) {
+                return preferred;
+            }
+            const background = Qt.tint(wallpaperColors.dominant, Qt.alpha(chengyuSurface.tint, tintCoverage));
+            return root.readablePanelInk(preferred, background);
         }
         restoreMode: Binding.RestoreBindingOrValue
     }

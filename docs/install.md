@@ -108,29 +108,30 @@ sudo pacman -S --needed sddm &&
 sudo pacman -Syu
 ```
 
-手动升级时，从 `v2.0.0` 发布页下载下列桌面、运行库和七个新版应用包及其 `.sig`，以及 `SHA256SUMS` 和 `SHA256SUMS.sig`。Dolphin、Gwenview 和可选的 Fcitx 5 XCB 附加包可保留现有版本。若某个应用已安装同版或更新版本，可从列表中去掉该应用包。若已安装 `chengyu-suite`，还需下载新版元包及其 `.sig`。元包精确依赖桌面和运行库版本，并允许套件应用使用满足最低版本要求的更新版本。
+从 **2.0.0** 手动升级时，从 `v2.0.1` 发布页下载下列桌面和运行库包及其 `.sig`，以及 `SHA256SUMS` 和 `SHA256SUMS.sig`。若已安装 `chengyu-suite`，还需下载 2.0.1 元包及其签名。九个应用包和可选的 Fcitx 5 XCB 附加包沿用原版。
 
-按下面的命令校验发布清单和软件包签名，再在同一笔事务中安装所选包。元包使用独立签名校验。若系统尚未信任发行密钥，请先按[首次安装](#首次安装全新环境)中的步骤导入密钥。
+从更旧版本升级时，按[下载并核对发布包](#下载并核对发布包)下载现有的 2.0.1 完整套件及签名。对照套件依赖检查已安装的应用版本，将缺少或版本过旧的应用包加入下方 `packages`，保留已满足要求的较新版本；仅在已安装元包时加入元包。确认 pacman 给出的事务和所有依赖后再执行，不要用旧应用包覆盖较新版本。
+
+按下面的命令验证清单签名、逐项核对所选包及签名的清单哈希，再核验包签名并在同一笔事务中安装。若尚未信任发行密钥，请先按[首次安装](#首次安装全新环境)中的步骤导入。
 
 ```bash
 (
   packages=(
-    ./chengyu-desktop-2.0.0-1-x86_64.pkg.tar.zst
-    ./chengyu-runtime-6.8.3-35-x86_64.pkg.tar.zst
-    ./chengyu-konsole-26.08.3-4-x86_64.pkg.tar.zst
-    ./chengyu-krdp-6.8.3-3-x86_64.pkg.tar.zst
-    ./chengyu-kup-6.8.3-3-x86_64.pkg.tar.zst
-    ./chengyu-okular-26.08.3-5-x86_64.pkg.tar.zst
-    ./chengyu-partitionmanager-26.08.3-3-x86_64.pkg.tar.zst
-    ./chengyu-plasma-systemmonitor-6.8.3-5-x86_64.pkg.tar.zst
-    ./chengyu-spectacle-6.8.3-3-x86_64.pkg.tar.zst
+    ./chengyu-desktop-2.0.1-1-x86_64.pkg.tar.zst
+    ./chengyu-runtime-6.8.3-36-x86_64.pkg.tar.zst
   )
   if pacman -Q chengyu-suite >/dev/null 2>&1; then
-    packages+=(./chengyu-suite-2.0.0-1-any.pkg.tar.zst)
+    packages+=(./chengyu-suite-2.0.1-1-any.pkg.tar.zst)
   fi
   sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
-  sha256sum -c --ignore-missing SHA256SUMS || exit 1
+  manifest_names=$(awk '{print $2}' SHA256SUMS) || exit 1
   for package in "${packages[@]}"; do
+    base=${package#./}
+    for obj in "$base" "$base.sig"; do
+      [[ -f ./$obj ]] || exit 1
+      [[ $(grep -Fxc -- "$obj" <<<"$manifest_names") -eq 1 ]] || exit 1
+      awk -v f="$obj" '$2 == f' SHA256SUMS | sha256sum -c - || exit 1
+    done
     sudo pacman-key --verify "$package.sig" "$package" || exit 1
   done
   sudo pacman -U "${packages[@]}"

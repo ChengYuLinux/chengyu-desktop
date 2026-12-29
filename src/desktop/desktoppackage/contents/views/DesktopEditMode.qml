@@ -102,7 +102,7 @@ Item {
         visible: editModeItem.widgetEditor || !editModeItem.glass
         color: editModeItem.useGlass ? editModeItem.glassBase : editModeItem.widgetEditor ? Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(0.03, 0.05, 0.08, editModeItem.darkPalette ? 0.36 : 0.23))
             : Kirigami.Theme.backgroundColor
-        opacity: editModeItem.useGlass ? Math.max(editModeItem.coverage, editModeItem.profile.automaticContrast === 1 ? 0.34 : 0)
+        opacity: editModeItem.useGlass ? editModeItem.coverage
             : editModeItem.widgetEditor ? (editModeItem.darkPalette ? 0.82 : 0.91) : 0.7
     }
     KSvg.FrameSvgItem {

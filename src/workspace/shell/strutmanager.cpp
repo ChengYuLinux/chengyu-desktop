@@ -38,9 +38,9 @@ StrutManager::StrutManager(ShellCorona *plasmashellCorona)
     });
 }
 
-QRect StrutManager::availableScreenRect(int id) const
+QRect StrutManager::availableScreenRect(int id, bool includeDock) const
 {
-    QRect r = m_plasmashellCorona->_availableScreenRect(id);
+    QRect r = m_plasmashellCorona->_availableScreenRect(id, includeDock);
     for (const QHash<int, QRect> &service : std::as_const(m_availableScreenRects)) {
         if (!service.value(id).isNull()) {
             r &= service[id];

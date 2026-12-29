@@ -26,8 +26,9 @@ Desktop.ComboBox {
         id: backdrop
         readonly property bool chengyuLocalGlass: glass && builtinMaterial
         readonly property bool useGlassOverlay: chengyuLocalGlass && ("allowGlassOverlay" in control) && control.allowGlassOverlay
-        fillColor: useGlassOverlay
-            ? Qt.alpha(popupTint, 0.30 + 0.70 * baseTint.a) : defaultFill
+        readonly property bool edgeLabels: useGlassOverlay && fillColor.a < 1 && !!(profile.automaticContrast ?? 1)
+        fillColor: useGlassOverlay && typeof chengyuGlassActive !== "undefined" && chengyuGlassActive
+            ? Qt.alpha(requestedTint, baseTint.a) : defaultFill
     }
     property var coveredItems: []
     Connections {
@@ -65,11 +66,28 @@ Desktop.ComboBox {
         required property int index
         text: control.textAt(index)
         highlighted: control.highlightedIndex === index
+        // The desktop menu item places its label alongside the icon and indicator.
+        readonly property Item textLabel: contentItem?.children.find(item => item instanceof Text) ?? null
         Binding {
             target: entry.Kirigami.Theme
             property: "textColor"
             when: backdrop.glass && backdrop.builtinMaterial
             value: entry.highlighted ? (backdrop.profile.selectedColor ?? backdrop.ink) : backdrop.ink
+            restoreMode: Binding.RestoreBindingOrValue
+        }
+        Binding {
+            target: entry.textLabel
+            property: "style"
+            when: backdrop.edgeLabels && !!entry.textLabel
+            value: Text.Outline
+            restoreMode: Binding.RestoreBindingOrValue
+        }
+        Binding {
+            target: entry.textLabel
+            property: "styleColor"
+            when: backdrop.edgeLabels && !!entry.textLabel
+            value: Qt.alpha(Kirigami.ColorUtils.brightnessForColor(entry.textLabel?.color ?? backdrop.ink)
+                === Kirigami.ColorUtils.Light ? "black" : "white", 0.85)
             restoreMode: Binding.RestoreBindingOrValue
         }
     }

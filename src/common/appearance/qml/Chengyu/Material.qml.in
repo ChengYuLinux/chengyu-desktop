@@ -54,6 +54,16 @@ QtObject {
         return (Math.max(surface.r, surface.g, surface.b) + Math.min(surface.r, surface.g, surface.b)) / 2 > 0.5
     }
 
+    function contrastingForeground(preferred: color, background: color): color {
+        const linear = channel => channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+        const luminance = color => 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b);
+        const ink = luminance(preferred) + 0.05;
+        const paper = luminance(background) + 0.05;
+        if (Math.max(ink, paper) / Math.min(ink, paper) >= 4.5)
+            return preferred;
+        return 1.05 / paper > paper / 0.05 ? "white" : "black";
+    }
+
     function sidebarSurface(surface: color, glass: bool): color {
         const overlay = Qt.alpha(!glass && isLightSurface(surface) ? "black" : "white", sidebarSurfaceOpacity)
         return glass ? overlay : Qt.tint(Qt.alpha(surface, 1), overlay)

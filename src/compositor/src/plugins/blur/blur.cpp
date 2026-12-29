@@ -10,6 +10,7 @@
 // KConfigSkeleton
 #include "blurconfig.h"
 
+#include "core/backendoutput.h"
 #include "core/rendertarget.h"
 #include "core/renderviewport.h"
 #include "effect/effecthandler.h"
@@ -48,12 +49,14 @@
 #include <array>
 #include <cmath> // for ceil()
 #include <cstdlib>
+#include <utility>
 
 #include <KConfigGroup>
 #include <KSharedConfig>
 
 #include <KDecoration3/Decoration>
 
+#include "../../../../common/glass/glassprofilewatcher.h"
 #include "../../../../common/glass/material.h"
 #include "../../../../common/settings/panelappearance.h"
 
@@ -105,6 +108,33 @@ static bool isChengyuSettingsSurface(const Window *window)
         || isPlasmaShell(window);
 }
 
+static bool isKonsoleMainWindow(const Window *window)
+{
+    const auto app = window->resourceClass();
+    return (app == u"konsole" || app == u"org.kde.konsole")
+        && window->isNormalWindow() && !window->isPopupWindow() && !window->isDeleted();
+}
+
+struct TerminalContrastProfile {
+    QColor ink;
+    QColor base;
+    qreal coverage;
+
+    bool operator==(const TerminalContrastProfile &) const = default;
+};
+
+static std::optional<TerminalContrastProfile> terminalContrastProfile()
+{
+    const auto profile = Chengyu::liveGlassProfile();
+    const auto ink = profile.value(QStringLiteral("textColor")).value<QColor>();
+    const auto base = profile.value(QStringLiteral("baseColor")).value<QColor>();
+    const auto coverage = Chengyu::adjustedGlassOpacity(profile, 0);
+    if (!profile.value(QStringLiteral("automaticContrast"), 1).toBool() || coverage >= 0.55 || !ink.isValid() || !base.isValid()) {
+        return std::nullopt;
+    }
+    return TerminalContrastProfile{ink, base, coverage};
+}
+
 static bool isChengyuGlassSurface(const Window *window)
 {
     const auto *effectWindow = window->effectWindow();
@@ -121,7 +151,8 @@ static bool isChengyuGlassSurface(const Window *window)
         const auto app = owner->resourceClass();
         const auto id = QStringView(app).startsWith(u"org.kde.") ? QStringView(app).sliced(8) : QStringView(app);
         // Konsole's main window uses the active profile's blur request. Its menus use the desktop style.
-        if (isChengyuSettingsSurface(owner) || std::ranges::find(suiteClients, id) != suiteClients.end() || (popup && id == u"konsole")) {
+        if (app == u"org.chengyu.welcome" || app == u"chengyu-welcome" || isChengyuSettingsSurface(owner)
+            || std::ranges::find(suiteClients, id) != suiteClients.end() || (popup && id == u"konsole")) {
             return true;
         }
     }
@@ -375,6 +406,19 @@ BlurEffect::BlurEffect()
         });
     }
     if (Chengyu::isSession()) {
+        auto *profileWatcher = Chengyu::GlassProfileWatcher::instance();
+        connect(profileWatcher, &Chengyu::GlassProfileWatcher::changed, this,
+                [this, previous = terminalContrastProfile()]() mutable {
+            const auto current = terminalContrastProfile();
+            if (std::exchange(previous, current) == current || !m_chengyuGlass || !Chengyu::isGlass(Chengyu::plasmaTheme())) {
+                return;
+            }
+            for (const auto &[window, data] : m_windows) {
+                if (isKonsoleMainWindow(window->window())) {
+                    window->addRepaintFull();
+                }
+            }
+        });
         watchPanelAppearance();
         if (m_liquidOnscreenPass.shader) {
             watchLiquidThemePreview();
@@ -519,7 +563,7 @@ void BlurEffect::setPanelAppearance(const QByteArray &appearance)
 
 const BlurEffect::PanelBlur *BlurEffect::panelBlur(const Window *window) const
 {
-    if (!window->isDock() || window->isDeleted()) {
+    if ((!m_chengyuGlass && !m_macTahoeGlass) || !window->isDock() || window->isDeleted()) {
         return nullptr;
     }
     const auto role = window->property("chengyuPanelRole").toString();
@@ -949,18 +993,6 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
     const size_t iterations = strength.iteration;
     const float offset = strength.offset;
     const QMatrix4x4 colorMatrix = panel || lightGlass ? QMatrix4x4() : m_colorMatrix;
-    const auto app = w->window()->resourceClass();
-    const bool terminal = app == u"konsole" || app == u"org.kde.konsole";
-    const bool menu = w->window()->isPopupMenu() || w->window()->isDropdownMenu();
-    const auto profile = Chengyu::liveGlassProfile();
-    const bool automatic = m_chengyuGlass && profile.value(QStringLiteral("automaticContrast"), 1).toBool();
-    // Bound only the backdrop behind controls. The client paints document,
-    // image and chart pixels afterwards, with their original color values.
-    float contrastGuard = 0;
-    if (automatic && panel) {
-        const auto ink = Chengyu::glassForeground(Chengyu::plasmaTheme() == u"chengyu-light-glass");
-        contrastGuard = ink.lightnessF() > 0.55 ? -1.0f : 1.0f;
-    }
     const bool allowLens = panel ? m_liquidOnscreenPass.shader && !m_suppressRoundedLens && panel->material == 0
         && (panel->refraction > 0 || panel->highlight > 0) : !m_chengyuGlass && m_liquidEdge;
 
@@ -986,7 +1018,7 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
     const RectF blurBounds = blurShape.boundingRect();
     const Rect backgroundRect = blurBounds.rounded();
     const Rect scaledBackgroundRect = backgroundRect.scaled(viewport.scale()).rounded();
-    const Rect deviceBackgroundRect = viewport.mapToDeviceCoordinates(backgroundRect).rounded();
+    const Rect deviceBackgroundRect = viewport.mapToRenderTargetTexture(backgroundRect);
     const auto opacity = w->opacity() * data.opacity();
 
     // Get the effective shape that will be actually blurred. It's possible that all of it will be clipped.
@@ -1266,7 +1298,6 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
         const float scale = float(viewport.scale());
         pass.shader->setUniform(pass.mvpMatrixLocation, projectionMatrix);
         pass.shader->setUniform(pass.colorMatrixLocation, colorMatrix);
-        pass.shader->setUniform("contrastGuard", contrastGuard);
         pass.shader->setUniform(pass.halfpixelLocation, halfpixel);
         pass.shader->setUniform(pass.offsetLocation, offset);
         pass.shader->setUniform(pass.boxLocation, QVector4D(nativeBox.horizontalCenter(), nativeBox.verticalCenter(), nativeBox.width() * 0.5, nativeBox.height() * 0.5));
@@ -1314,7 +1345,6 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
 
         m_onscreenPass.shader->setUniform(m_onscreenPass.mvpMatrixLocation, projectionMatrix);
         m_onscreenPass.shader->setUniform(m_onscreenPass.colorMatrixLocation, colorMatrix);
-        m_onscreenPass.shader->setUniform("contrastGuard", contrastGuard);
         m_onscreenPass.shader->setUniform(m_onscreenPass.halfpixelLocation, halfpixel);
         m_onscreenPass.shader->setUniform(m_onscreenPass.offsetLocation, offset);
 
@@ -1366,21 +1396,87 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
     }
 
     vbo->unbindArrays();
-    const bool flipped = viewport.transform() == OutputTransform::FlipY;
-    if (automatic && terminal && !menu
-        && (flipped || viewport.transform() == OutputTransform::Normal) && !deviceBackgroundRect.isEmpty()
-        && !w->window()->isDeleted() && renderInfo.textures.size() > 1) {
-        const auto ink = profile.value(QStringLiteral("textColor"), QColor(Qt::white)).value<QColor>();
-        const auto coverage = Chengyu::adjustedGlassOpacity(0);
-        if (coverage < 0.55) {
-            auto &contrast = currentGlassContrast();
-            contrast.paint = &data;
-            contrast.texture = renderInfo.textures[1].get();
-            contrast.bounds = QVector4D(deviceBackgroundRect.x(),
-                                        flipped ? deviceBackgroundRect.bottom() : viewport.deviceRect().height() - deviceBackgroundRect.bottom(),
-                                        deviceBackgroundRect.width(), flipped ? -deviceBackgroundRect.height() : deviceBackgroundRect.height());
-            contrast.ink = QVector4D(ink.redF(), ink.greenF(), ink.blueF(), coverage);
+    if (!m_chengyuGlass || w->window()->isDeleted()) {
+        return;
+    }
+    const bool terminal = isKonsoleMainWindow(w->window());
+    const auto *windowItem = w->window()->windowItem();
+    const auto *decoration = windowItem->decorationItem();
+    if (!blurInfo.frame || blurInfo.frame->isEmpty() || !decoration || !decoration->contrastForeground().isValid()) {
+        decoration = nullptr;
+    }
+    const auto profile = terminal ? terminalContrastProfile() : std::nullopt;
+    const auto report = [&](QByteArrayView status) {
+        if (terminal && renderInfo.terminalContrastStatus != status) {
+            renderInfo.terminalContrastStatus = status;
+            qCDebug(KWIN_BLUR) << "Terminal contrast" << w->window()->resourceClass() << status;
         }
+    };
+    if (!profile) {
+        report("inactive: profile or opacity");
+    }
+    const auto encodesHdr = [](const ColorDescription &description) {
+        const auto transfer = description.transferFunction().type;
+        return transfer == TransferFunction::PerceptualQuantizer || transfer == TransferFunction::HLG
+            || (transfer == TransferFunction::linear && description.maxHdrLuminance().value_or(0) > description.referenceLuminance());
+    };
+    const auto *output = m_currentView ? m_currentView->backendOutput() : nullptr;
+    const bool hdrTarget = (output && output->highDynamicRange()) || encodesHdr(*renderTarget.colorDescription());
+    const auto *surface = profile && !hdrTarget ? windowItem->surfaceItem() : nullptr;
+    if (surface && (!surface->hasAlphaChannel() || surface->colorDescription()->yuvCoefficients() != YUVMatrixCoefficients::Identity
+                    || encodesHdr(*surface->colorDescription()))) {
+        report("inactive: unsupported client surface");
+        surface = nullptr;
+    }
+    if (!surface && !decoration) {
+        return;
+    }
+    // effectiveShape is already in the onscreen pass's device pixels, relative to its quad origin.
+    Rect paintedBounds;
+    for (const RectF &rect : effectiveShape) {
+        paintedBounds |= rect.roundedOut();
+    }
+    const Rect targetBounds(QPoint(), renderTarget.size());
+    const Rect sourceBounds = surface ? backgroundRect : blurInfo.frame->boundingRect().translated(w->pos()).roundedOut();
+    const Rect visibleBounds = viewport.mapToRenderTarget(sourceBounds) & targetBounds;
+    Rect capture = viewport.transform().map(paintedBounds.translated(deviceBackgroundRect.topLeft()), renderTarget.transformedSize()) & targetBounds;
+    if (!surface) {
+        capture &= visibleBounds;
+    }
+    if (capture.isEmpty() || opacity <= 0 || (mask & PAINT_WINDOW_TRANSFORMED)) {
+        report("inactive: empty capture or animated window");
+        return;
+    }
+    auto &backdrop = renderInfo.contrastBackdrop;
+    const auto textureSize = (visibleBounds | capture).size();
+    if (!backdrop || backdrop->size() != textureSize || backdrop->internalFormat() != textureFormat) {
+        backdrop = GLTexture::allocate(textureFormat, textureSize);
+        if (!backdrop) {
+            report("inactive: backdrop texture allocation failed");
+            return;
+        }
+        backdrop->setFilter(GL_NEAREST);
+        backdrop->setWrapMode(GL_CLAMP_TO_EDGE);
+    }
+
+    // The current framebuffer now contains the final blur, noise and color transform.
+    // Copy only the painted area. Reuse the full-size texture across partial repaints.
+    const int bottom = renderTarget.size().height() - capture.bottom();
+    backdrop->bind();
+    glCopyTexSubImage2D(backdrop->target(), 0, 0, 0, capture.x(), bottom, capture.width(), capture.height());
+    backdrop->unbind();
+
+    auto &contrast = currentGlassContrast();
+    contrast.paint = &data;
+    contrast.surface = surface;
+    contrast.decoration = decoration;
+    contrast.texture = backdrop.get();
+    contrast.bounds = QVector4D(capture.x(), bottom, capture.width(), capture.height());
+    if (surface) {
+        const auto &[ink, base, coverage] = *profile;
+        contrast.ink = QVector3D(ink.redF(), ink.greenF(), ink.blueF());
+        contrast.paper = QVector4D(base.redF() * coverage, base.greenF() * coverage, base.blueF() * coverage, coverage);
+        report("using visible backdrop");
     }
 }
 

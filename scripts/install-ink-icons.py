@@ -242,7 +242,7 @@ ICONS = [
     category("preferences-system-network-proxy network-proxy chengyu-proxy", PROXY),
     category("chengyu-agent applications-ai preferences-system-agent", ROBOT),
     category("preferences-desktop-display preferences-desktop-display-randr preferences-desktop-resolution preferences-desktop-screen", DISPLAY),
-    category("preferences-desktop-theme preferences-desktop-theme-global preferences-desktop-appearance preferences-desktop-color preferences-desktop-wallpaper preferences-desktop-plasma-theme", BRIGHT),
+    category("preferences-desktop-theme preferences-desktop-theme-global preferences-desktop-appearance preferences-desktop-color preferences-desktop-wallpaper preferences-desktop-plasma-theme preferences-desktop-plasma", BRIGHT),
     category("preferences-system-users system-users preferences-desktop-user", PERSON),
     category("preferences-desktop-user-password", KEY),
     category("preferences-system-network preferences-system-network-connection applications-internet", NETWORK),

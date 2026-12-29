@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "../../../../common/glass/material.h"
+#include "decorations/glasscontrastinterface.h"
 #include <QDynamicPropertyChangeEvent>
 #include "wayland/backgroundeffect_v1.h"
 #include "wayland_server.h"
@@ -42,6 +43,11 @@ public:
 
     void paint(QPainter *painter, const QRectF &) override
     {
+        paintParts(painter, true);
+    }
+
+    void paintParts(QPainter *painter, bool drawForeground)
+    {
         const QRectF bounds = geometry();
         if (bounds.isEmpty()) {
             return;
@@ -68,6 +74,10 @@ public:
             painter->drawRoundedRect(QRectF(-highlightWidth / 2, -11, highlightWidth, 22), 5, 5);
         }
 
+        if (!drawForeground) {
+            painter->restore();
+            return;
+        }
         const qreal iconScale = std::min<qreal>(bounds.width() / 14, 1);
         painter->scale(iconScale, iconScale);
         QColor foreground = m_foreground;
@@ -111,9 +121,10 @@ private:
     const QColor &m_foreground;
 };
 
-class ChengyuDecoration : public Decoration
+class ChengyuDecoration : public Decoration, public KWin::GlassContrastDecoration
 {
     Q_OBJECT
+    Q_INTERFACES(KWin::GlassContrastDecoration)
 
 public:
     ChengyuDecoration(QObject *parent, const QVariantList &args)
@@ -152,11 +163,28 @@ public:
 
     void paint(QPainter *painter, const QRectF &repaintArea) override
     {
+        paintParts(painter, repaintArea, true);
+    }
+
+    QColor contrastForeground() const override
+    {
+        const auto profile = Chengyu::liveGlassProfile();
+        return m_glass && m_tint.alphaF() < 1.0 && profile.value(QStringLiteral("automaticContrast"), 1).toBool()
+            ? m_foreground : QColor();
+    }
+
+    void paintContrastBacking(QPainter *painter, const QRectF &repaintArea) override
+    {
+        paintParts(painter, repaintArea, false);
+    }
+
+    void paintParts(QPainter *painter, const QRectF &repaintArea, bool foreground)
+    {
         const QRectF bar = titleBar();
         painter->fillRect(repaintArea, m_tint);
         QRectF bounds = bar.adjusted(captionMargin, 0, 0, 0);
         bounds.setRight(m_buttons.front()->geometry().left() - captionMargin);
-        if (bounds.width() > 0) {
+        if (foreground && bounds.width() > 0) {
             painter->save();
             painter->setClipRect(bounds, Qt::IntersectClip);
             painter->setPen(m_foreground);
@@ -172,7 +200,7 @@ public:
         }
         for (auto *button : m_buttons) {
             if (button->isVisible()) {
-                button->paint(painter, repaintArea);
+                button->paintParts(painter, foreground);
             }
         }
     }
@@ -198,7 +226,7 @@ private:
         const bool lightSurface = profile.contains(QStringLiteral("textColor"))
             ? profile.value(QStringLiteral("textColor")).value<QColor>().lightnessF() < 0.55 : light;
         m_tint = m_glass ? Chengyu::glassTint(lightSurface) : Chengyu::solidTint(light);
-        m_foreground = Chengyu::glassForeground(light);
+        m_foreground = Chengyu::isCompatibleGlassTheme(theme) ? Chengyu::glassForeground(light) : Chengyu::legacyGlassForeground(light);
         updateGeometry();
     }
 
