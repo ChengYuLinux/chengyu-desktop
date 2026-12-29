@@ -12,6 +12,9 @@
 #include <KPackage/Package>
 #include <QJSValue>
 #include <QQmlComponent>
+#include <KLocalizedString>
+#include <KPackage/PackageLoader>
+#include <QLocale>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QScopeGuard>
@@ -36,6 +39,7 @@ AppletContainer::AppletContainer(QQuickItem *parent)
         m_appletItem = qobject_cast<PlasmaQuick::AppletQuickItem *>(contentItem());
         m_backgroundPreview.reset();
         if (m_appletItem) {
+            connect(m_appletItem->applet(), &Plasma::Applet::busyChanged, this, &AppletContainer::launchErrorChanged);
             connect(m_appletItem->applet(), &Plasma::Applet::effectiveBackgroundHintsChanged, this, &AppletContainer::displayBackgroundHintsChanged);
             connect(m_appletItem->applet(), &Plasma::Applet::backgroundHintsChanged, this, &AppletContainer::displayBackgroundHintsChanged);
             connect(m_appletItem->applet(), &Plasma::Applet::immutabilityChanged, this, [this]() {
@@ -49,6 +53,7 @@ AppletContainer::AppletContainer(QQuickItem *parent)
         connectConfigurationRequired();
 
         Q_EMIT appletChanged();
+        Q_EMIT launchErrorChanged();
         Q_EMIT displayBackgroundHintsChanged();
     });
 }
@@ -68,6 +73,32 @@ void AppletContainer::componentComplete()
 PlasmaQuick::AppletQuickItem *AppletContainer::applet()
 {
     return m_appletItem;
+}
+
+QString AppletContainer::launchError() const
+{
+    const auto *applet = m_appletItem ? m_appletItem->applet() : nullptr;
+    if (!applet) {
+        return {};
+    }
+    const auto group = applet->config();
+    auto plugin = group.parent().readEntry("plugin", group.readEntry("plugin", applet->pluginMetaData().pluginId()));
+    if (const auto *containment = applet->containment()) {
+        const auto containmentGroup = containment->config();
+        const auto appletGroup = containmentGroup.group(QStringLiteral("Applets")).group(QString::number(applet->id()));
+        const auto parentGroup = containmentGroup.parent().group(QStringLiteral("Applets")).group(QString::number(applet->id()));
+        plugin = appletGroup.readEntry("plugin", parentGroup.readEntry("plugin", plugin));
+    }
+    if (!applet->pluginMetaData().isValid() || (applet->isBusy() && !plugin.isEmpty()
+        && !KPackage::PackageLoader::self()->loadPackage(QStringLiteral("Plasma/Applet"), plugin).isValid())) {
+        return QLocale().language() == QLocale::Chinese ? QStringLiteral("此小部件未安装")
+            : i18nd("plasmashellprivateplugin", "This widget is not installed.");
+    }
+    if (applet->failedToLaunch()) {
+        const auto error = applet->launchErrorMessage();
+        return error.isEmpty() ? i18nd("plasmashellprivateplugin", "This widget could not be loaded.") : error;
+    }
+    return {};
 }
 
 bool AppletContainer::isDesktopWidgetMutable() const

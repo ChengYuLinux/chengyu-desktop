@@ -12,6 +12,7 @@ Item {
     height: 420
     property string chengyuPlasmaTheme: "chengyu-dark-glass"
     property bool chengyuGlassActive: true
+    property var chengyuGlassProfile: ({})
 
     Rectangle {
         anchors.fill: parent
@@ -61,6 +62,19 @@ Item {
             const y = Math.round(point.y);
             const expectedRed = tint.r * 255 * tint.a + 235 * (1 - tint.a);
             verify(Math.abs(image.red(x, y) - expectedRed) < 8, "The menu must keep the same tint over the page");
+        }
+
+        function test_profileContrast() {
+            page.chengyuPlasmaTheme = "chengyu-dark-glass";
+            try {
+                page.chengyuGlassProfile = {textColor: "white", baseColor: "white"};
+                verify(menu.background.color.hslLightness < 0.4);
+                page.chengyuGlassProfile = {textColor: "black", baseColor: "black"};
+                verify(box.popup.background.color.hslLightness > 0.6);
+            } finally {
+                page.chengyuGlassProfile = {};
+            }
+            compare(menu.background.color, Chengyu.Material.darkPopupTint);
         }
 
         function test_popupWrappers() {

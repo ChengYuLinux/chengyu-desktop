@@ -5,6 +5,8 @@
 */
 
 #include "overvieweffect.h"
+#include "../../../../common/settings/panelappearance.h"
+#include <QDynamicPropertyChangeEvent>
 #include "../../../../common/desktopshortcuts.h"
 #include "effect/effecthandler.h"
 #include "overviewconfig.h"
@@ -21,6 +23,20 @@ using namespace std::chrono_literals;
 
 namespace KWin
 {
+QVariantMap OverviewEffect::glassProfile() const
+{
+    return Chengyu::liveGlassProfile();
+}
+
+bool OverviewEffect::eventFilter(QObject *object, QEvent *event)
+{
+    if (object == QCoreApplication::instance() && event->type() == QEvent::DynamicPropertyChange
+        && static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == Chengyu::glassProfileProperty) {
+        Q_EMIT glassProfileChanged();
+    }
+    return QuickSceneEffect::eventFilter(object, event);
+}
+
 OverviewEffect::OverviewEffect()
     // manages the transition between inactive -> overview
     : m_overviewState(new EffectTogglableState(this))
@@ -33,6 +49,7 @@ OverviewEffect::OverviewEffect()
     , m_shutdownTimer(new QTimer(this))
     , m_manager(new KRunner::RunnerManager(this))
 {
+    QCoreApplication::instance()->installEventFilter(this);
     auto gesture = new EffectTogglableGesture(m_overviewState);
     gesture->addTouchpadSwipeGesture(SwipeDirection::Up, 4);
     gesture->addTouchscreenSwipeGesture(SwipeDirection::Up, 3);

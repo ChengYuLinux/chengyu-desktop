@@ -13,6 +13,7 @@ import org.kde.plasma.components as PlasmaComponents
 import org.kde.plasma.extras as PlasmaExtras
 import org.kde.plasma.plasmoid
 import org.kde.plasma.private.kicker as Kicker
+import org.kde.plasma.private.containmentlayoutmanager as LayoutManager
 
 /* TODO
  * Reverse middleRow layout + keyboard nav + filter list text alignment in rtl locales.
@@ -31,7 +32,8 @@ Kicker.DashboardWindow {
     readonly property bool smallScreen: ((Math.floor(width / Kirigami.Units.iconSizes.huge) <= 22) || (Math.floor(height / Kirigami.Units.iconSizes.huge) <= 14))
 
     readonly property int iconSize: smallScreen ? Kirigami.Units.iconSizes.large : Kirigami.Units.iconSizes.huge
-    readonly property int cellSize: iconSize + (2 * Kirigami.Units.iconSizes.sizeForLabels)
+    readonly property int cellSize: sharedGlass ? iconSize + 44
+        : iconSize + (2 * Kirigami.Units.iconSizes.sizeForLabels)
         + (2 * Kirigami.Units.smallSpacing)
         + (2 * Math.max(highlightItemSvg.margins.top + highlightItemSvg.margins.bottom,
                         highlightItemSvg.margins.left + highlightItemSvg.margins.right))
@@ -39,6 +41,7 @@ Kicker.DashboardWindow {
     readonly property bool searching: searchField.text !== ""
     readonly property string desktopTheme: KSvg.ImageSet.imageSetName
     readonly property bool chengyuTheme: desktopTheme.startsWith("chengyu-")
+    readonly property bool sharedGlass: glassProfile.material !== undefined
 
     signal interactionConcluded()
 
@@ -76,6 +79,15 @@ Kicker.DashboardWindow {
         }
     }
 
+    component LauncherContentGlass: LayoutManager.ChengyuGlassSurface {
+        visible: root.sharedGlass
+        material: root.glassProfile
+        fallbackTint: root.glassTint
+        backdropAvailable: root.glassBlurAvailable
+        radius: Math.min(root.glassProfile.radius ?? 16, width / 2, height / 2)
+        contentSurface: true
+    }
+
     function reset() {
         searchField.clear();
         searchField.forceActiveFocus(Qt.OtherFocusReason)
@@ -92,9 +104,17 @@ Kicker.DashboardWindow {
 
         anchors.fill: parent
 
-        Kirigami.Theme.colorSet: (root.chengyuTheme ? root.desktopTheme.endsWith("-glass") : Plasmoid.configuration.forceDarkMode)
+        Kirigami.Theme.colorSet: !root.chengyuTheme && Plasmoid.configuration.forceDarkMode
             ? Kirigami.Theme.Complementary : Kirigami.Theme.Window
         Kirigami.Theme.inherit: false
+
+        Binding {
+            target: rootItem.Kirigami.Theme
+            property: "textColor"
+            when: root.sharedGlass
+            value: root.glassProfile.textColor ?? (root.glassTint.hslLightness < 0.5 ? "#f3f7fb" : "#152332")
+            restoreMode: Binding.RestoreBindingOrValue
+        }
 
         acceptedButtons: Qt.LeftButton | Qt.RightButton
 
@@ -120,7 +140,26 @@ Kicker.DashboardWindow {
         KSvg.FrameSvgItem {
             anchors.fill: parent
             imagePath: "dialogs/background"
-            visible: root.chengyuTheme
+            visible: root.chengyuTheme && !root.sharedGlass
+        }
+
+        LayoutManager.ChengyuGlassSurface {
+            anchors.fill: parent
+            visible: root.sharedGlass
+            material: root.glassProfile
+            fallbackTint: root.glassTint
+            backdropAvailable: root.glassBlurAvailable
+            border.width: 0
+        }
+
+        LauncherContentGlass {
+            anchors.fill: searchField
+            color: Qt.alpha(tint, Math.max(fillAlpha, 0.35))
+            gradient: null
+            border.width: searchField.activeFocus ? 1 : 0
+            border.color: Qt.alpha(rootItem.Kirigami.Theme.textColor, 0.55)
+            anchors.margins: -Kirigami.Units.smallSpacing
+            radius: Math.min(root.glassProfile.radius ?? 16, height / 2)
         }
 
         Connections {
@@ -239,6 +278,27 @@ Kicker.DashboardWindow {
 
         PlasmaExtras.SearchField {
             id: searchField
+            Binding {
+                target: searchField.Kirigami.Theme
+                property: "textColor"
+                when: root.sharedGlass
+                value: root.glassProfile.textColor ?? rootItem.Kirigami.Theme.textColor
+                restoreMode: Binding.RestoreBindingOrValue
+            }
+            Binding {
+                target: searchField
+                property: "placeholderTextColor"
+                when: root.sharedGlass
+                value: root.glassProfile.disabledColor ?? rootItem.Kirigami.Theme.textColor
+                restoreMode: Binding.RestoreBindingOrValue
+            }
+            Binding {
+                target: searchField.background
+                property: "opacity"
+                when: root.sharedGlass && !!searchField.background
+                value: 0
+                restoreMode: Binding.RestoreBindingOrValue
+            }
 
             // actions should ostly apply to the runner grid, but there are a few ways to
             // have focus on the search field and have something visually selected, so
@@ -412,6 +472,12 @@ Kicker.DashboardWindow {
                     (middleRow.width - filterListColumn.width - splitter.width - 3 * middleRow.spacing
                         - 3 * Kirigami.Units.gridUnit) / root.cellSize) - 1)
                 readonly property int columns: Math.min(Plasmoid.configuration.favoritesColumns, maxColumns)
+
+                LauncherContentGlass {
+                    anchors.fill: parent
+                    anchors.margins: -Kirigami.Units.smallSpacing
+                    z: -1
+                }
 
                 Kirigami.Heading {
                     id: favoritesColumnLabel
@@ -607,6 +673,12 @@ Kicker.DashboardWindow {
                     if (visibleGrid) {
                         visibleGrid.tryActivate(row, col);
                     }
+                }
+
+                LauncherContentGlass {
+                    anchors.fill: parent
+                    anchors.margins: -Kirigami.Units.smallSpacing
+                    z: -1
                 }
 
                 Item {
@@ -844,6 +916,12 @@ Kicker.DashboardWindow {
                 width: Math.min(preferredWidth, middleRow.width / 3)
 
                 property real preferredWidth: root.cellSize * 2
+
+                LauncherContentGlass {
+                    anchors.fill: parent
+                    anchors.margins: -Kirigami.Units.smallSpacing
+                    z: -1
+                }
 
                 PlasmaComponents.ScrollView {
                     id: filterListScrollArea

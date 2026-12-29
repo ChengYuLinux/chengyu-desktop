@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "../glass/glassprofilewatcher.h"
 #include "../glass/bluravailability.h"
 #include "../glass/widgetframe.h"
 #include "../settings/themepreviewwatcher.h"
@@ -27,7 +28,9 @@
 #include <QProxyStyle>
 #include <QQuickItem>
 #include <QQuickWidget>
+#include <QQmlEngine>
 #include <QQuickWindow>
+#include <QQuickView>
 #include <QQmlContext>
 #include <QScopedValueRollback>
 #include <QScrollBar>
@@ -132,6 +135,9 @@ void sealQuickPopup(QQuickItem *popup, const QColor &surface)
         if (node != popup && (node->width() < popup->width() * 0.75 || node->height() < popup->height() * 0.75)) {
             return;
         }
+        if (node->property("chengyuLocalGlass").toBool()) {
+            return;
+        }
         const QVariant value = node->property("color");
         if (!value.canConvert<QColor>()) {
             return;
@@ -223,6 +229,11 @@ public:
         , m_sidebar(application)
     {
         if (followsTheme()) {
+            // The initial profile is loaded synchronously. Read it before
+            // caching the palette, even when the first widget is a menu.
+            if (Chengyu::isSession()) {
+                Chengyu::GlassProfileWatcher::instance();
+            }
             readMaterial();
             m_watcher = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("plasmarc")));
             m_materialRefresh.setSingleShot(true);
@@ -244,6 +255,9 @@ public:
             if (Chengyu::isSession()) {
                 connect(Chengyu::BlurAvailability::instance(), &Chengyu::BlurAvailability::changed, this, [this] {
                     updateTerminalOpacity();
+                    m_materialRefresh.start(0);
+                });
+                connect(Chengyu::GlassProfileWatcher::instance(), &Chengyu::GlassProfileWatcher::changed, this, [this] {
                     m_materialRefresh.start(0);
                 });
                 new Chengyu::ThemePreviewWatcher(this);
@@ -294,15 +308,22 @@ public:
         if (m_application == Application::Dolphin && widget->inherits("KItemListContainerViewport")) {
             updateViewportBackground(widget);
         }
+        if (m_application == Application::Dolphin && Chengyu::isSession() && widget->objectName() == u"placesDock"
+            && !widget->property("_chengyuOriginalPlacesMinimum").isValid()) {
+            widget->setProperty("_chengyuOriginalPlacesMinimum", widget->minimumWidth());
+            widget->setMinimumWidth(qMax(widget->minimumWidth(), widget->fontMetrics().height() * 9));
+        }
         if (isFileDialogContent(widget)) {
             if (auto *view = qobject_cast<QAbstractItemView *>(widget)) {
                 updateViewportBackground(view->viewport());
             }
         }
-        if (m_application == Application::Settings) {
+        if (m_application == Application::Settings || m_application == Application::Suite) {
             if (auto *header = qobject_cast<QHeaderView *>(widget)) {
                 updateViewportBackground(header->viewport());
             }
+        }
+        if (m_application == Application::Settings) {
             if (auto *quick = qobject_cast<QQuickWidget *>(widget)) {
                 auto format = quick->format();
                 if (format.alphaBufferSize() < 8 && !quick->quickWindow()->isSceneGraphInitialized()) {
@@ -354,7 +375,13 @@ public:
 
     void unpolish(QWidget *widget) override
     {
+        const auto placesMinimum = widget->property("_chengyuOriginalPlacesMinimum");
+        if (placesMinimum.isValid()) {
+            widget->setMinimumWidth(placesMinimum.toInt());
+            widget->setProperty("_chengyuOriginalPlacesMinimum", {});
+        }
         widget->removeEventFilter(this);
+        updatePageFill(widget, false);
         updateTerminalGlass(widget, false);
         if (isGlassWindow(widget) && !usesProfileBlur(widget)) {
             if (auto *window = widget->windowHandle()) {
@@ -417,8 +444,32 @@ public:
         return size;
     }
 
+    void drawItemText(QPainter *painter, const QRect &rect, int flags, const QPalette &palette, bool enabled,
+                      const QString &text, QPalette::ColorRole role) const override
+    {
+        if (!builtinMaterial() || !glassActive() || (role != QPalette::ButtonText && role != QPalette::WindowText
+            && role != QPalette::Text && role != QPalette::HighlightedText)) {
+            QProxyStyle::drawItemText(painter, rect, flags, palette, enabled, text, role);
+            return;
+        }
+        const auto profile = Chengyu::liveGlassProfile();
+        const auto key = !enabled ? QStringLiteral("disabledColor")
+            : role == QPalette::HighlightedText ? QStringLiteral("selectedColor") : QStringLiteral("textColor");
+        auto colors = palette;
+        if (profile.contains(key)) {
+            colors.setColor(role, profile.value(key).value<QColor>());
+        }
+        QProxyStyle::drawItemText(painter, rect, flags, colors, enabled, text, role);
+    }
+
     void drawControl(ControlElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const override
     {
+        if (element == CE_MenuItem && builtinMaterial() && glassActive()) {
+            if (const auto *menu = qstyleoption_cast<const QStyleOptionMenuItem *>(option)) {
+                Chengyu::drawGlassMenuItem(baseStyle(), *menu, painter, widget);
+                return;
+            }
+        }
         if (element == CE_ShapedFrame && qobject_cast<const QAbstractItemView *>(widget) && m_sidebar.rootFor(widget)) {
             return;
         }
@@ -582,6 +633,30 @@ public:
             painter->restore();
             return;
         }
+        if (control == CC_ScrollBar && builtinMaterial() && glassActive() && widget && !isPopup(widget->window())) {
+            if (const auto *scroll = qstyleoption_cast<const QStyleOptionSlider *>(option)) {
+                // Only the thumb is visible on glass. Keep Breeze's native hit targets.
+                if (scroll->minimum == scroll->maximum || !scroll->subControls.testFlag(SC_ScrollBarSlider)) {
+                    return;
+                }
+                QRectF thumb = subControlRect(CC_ScrollBar, scroll, SC_ScrollBarSlider, widget);
+                const bool vertical = scroll->orientation == Qt::Vertical;
+                const qreal thickness = vertical ? thumb.width() : thumb.height();
+                const qreal inset = qMax(0.0, (thickness - (scroll->state.testFlag(State_MouseOver) ? 7 : 5)) / 2);
+                thumb = vertical ? thumb.adjusted(inset, 0, -inset, 0) : thumb.adjusted(0, inset, 0, -inset);
+                auto ink = Chengyu::glassForeground(m_plasmaTheme == u"chengyu-light-glass");
+                ink.setAlphaF(!scroll->state.testFlag(State_Enabled) ? 0.24 : scroll->state.testFlag(State_Sunken) ? 0.90
+                    : scroll->state.testFlag(State_MouseOver) ? 0.75 : 0.50);
+                painter->save();
+                painter->setRenderHint(QPainter::Antialiasing);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(ink);
+                const qreal radius = qMin(thumb.width(), thumb.height()) / 2;
+                painter->drawRoundedRect(thumb, radius, radius);
+                painter->restore();
+                return;
+            }
+        }
         if (glassControls() && control == CC_ComboBox) {
             if (const auto *combo = qstyleoption_cast<const QStyleOptionComboBox *>(option)) {
                 if (combo->frame && (combo->subControls & SC_ComboBoxFrame)) {
@@ -690,12 +765,12 @@ public:
         if (glassControls() && (element == PE_IndicatorCheckBox || element == PE_IndicatorRadioButton)) {
             const bool radio = element == PE_IndicatorRadioButton;
             auto indicator = *option;
-            indicator.state.setFlag(State_HasFocus, false);
             Chengyu::drawGlassControl(*painter, indicator, widgetTint(), Chengyu::GlassControlSurface::Input, radio ? option->rect.height() / 2.0 : 4);
             if (option->state & (State_On | State_NoChange)) {
                 const QRectF rect(option->rect);
                 const auto center = rect.center();
-                const QColor mark = option->palette.color(QPalette::Text);
+                const QColor mark = option->state.testFlag(State_Enabled) ? option->palette.color(QPalette::Text)
+                    : option->palette.color(QPalette::Disabled, QPalette::Text);
                 painter->save();
                 painter->setRenderHint(QPainter::Antialiasing);
                 if (radio) {
@@ -832,7 +907,11 @@ protected:
             m_materialRefresh.start(0);
         }
         if (event->type() == QEvent::Show) {
-            if (auto *shown = qobject_cast<QWidget *>(object); shown && isItemViewPopupWindow(shown)) {
+            auto *shown = qobject_cast<QWidget *>(object);
+            if (shown && (shown->autoFillBackground() || shown->property("_chengyuPageFill").isValid())) {
+                updatePageFill(shown, builtinMaterial() && glassActive());
+            }
+            if (shown && isItemViewPopupWindow(shown)) {
                 markPopupContents(shown);
             } else if (shown && shown->isWindow() && isPopup(shown) && !qobject_cast<QMenu *>(shown) && shown->windowType() != Qt::ToolTip) {
                 markPopupContents(shown);
@@ -860,6 +939,12 @@ protected:
             sealQuickOverlay(quickWindow, popupSurface(&option, false));
         }
         if (m_application == Application::Suite) {
+            if (event->type() == QEvent::Show || event->type() == QEvent::Resize) {
+                if (auto *tip = qobject_cast<QQuickWindow *>(object); tip && tip->type() == Qt::ToolTip && builtinMaterial()) {
+                    const bool blur = glassActive() && m_blurAvailable && Chengyu::liveGlassProfile().value(QStringLiteral("blur"), 5).toInt() > 0;
+                    KWindowEffects::enableBlurBehind(tip, blur, Chengyu::glassPopupRegion(QRect(QPoint(), tip->size())));
+                }
+            }
             if (object == qApp && event->type() == QEvent::DynamicPropertyChange
                 && static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == "_chengyuPreservePalette") {
                 m_materialRefresh.start(0);
@@ -905,7 +990,7 @@ protected:
                 if (widget && widget->inherits("KItemListContainerViewport")) {
                     updateViewportBackground(widget);
                 }
-            } else if (m_application == Application::Settings) {
+            } else if (m_application == Application::Settings || m_application == Application::Suite) {
                 if (auto *header = qobject_cast<QHeaderView *>(object)) {
                     updateViewportBackground(header->viewport());
                 }
@@ -933,6 +1018,26 @@ protected:
     }
 
 private:
+    // KPageDialog wraps each page in a stack and often a scroll area.
+    // Clear only the page scaffolding, never preview canvases or color wells.
+    static void updatePageFill(QWidget *widget, bool glass)
+    {
+        constexpr auto saved = "_chengyuPageFill";
+        const auto previous = widget->property(saved);
+        const auto *parent = widget->parentWidget();
+        const bool page = glass && parent && !widget->isWindow() && widget->window()->inherits("KPageDialog")
+            && (widget->inherits("QStackedWidget") || parent->inherits("QStackedWidget")
+                || parent->inherits("QAbstractItemView") || parent->inherits("QScrollArea")
+                || (parent->parentWidget() && parent->parentWidget()->inherits("QScrollArea")));
+        if (page && widget->autoFillBackground()) {
+            widget->setProperty(saved, true);
+            widget->setAutoFillBackground(false);
+        } else if (!page && previous.isValid()) {
+            widget->setAutoFillBackground(previous.toBool());
+            widget->setProperty(saved, {});
+        }
+    }
+
     bool isFileDialogContent(const QWidget *widget) const
     {
         return (m_application == Application::Shell || m_application == Application::Dolphin || m_application == Application::Suite)
@@ -1075,7 +1180,8 @@ private:
         if (!handle || !handle->handle() || usesProfileBlur(window)) {
             return;
         }
-        const bool enabled = glassActive() && (!builtinMaterial() || (m_blurAvailable && !isPopup(window)));
+        const bool enabled = glassActive() && (!builtinMaterial() || (m_blurAvailable
+            && Chengyu::liveGlassProfile().value(QStringLiteral("blur"), 5).toInt() > 0));
         const QRegion region = enabled && isPopup(window) ? Chengyu::glassPopupRegion(window->rect()) : QRegion();
         KWindowEffects::enableBlurBehind(handle, enabled, region);
     }
@@ -1090,7 +1196,7 @@ private:
         if (!builtinMaterial()) {
             return Chengyu::popupTint(surface(option));
         }
-        return glassActive() ? Chengyu::glassPopupWidgetTint()
+        return glassActive() ? Chengyu::glassPopupWidgetTint(m_blurAvailable)
             : Chengyu::solidPopupColor(option->palette, tooltip ? QPalette::ToolTipBase : QPalette::Window);
     }
 
@@ -1147,7 +1253,11 @@ private:
             return {};
         }
         if (m_glass) {
-            return glassColorScheme(m_plasmaTheme == u"chengyu-light-glass");
+            const auto profile = Chengyu::liveGlassProfile();
+            const bool light = profile.contains(QStringLiteral("textColor"))
+                ? profile.value(QStringLiteral("textColor")).value<QColor>().lightnessF() < 0.55
+                : m_plasmaTheme == u"chengyu-light-glass";
+            return glassColorScheme(light);
         }
         if (m_plasmaTheme == u"chengyu-light" || m_plasmaTheme == u"chengyu-dark") {
             // The application can keep its previous palette while KDE reloads the system scheme.
@@ -1179,17 +1289,20 @@ private:
     {
         auto *context = quick->rootContext();
         const QString propertyName = QStringLiteral("chengyuPlasmaTheme");
+        const auto profile = Chengyu::liveGlassProfile();
         const auto baseTint = m_glass ? QVariant(builtinMaterial() ? windowTint() : widgetTint()) : QVariant();
         const bool glass = m_glass && (!builtinMaterial() || m_blurAvailable);
         const bool liquid = glass && Chengyu::inlineGlassMaterial().liquid;
         if (context->contextProperty(propertyName).toString() != m_plasmaTheme
             || context->contextProperty(QStringLiteral("chengyuGlassActive")) != QVariant(glass)
+            || context->contextProperty(QStringLiteral("chengyuGlassProfile")).toMap() != profile
             || context->contextProperty(QStringLiteral("chengyuPopupBaseTint")) != baseTint
             || context->contextProperty(QStringLiteral("chengyuLiquidMaterial")).toBool() != liquid) {
             context->setContextProperties({
                 {propertyName, m_plasmaTheme},
                 {QStringLiteral("chengyuGlassActive"), glass},
                 {QStringLiteral("chengyuDialogTint"), builtinMaterial() ? windowTint() : dialogTint()},
+                {QStringLiteral("chengyuGlassProfile"), profile},
                 {QStringLiteral("chengyuPopupBaseTint"), baseTint},
                 {QStringLiteral("chengyuLiquidMaterial"), liquid},
             });
@@ -1220,6 +1333,11 @@ private:
             && (builtinMaterial() ? m_blurAvailable
                 : QGuiApplication::platformName().startsWith(u"wayland") || KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind));
         window->setProperty("_chengyuGlassActive", glass);
+        auto *view = qobject_cast<QQuickView *>(window);
+        if (auto *context = view ? view->rootContext() : QQmlEngine::contextForObject(window)) {
+            context->setContextProperty(QStringLiteral("chengyuSuiteGlass"), glass);
+            context->setContextProperty(QStringLiteral("chengyuSuiteProfile"), Chengyu::liveGlassProfile());
+        }
         const auto fallbackRole = window->property("_chengyuSolidColorRole");
         const auto role = fallbackRole.isValid() ? static_cast<QPalette::ColorRole>(fallbackRole.toInt()) : QPalette::Window;
         window->setColor(glass ? QColor::fromRgba(qPremultiply(widgetTint().rgba())) : QApplication::palette().color(role));
@@ -1231,9 +1349,31 @@ private:
         m_plasmaTheme = Chengyu::plasmaTheme();
         const bool session = Chengyu::isSession();
         m_blurAvailable = builtinMaterial() && Chengyu::BlurAvailability::instance()->available();
-        m_glass = !session || Chengyu::isCompatibleGlassTheme(m_plasmaTheme);
+        m_glass = !session || Chengyu::glassEnabled();
+        if (session && m_application == Application::Suite) {
+            qApp->setProperty("_chengyuGlassActive", m_glass && m_blurAvailable);
+            qApp->setProperty("_chengyuSuiteProfile", Chengyu::liveGlassProfile());
+        }
         if (session) {
-            m_sessionTint = Chengyu::glassTint(m_plasmaTheme == u"chengyu-light-glass");
+            const auto profile = Chengyu::liveGlassProfile();
+            const bool light = profile.contains(QStringLiteral("textColor"))
+                ? profile.value(QStringLiteral("textColor")).value<QColor>().lightnessF() < 0.55
+                : m_plasmaTheme == u"chengyu-light-glass";
+            m_sessionTint = Chengyu::glassTint(light);
+            if (m_application == Application::Terminal || m_application == Application::Dolphin) {
+                QVariantMap colors;
+                if (m_glass && m_blurAvailable) {
+                    const auto ink = Chengyu::liveGlassProfile().value(QStringLiteral("textColor"), QColor(Qt::white)).value<QColor>();
+                    auto base = m_sessionTint;
+                    if (!Chengyu::liveGlassProfile().contains(QStringLiteral("baseColor"))) {
+                        base = Chengyu::solidTint(ink.lightnessF() < 0.55);
+                        base.setAlphaF(m_sessionTint.alphaF());
+                    }
+                    colors.insert(QStringLiteral("background"), base);
+                    colors.insert(QStringLiteral("foreground"), ink);
+                }
+                qApp->setProperty("_chengyuTerminalColors", colors);
+            }
         }
     }
 
@@ -1248,7 +1388,9 @@ private:
     QColor dialogTint() const
     {
         if (!Chengyu::isMacTahoeGlass(m_plasmaTheme)) {
-            return Chengyu::glassDialogTint(m_plasmaTheme == u"chengyu-light-glass");
+            auto tint = widgetTint();
+            tint.setAlphaF(Chengyu::adjustedGlassOpacity(Chengyu::chromeMaterial().dialogOpacity));
+            return tint;
         }
         auto color = widgetTint();
         if (color.alphaF() < 1) {
@@ -1342,9 +1484,55 @@ private:
             if (qApp->property("KDE_COLOR_SCHEME_PATH").toString() != path) {
                 qApp->setProperty("KDE_COLOR_SCHEME_PATH", path);
             }
-            const auto palette = KColorScheme::createApplicationPalette(config);
+            auto palette = KColorScheme::createApplicationPalette(config);
+            const auto profile = Chengyu::liveGlassProfile();
+            if (Chengyu::isGlass(m_plasmaTheme) && profile.contains(QStringLiteral("textColor"))) {
+                const auto ink = Chengyu::glassForeground();
+                for (auto role : {QPalette::Text, QPalette::WindowText, QPalette::ButtonText, QPalette::ToolTipText}) {
+                    palette.setColor(QPalette::Active, role, ink);
+                    palette.setColor(QPalette::Inactive, role, ink);
+                }
+            }
+            if (Chengyu::isGlass(m_plasmaTheme)) {
+                if (profile.value(QStringLiteral("automaticContrast"), 1).toBool()) {
+                    const auto ink = Chengyu::glassForeground();
+                    const bool pale = ink.lightnessF() > 0.55;
+                    palette.setColor(QPalette::Highlight, pale ? QColor(29, 91, 123) : QColor(178, 218, 239));
+                    palette.setColor(QPalette::AlternateBase, pale ? QColor(255, 255, 255, 14) : QColor(0, 0, 0, 14));
+                    palette.setColor(QPalette::Link, pale ? QColor(151, 224, 255) : QColor(0, 73, 122));
+                    palette.setColor(QPalette::LinkVisited, pale ? QColor(218, 200, 255) : QColor(80, 47, 129));
+                    palette.setColor(QPalette::PlaceholderText, pale ? QColor(215, 226, 236) : QColor(46, 62, 79));
+                    for (const auto role : {QPalette::Button, QPalette::ToolTipBase}) {
+                        palette.setColor(role, Chengyu::solidTint(!pale));
+                    }
+                }
+                if (profile.contains(QStringLiteral("disabledColor"))) {
+                    const auto disabled = profile.value(QStringLiteral("disabledColor")).value<QColor>();
+                    for (auto role : {QPalette::Text, QPalette::WindowText, QPalette::ButtonText, QPalette::ToolTipText}) {
+                        palette.setColor(QPalette::Disabled, role, disabled);
+                    }
+                }
+                if (profile.contains(QStringLiteral("selectedColor"))) {
+                    palette.setColor(QPalette::HighlightedText, profile.value(QStringLiteral("selectedColor")).value<QColor>());
+                }
+            }
             if (palette != QApplication::palette()) {
                 QApplication::setPalette(palette);
+            }
+        }
+        if (Chengyu::isSession() && m_application != Application::Shell) {
+            for (auto *widget : QApplication::allWidgets()) {
+                if (widget->autoFillBackground() || widget->property("_chengyuPageFill").isValid()) {
+                    updatePageFill(widget, builtinMaterial() && glassActive());
+                }
+                if (widget->inherits("QToolButton") || widget->inherits("QToolBar")) {
+                    auto palette = widget->palette();
+                    for (const auto role : {QPalette::WindowText, QPalette::ButtonText, QPalette::Text, QPalette::HighlightedText}) {
+                        palette.setColor(QPalette::Active, role, QApplication::palette().color(QPalette::Active, role));
+                        palette.setColor(QPalette::Inactive, role, QApplication::palette().color(QPalette::Inactive, role));
+                    }
+                    widget->setPalette(palette);
+                }
             }
         }
         if (m_application == Application::Terminal && Chengyu::isSession()) {
@@ -1358,6 +1546,7 @@ private:
         for (auto *window : QApplication::topLevelWidgets()) {
             if (isGlassWindow(window)) {
                 updateWindowMaterial(window);
+                window->update();
             }
         }
         const bool hasSidebar = m_sidebar.isEnabled();

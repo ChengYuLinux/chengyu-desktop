@@ -14,6 +14,7 @@ import org.kde.ksvg as KSvg
 import org.kde.taskmanager as TaskManager
 import org.kde.kwindowsystem
 import org.kde.kirigami as Kirigami
+import org.kde.plasma.private.containmentlayoutmanager as LayoutManager
 import org.kde.plasma.shell
 import org.kde.plasma.workspace.keyboardlayout as Keyboards
 
@@ -31,6 +32,18 @@ Item {
         || KSvg.ImageSet.imageSetName === "chengyu-dark-glass"
     readonly property bool singleFrame: chengyuGlass || macTahoeGlass
     readonly property bool solidFrame: isOpaque || (macTahoeGlass && isAdaptive && touchingWindowOrKeyboard)
+
+    readonly property var appearance: panel.chengyuAppearance
+    readonly property bool hasChengyuSurface: appearance.shape !== undefined
+    readonly property int chengyuFloatingGap: appearance.gap ?? 8
+    readonly property bool transparentSurface: hasChengyuSurface && appearance.shape === 2
+    readonly property bool adaptivePanelInk: hasChengyuSurface && (transparentSurface || appearance.material !== 3)
+    readonly property rect chengyuSurfaceRect: Qt.rect(floatingTranslucentItem.x, floatingTranslucentItem.y,
+                                                      floatingTranslucentItem.width, floatingTranslucentItem.height)
+    readonly property real chengyuSurfaceRadius: hasChengyuSurface && appearance.shape === 1
+        ? Math.min(appearance.radius, Math.min(chengyuSurfaceRect.width, chengyuSurfaceRect.height) / 2) : 0
+    readonly property var chengyuInputRects: transparentSurface ? containment?.chengyuInputRects?.map(rect =>
+        Qt.rect(containmentParent.x + rect.x, containmentParent.y + rect.y, rect.width, rect.height)) ?? [] : []
 
     readonly property real spacingAtMinSize: Math.floor(Math.max(1, panel.thickness - Kirigami.Units.iconSizes.smallMedium)/2)
     KSvg.FrameSvgItem {
@@ -57,10 +70,10 @@ Item {
 
     // NOTE: Many of the properties in this file are accessed directly in C++ PanelView!
     // If you change these, make sure to also correct the related code in panelview.cpp.
-    readonly property int fixedBottomFloatingPadding: floating && (floatingPrefix ? floatingPanelSvg.fixedMargins.bottom : 8)
-    readonly property int fixedLeftFloatingPadding: floating && (floatingPrefix ? floatingPanelSvg.fixedMargins.left   : 8)
-    readonly property int fixedRightFloatingPadding: floating && (floatingPrefix ? floatingPanelSvg.fixedMargins.right  : 8)
-    readonly property int fixedTopFloatingPadding: floating && (floatingPrefix ? floatingPanelSvg.fixedMargins.top    : 8)
+    readonly property int fixedBottomFloatingPadding: floating ? (hasChengyuSurface ? chengyuFloatingGap : (floatingPrefix ? floatingPanelSvg.fixedMargins.bottom : 8)) : 0
+    readonly property int fixedLeftFloatingPadding: floating ? (hasChengyuSurface ? chengyuFloatingGap : (floatingPrefix ? floatingPanelSvg.fixedMargins.left : 8)) : 0
+    readonly property int fixedRightFloatingPadding: floating ? (hasChengyuSurface ? chengyuFloatingGap : (floatingPrefix ? floatingPanelSvg.fixedMargins.right : 8)) : 0
+    readonly property int fixedTopFloatingPadding: floating ? (hasChengyuSurface ? chengyuFloatingGap : (floatingPrefix ? floatingPanelSvg.fixedMargins.top : 8)) : 0
 
     readonly property int topPadding: Math.round(Math.min(thickPanelSvg.fixedMargins.top + Kirigami.Units.smallSpacing, spacingAtMinSize));
     readonly property int bottomPadding: Math.round(Math.min(thickPanelSvg.fixedMargins.bottom + Kirigami.Units.smallSpacing, spacingAtMinSize));
@@ -156,7 +169,7 @@ Item {
 
     KSvg.FrameSvgItem {
         id: translucentItem
-        visible: !root.singleFrame && root.floatingness === 0 && root.panelOpacity !== 1
+        visible: !root.hasChengyuSurface && !root.singleFrame && root.floatingness === 0 && root.panelOpacity !== 1
         enabledBorders: panel.enabledBorders
         anchors.fill: floatingTranslucentItem
         imagePath: root.containment?.plasmoid?.backgroundHints === PlasmaCore.Types.NoBackground ? "" : "widgets/panel-background"
@@ -165,7 +178,7 @@ Item {
         id: floatingTranslucentItem
         // A glass panel keeps one frame and mask while its position animates.
         // Blending two translucent frames would briefly increase the tint opacity.
-        visible: root.singleFrame || (root.floatingness !== 0 && root.panelOpacity !== 1)
+        visible: !root.hasChengyuSurface && (root.singleFrame || (root.floatingness !== 0 && root.panelOpacity !== 1))
         enabledBorders: root.chengyuGlass || root.floatingness === 0 ? panel.enabledBorders : KSvg.FrameSvg.AllBorders
         x: root.rightEdge ? root.fixedLeftFloatingPadding + root.fixedRightFloatingPadding * (1 - root.floatingness) : root.leftFloatingPadding
         y: root.bottomEdge ? root.fixedTopFloatingPadding + root.fixedBottomFloatingPadding * (1 - root.floatingness) : root.topFloatingPadding
@@ -177,18 +190,29 @@ Item {
     }
     KSvg.FrameSvgItem {
         id: floatingOpaqueItem
-        visible: !root.singleFrame && root.floatingness !== 0 && root.panelOpacity !== 0
+        visible: !root.hasChengyuSurface && !root.singleFrame && root.floatingness !== 0 && root.panelOpacity !== 0
         opacity: root.panelOpacity
         anchors.fill: floatingTranslucentItem
         imagePath: root.containment?.plasmoid?.backgroundHints === PlasmaCore.Types.NoBackground ? "" : "solid/widgets/panel-background"
     }
     KSvg.FrameSvgItem {
         id: opaqueItem
-        visible: !root.singleFrame && root.panelOpacity !== 0 && root.floatingness === 0
+        visible: !root.hasChengyuSurface && !root.singleFrame && root.panelOpacity !== 0 && root.floatingness === 0
         opacity: root.panelOpacity
         enabledBorders: panel.enabledBorders
         anchors.fill: floatingTranslucentItem
         imagePath: root.containment?.plasmoid?.backgroundHints === PlasmaCore.Types.NoBackground ? "" : "solid/widgets/panel-background"
+    }
+
+    LayoutManager.ChengyuGlassSurface {
+        id: chengyuSurface
+
+        visible: root.hasChengyuSurface && !root.transparentSurface
+        anchors.fill: floatingTranslucentItem
+        radius: root.chengyuSurfaceRadius
+        material: root.appearance
+        backdropAvailable: panel.chengyuPanelBlurAvailable
+        fallbackTint: Kirigami.Theme.backgroundColor
     }
 
     Keys.onEscapePressed: {
@@ -199,7 +223,7 @@ Item {
     property bool isTransparent: panel.opacityMode === Panel.Translucent
     property bool isAdaptive: panel.opacityMode === Panel.Adaptive
     property bool floating: panel.floating
-    property var stateTriggers: [floating, touchingWindowOrKeyboard, isOpaque, isAdaptive, isTransparent, chengyuGlass, containment, panel.floatingApplets]
+    property var stateTriggers: [floating, touchingWindowOrKeyboard, isOpaque, isAdaptive, isTransparent, chengyuGlass, containment, panel.floatingApplets, panel.visibilityMode, hasChengyuSurface]
     onStateTriggersChanged: {
         let opaqueApplets = false
         let floatingApplets = false
@@ -226,7 +250,7 @@ Item {
         // Exceptions: panels with not NormalPanel visibilityMode
         // should never de-float, and we should not have transparent
         // panels when on X11 with compositing not active.
-        if (panel.visibilityMode != Panel.NormalPanel && floating) {
+        if (floating && (root.hasChengyuSurface || panel.visibilityMode !== Panel.NormalPanel)) {
             floatingnessTarget = 1
             floatingApplets = true
         }
@@ -373,6 +397,28 @@ Item {
             return prefix;
         }
     }
+    Kirigami.ImageColors {
+        id: wallpaperColors
+        source: root.adaptivePanelInk ? panel.chengyuDesktopRoot?.chengyuWallpaper ?? null : null
+    }
+
+    Binding {
+        target: containmentParent.Kirigami.Theme
+        property: "textColor"
+        when: root.adaptivePanelInk || !!root.appearance.textColor
+        value: {
+            if (root.appearance.textColor) {
+                return root.appearance.textColor;
+            }
+            // Blend the estimated backdrop and the tint before choosing symbol contrast.
+            const tintCoverage = root.transparentSurface ? 0 : chengyuSurface.fillAlpha;
+            const backdrop = wallpaperColors.palette.length > 0 ? wallpaperColors.dominant.hslLightness : 0.26;
+            const lightness = backdrop * (1 - tintCoverage) + chengyuSurface.tint.hslLightness * tintCoverage;
+            return lightness >= 0.58 ? "#15202b" : "#f2f6fa";
+        }
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+
     Item {
         id: containmentParent
         anchors.centerIn: root.isOpaque ? floatingOpaqueItem : floatingTranslucentItem

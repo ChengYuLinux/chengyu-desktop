@@ -13,6 +13,7 @@ import org.kde.kirigami as Kirigami
 
 Item {
     id: wrapper
+    property var sessionColors: ({})
 
     // If we're using software rendering, draw outlines instead of shadows
     // See https://bugs.kde.org/show_bug.cgi?id=398317
@@ -78,6 +79,7 @@ Item {
         Kirigami.Icon {
             id: faceIcon
             source: wrapper.iconSource
+            color: wrapper.sessionColors.iconColor ?? Kirigami.Theme.textColor
             visible: face.status === Image.Error || face.status === Image.Null
             anchors.fill: parent
         }
@@ -116,6 +118,7 @@ Item {
 
         width: wrapper.constrainText ? parent.width : undefined
         text: wrapper.name
+        color: wrapper.sessionColors.textColor ?? Kirigami.Theme.textColor
         textFormat: Text.PlainText
         style: wrapper.softwareRendering ? Text.Outline : Text.Normal
         styleColor: wrapper.softwareRendering ? Kirigami.Theme.backgroundColor : "transparent" //no outline, doesn't matter

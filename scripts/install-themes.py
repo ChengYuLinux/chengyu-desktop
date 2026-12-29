@@ -247,6 +247,8 @@ def main(prefix):
         package = share / "plasma/look-and-feel" / package_id
         shutil.copytree(BASE, package, dirs_exist_ok=True)
         metadata = json.loads((BASE / "metadata.json").read_text())
+        if glass:
+            name, chinese = "Glass", "玻璃"
         metadata["KPlugin"].update({"Id": package_id, "Name": f"Chengyu {name}", "Name[zh_CN]": f"澄屿{chinese}"})
         install_text(package / "metadata.json", json.dumps(metadata, ensure_ascii=False, indent=4) + "\n")
         install_text(package / "contents/colors", colors)
@@ -299,6 +301,12 @@ def main(prefix):
                     surface_opacity = "1" if variant_dir == "solid" else opacity
                     target_frame = general_frame.replace("@GLASS_OPACITY@", surface_opacity)
                 install_text(theme / variant_dir / target, target_frame)
+        if glass:
+            # Keep the native notification geometry while its shared material paints the fill.
+            notification_frame = general_frame.replace("@GLASS_OPACITY@", "0").replace("@EDGE_OPACITY@", "0")
+            notification_frame = notification_frame.replace(f'stroke-opacity="{material["EdgeOpacity"]}"', 'stroke-opacity="0"')
+            for variant_dir in ("", "solid", "translucent"):
+                install_text(theme / variant_dir / "dialogs/chengyu-notification.svg", notification_frame)
         install_text(theme / "widgets/translucentbackground.svg", general_frame.replace("@GLASS_OPACITY@", opacity))
         if glass:
             install_text(theme / "widgets/lineedit.svg", glass_line_edit(frame, tint, edge, material))

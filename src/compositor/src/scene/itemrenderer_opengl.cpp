@@ -5,6 +5,7 @@
 */
 
 #include "scene/itemrenderer_opengl.h"
+#include "scene/glasscontrast.h"
 #include "core/colorpipeline.h"
 #include "core/pixelgrid.h"
 #include "core/renderdevice.h"
@@ -26,6 +27,12 @@
 
 namespace KWin
 {
+
+GlassContrast &currentGlassContrast()
+{
+    static thread_local GlassContrast contrast;
+    return contrast;
+}
 
 ItemRendererOpenGL::ItemRendererOpenGL(RenderDevice *device)
     : ItemRenderer(device)
@@ -314,6 +321,9 @@ bool ItemRendererOpenGL::createRenderNode(Item *item, RenderContext *context, co
                     renderNode.traits = ShaderTrait::MapExternalTexture;
                 } else {
                     renderNode.traits = ShaderTrait::MapTexture;
+                    if (currentGlassContrast().texture && renderNode.hasAlpha) {
+                        renderNode.traits |= ShaderTrait::GlassContrast;
+                    }
                 }
 
                 renderNode.geometry.postProcessTextureCoordinates(texture->texture()->matrix(UnnormalizedCoordinates));
@@ -481,6 +491,10 @@ bool ItemRendererOpenGL::renderItem(const RenderTarget &renderTarget, const Rend
         const RenderNode &renderNode = renderContext.renderNodes[i];
 
         ShaderTraits traits = renderNode.traits;
+        const auto &contrast = currentGlassContrast();
+        if (contrast.paint != &data) {
+            traits.setFlag(ShaderTrait::GlassContrast, false);
+        }
         if (renderNode.opacity != 1.0 || data.brightness() != 1.0) {
             traits |= ShaderTrait::Modulate;
         }
@@ -550,6 +564,14 @@ bool ItemRendererOpenGL::renderItem(const RenderTarget &renderTarget, const Rend
             shader->setUniform(GLShader::ColorUniform::Color, QColor(0, 0, 0, 255));
         }
 
+        if (traits & ShaderTrait::GlassContrast) {
+            glActiveTexture(GL_TEXTURE1);
+            contrast.texture->bind();
+            shader->setUniform("glassBackdrop", 1);
+            shader->setUniform("glassBounds", contrast.bounds);
+            shader->setUniform("glassInk", contrast.ink);
+            glActiveTexture(GL_TEXTURE0);
+        }
         if (renderNode.texture && !renderNode.paintHole) {
             glActiveTexture(GL_TEXTURE0);
             renderNode.texture->bind();
@@ -563,6 +585,11 @@ bool ItemRendererOpenGL::renderItem(const RenderTarget &renderTarget, const Rend
             renderNode.texture->unbind();
         }
 
+        if (traits & ShaderTrait::GlassContrast) {
+            glActiveTexture(GL_TEXTURE1);
+            contrast.texture->unbind();
+            glActiveTexture(GL_TEXTURE0);
+        }
         if (renderNode.bufferReleasePoint) {
             m_releasePoints.insert(renderNode.bufferReleasePoint);
         }

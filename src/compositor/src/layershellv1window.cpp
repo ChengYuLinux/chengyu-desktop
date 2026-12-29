@@ -87,6 +87,14 @@ LayerShellV1Window::LayerShellV1Window(LayerSurfaceV1Interface *shellSurface,
     connect(&m_rescalingTimer, &QTimer::timeout, this, &LayerShellV1Window::handleTargetScaleChange);
 }
 
+QString LayerShellV1Window::chengyuPanelRole() const
+{
+    if (!m_shellSurface || m_shellSurface->scope() != u"chengyu-managed-dock") {
+        return {};
+    }
+    return m_shellSurface->anchor().testFlag(Qt::TopEdge) ? QStringLiteral("topBar") : QStringLiteral("dock");
+}
+
 LayerSurfaceV1Interface *LayerShellV1Window::shellSurface() const
 {
     return m_shellSurface;

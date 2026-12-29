@@ -29,6 +29,7 @@
 #include "wayland_server.h"
 #include "workspace.h"
 #include "../../common/settings/themepreviewwatcher.h"
+#include "../../common/glass/glassprofilewatcher.h"
 
 #if KWIN_BUILD_X11
 #include "backends/x11/x11_windowed_backend.h"
@@ -711,6 +712,7 @@ int main(int argc, char *argv[])
 
     if (Chengyu::isSession()) {
         new Chengyu::ThemePreviewWatcher(&a);
+        Chengyu::GlassProfileWatcher::instance();
     }
     return a.exec();
 }

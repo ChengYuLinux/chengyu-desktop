@@ -43,7 +43,19 @@ Item {
     readonly property int headerPadding: widgetEditor && !stackedInspector ? Kirigami.Units.smallSpacing * 2 : Kirigami.Units.smallSpacing
     readonly property real headerExtent: toolBar.height + (widgetEditor ? headerPadding * 2 : Kirigami.Units.largeSpacing)
     readonly property bool darkPalette: Kirigami.Theme.backgroundColor.hslLightness < 0.5
-    readonly property color editorSurface: Qt.tint(Kirigami.Theme.backgroundColor, Qt.alpha(Kirigami.Theme.highlightColor, darkPalette ? 0.045 : 0.025))
+    readonly property var profile: root.containment?.plasmoid?.corona?.chengyuGlassProfile ?? ({})
+    readonly property bool useGlass: widgetEditor && glass && profile.material !== undefined
+    readonly property color ink: profile.textColor ?? Kirigami.Theme.textColor
+    readonly property color glassBase: profile.baseColor ?? (ink.hslLightness > 0.55 ? "#172331" : "#f4f7fa")
+    readonly property real coverage: profile.material === 3 ? 1 : 1 - (1 - (profile.tint ?? 28) / 100) * (1 - (profile.backing ?? 48) / 100)
+    Binding {
+        target: editModeItem.Kirigami.Theme
+        property: "textColor"
+        when: editModeItem.useGlass && !!editModeItem.profile.textColor
+        value: editModeItem.profile.textColor ?? "transparent"
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+    readonly property color editorSurface: useGlass ? glassBase : Qt.tint(Kirigami.Theme.backgroundColor, Qt.alpha(Kirigami.Theme.highlightColor, darkPalette ? 0.045 : 0.025))
     readonly property color dividerColor: Qt.alpha(Kirigami.Theme.textColor, darkPalette ? 0.18 : 0.12)
     readonly property color primaryColor: Kirigami.Theme.highlightColor
     readonly property string widgetLibraryMimeType: "application/x-chengyu-desktop-widget"
@@ -69,13 +81,29 @@ Item {
             blur: 1.0
         }
     }
+    Loader {
+        parent: widgetEditorBackdrop
+        anchors.fill: parent
+        active: editModeItem.useGlass && editModeItem.open
+        sourceComponent: MultiEffect {
+            source: ShaderEffectSource {
+                sourceItem: root.chengyuWallpaper
+                visible: false
+            }
+            blurEnabled: editModeItem.profile.blur > 0
+            blurMax: 64
+            blur: (editModeItem.profile.blur ?? 5) / 15
+            autoPaddingEnabled: false
+        }
+    }
     Rectangle {
         parent: editModeItem.widgetEditor ? widgetEditorBackdrop : editModeItem
         anchors.fill: parent
         visible: editModeItem.widgetEditor || !editModeItem.glass
-        color: editModeItem.widgetEditor ? Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(0.03, 0.05, 0.08, editModeItem.darkPalette ? 0.36 : 0.23))
+        color: editModeItem.useGlass ? editModeItem.glassBase : editModeItem.widgetEditor ? Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(0.03, 0.05, 0.08, editModeItem.darkPalette ? 0.36 : 0.23))
             : Kirigami.Theme.backgroundColor
-        opacity: editModeItem.widgetEditor ? (editModeItem.darkPalette ? 0.82 : 0.91) : 0.7
+        opacity: editModeItem.useGlass ? Math.max(editModeItem.coverage, editModeItem.profile.automaticContrast === 1 ? 0.34 : 0)
+            : editModeItem.widgetEditor ? (editModeItem.darkPalette ? 0.82 : 0.91) : 0.7
     }
     KSvg.FrameSvgItem {
         anchors.fill: parent
@@ -117,7 +145,7 @@ Item {
                 return editModeItem.joinedInspector ? Math.max(canvasRight, inspectorRight) : canvasRight
             }
             readonly property real bottomEdge: editModeItem.stackedInspector ? root.widgetInspectorRect.y + root.widgetInspectorRect.height : editModeUi.y + editModeUi.height
-            color: editModeItem.widgetEditor ? Qt.alpha(editModeItem.editorSurface, editModeItem.glass ? 0.96 : 1)
+            color: editModeItem.widgetEditor ? Qt.alpha(editModeItem.editorSurface, editModeItem.useGlass ? 0 : 1)
                 : editModeItem.chengyuTheme ? "transparent" : Kirigami.Theme.backgroundColor
             border.width: editModeItem.widgetEditor ? 1 : 0
             border.color: editModeItem.dividerColor
@@ -393,7 +421,7 @@ Item {
         Rectangle {
             anchors.fill: parent
             z: -1
-            color: Qt.alpha(editModeItem.editorSurface, editModeItem.glass ? 0.96 : 1)
+            color: Qt.alpha(editModeItem.editorSurface, editModeItem.useGlass ? 0.38 : 1)
             radius: editModeItem.frameRadius
             bottomLeftRadius: 0
             bottomRightRadius: 0
@@ -428,7 +456,7 @@ Item {
 
         Rectangle {
             anchors.fill: parent
-            color: editModeItem.editorSurface
+            color: Qt.alpha(editModeItem.editorSurface, editModeItem.useGlass ? 0.38 : 1)
         }
 
         ColumnLayout {

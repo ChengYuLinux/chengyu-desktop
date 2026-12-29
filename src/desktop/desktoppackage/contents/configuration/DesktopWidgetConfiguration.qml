@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import QtQuick
+import org.kde.plasma.private.containmentlayoutmanager as LayoutManager
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
@@ -21,7 +22,21 @@ Item {
     property bool nativeSettingsLocked: false
     property bool initializedPreview: false
     property bool rebasingConfigFields: false
+    LayoutManager.WidgetControlColors {
+        rootItem: root.currentPage
+        profile: root.widgetContainer?.glassProfile ?? ({})
+        active: !!root.currentPage && !!root.widgetContainer?.sharedGlass
+    }
     property color surfaceColor: Kirigami.Theme.backgroundColor
+    property color editorInk: Qt.application.palette.windowText
+    Kirigami.Theme.textColor: editorInk
+    Binding {
+        target: root.currentPage?.Kirigami.Theme ?? null
+        property: "textColor"
+        when: !!root.currentPage
+        value: root.editorInk
+        restoreMode: Binding.RestoreBindingOrValue
+    }
     readonly property Item currentPage: {
         const key = currentKey
         return pages[key]?.page ?? null
@@ -458,14 +473,14 @@ Item {
                     contentItem: QQC2.Label {
                         text: categoryTab.text
                         font: categoryTab.font
-                        color: Kirigami.Theme.textColor
+                        color: root.editorInk
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
 
                     background: Rectangle {
                         radius: Kirigami.Units.cornerRadius
-                        color: categoryTab.checked ? Qt.alpha(Kirigami.Theme.highlightColor, 0.27)
+                        color: categoryTab.checked ? Qt.alpha(root.editorInk, 0.18)
                             : Qt.alpha(Kirigami.Theme.textColor, categoryTab.hovered ? 0.09 : 0)
                         border.width: categoryTab.checked || categoryTab.visualFocus ? 1 : 0
                         border.color: Qt.alpha(Kirigami.Theme.highlightColor, categoryTab.visualFocus ? 0.9 : 0.37)

@@ -28,6 +28,13 @@
 #include <QProcess>
 #include <QQmlDebuggingEnabler>
 #include <QQuickWindow>
+#include <QQmlEngine>
+#include <QQmlComponent>
+#include <QQuickItem>
+#include <PlasmaQuick/PlasmaWindow>
+#include <PlasmaQuick/Dialog>
+#include "../../common/glass/glassprofilewatcher.h"
+#include "../../common/settings/panelappearance.h"
 #include <QSurfaceFormat>
 
 #include <KAboutData>
@@ -59,6 +66,72 @@ static void setupMalloc()
     mallopt(M_TRIM_THRESHOLD, 5 * pagesize);
 }
 #endif
+
+class ShellPopupGlass final : public QObject
+{
+public:
+    using QObject::QObject;
+
+private:
+    static QQuickItem *findFrame(QQuickItem *parent, QQuickItem *content)
+    {
+        for (auto *item : parent->childItems()) {
+            if (item == content) {
+                continue;
+            }
+            const auto path = item->property("imagePath").toString();
+            if (path.endsWith(u"dialogs/background") || path.endsWith(u"widgets/tooltip")) {
+                return item;
+            }
+            if (auto *frame = findFrame(item, content)) {
+                return frame;
+            }
+        }
+        return nullptr;
+    }
+
+    static void attach(QQuickWindow *window)
+    {
+        auto *content = window->property("mainItem").value<QQuickItem *>();
+        if (window->property("chengyuTrayChrome").isValid() || !content || !qmlEngine(content) || content->property("_chengyuPopupGlass").toBool()) {
+            return;
+        }
+        auto *frame = findFrame(window->contentItem(), content);
+        if (!frame) {
+            return;
+        }
+        auto *watcher = Chengyu::GlassProfileWatcher::instance();
+        QQmlComponent component(qmlEngine(content), QUrl(QStringLiteral("qrc:/chengyu/panels/PopupGlass.qml")));
+        auto *surface = component.createWithInitialProperties({
+            {QStringLiteral("frame"), QVariant::fromValue(frame)},
+            {QStringLiteral("content"), QVariant::fromValue(content)},
+            {QStringLiteral("profile"), Chengyu::liveGlassProfile()},
+        });
+        if (!surface) {
+            qWarning() << component.errors();
+            return;
+        }
+        surface->setParent(content);
+        content->setProperty("_chengyuPopupGlass", true);
+        connect(watcher, &Chengyu::GlassProfileWatcher::changed, surface, [surface] {
+            surface->setProperty("profile", Chengyu::liveGlassProfile());
+        });
+    }
+
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        // Install the material before the first scene sync. A window can
+        // create its native frame in showEvent, so retry on exposure.
+        if ((event->type() == QEvent::Show || event->type() == QEvent::Expose)
+            && (qobject_cast<PlasmaQuick::PlasmaWindow *>(object) || qobject_cast<PlasmaQuick::Dialog *>(object))) {
+            auto *window = static_cast<QQuickWindow *>(object);
+            if (event->type() == QEvent::Show || window->isExposed()) {
+                attach(window);
+            }
+        }
+        return false;
+    }
+};
 
 int main(int argc, char *argv[])
 {
@@ -107,6 +180,9 @@ int main(int argc, char *argv[])
 
     QApplication app(argc, argv);
     const bool chengyuSession = Chengyu::isSession();
+    if (chengyuSession) {
+        app.installEventFilter(new ShellPopupGlass(&app));
+    }
     if (!chengyuSession || !app.setStyle(QStringLiteral("ChengyuShell"))) {
         auto *desktopMenuStyle = new DesktopMenuStyle(app.style()->name());
         desktopMenuStyle->setParent(&app);

@@ -37,7 +37,8 @@ FocusScope {
             attachedWidget = widget
             configurationItem = widget?.attachDesktopWidgetConfiguration(configurationHost) ?? null
             if (configurationItem) {
-                configurationItem.surfaceColor = Qt.binding(() => inspector.surfaceColor)
+                configurationItem.editorInk = Qt.binding(() => inspector.Kirigami.Theme.textColor)
+                configurationItem.surfaceColor = Qt.binding(() => inspector.glass ? Qt.alpha(inspector.surfaceColor, 0) : inspector.surfaceColor)
             }
         }
         if (focusRequested) {
@@ -92,7 +93,7 @@ FocusScope {
         radius: inspector.attachedToCanvas || inspector.stackedInFrame ? 0 : outerRadius
         bottomLeftRadius: inspector.stackedInFrame || (inspector.attachedToCanvas && inspector.inspectorOnLeft) ? outerRadius : radius
         bottomRightRadius: inspector.stackedInFrame || (inspector.attachedToCanvas && !inspector.inspectorOnLeft) ? outerRadius : radius
-        color: Qt.alpha(inspector.surfaceColor, inspector.glass ? 0.96 : 1)
+        color: Qt.alpha(inspector.surfaceColor, inspector.glass ? 0 : 1)
         border.width: inspector.attachedToCanvas || inspector.stackedInFrame ? 0 : 1
         border.color: inspector.dividerColor
     }

@@ -25,6 +25,7 @@ class LayerShellV1Integration;
 class LayerShellV1Window : public WaylandWindow
 {
     Q_OBJECT
+    Q_PROPERTY(QString chengyuPanelRole READ chengyuPanelRole)
 
 public:
     explicit LayerShellV1Window(LayerSurfaceV1Interface *shellSurface,
@@ -32,6 +33,7 @@ public:
                                 LayerShellV1Integration *integration);
 
     LayerSurfaceV1Interface *shellSurface() const;
+    QString chengyuPanelRole() const;
     LogicalOutput *desiredOutput() const;
 
     WindowType windowType() const override;

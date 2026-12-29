@@ -75,6 +75,8 @@ PlasmaCore.ToolTipArea {
     readonly property bool playingAudio: hasAudioStream && audioStreams.some(item => !item.corked)
     readonly property bool muted: hasAudioStream && audioStreams.every(item => item.muted)
 
+    readonly property var dockVisual: !inPopup ? tasksRoot.dockVisuals[index] : null
+
     readonly property bool highlighted: (inPopup && activeFocus) || (!inPopup && containsMouse)
         || (task.contextMenu && task.contextMenu.status === PlasmaExtras.Menu.Open)
         || (!!tasksRoot.groupDialog && tasksRoot.groupDialog.visualParent === task)
@@ -487,6 +489,7 @@ PlasmaCore.ToolTipArea {
             anchors.margins: Kirigami.Units.smallSpacing / 2
             radius: Math.min(7, width / 2, height / 2)
             visible: frame.chengyuPanelTask && (frame.isHovered || frame.basePrefix !== "")
+                && (!task.tasksRoot.chengyuDock || task.model.IsDemandingAttention)
             readonly property bool emphasized: frame.basePrefix === "focus" || frame.basePrefix === "attention"
             readonly property color accent: frame.basePrefix === "attention" ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.highlightColor
             color: Qt.alpha(emphasized ? accent : Kirigami.Theme.textColor, emphasized ? 0.27 : frame.isHovered ? 0.16 : frame.basePrefix === "minimized" ? 0.04 : 0.09)
@@ -538,6 +541,17 @@ PlasmaCore.ToolTipArea {
         }
     }
 
+    Rectangle {
+        visible: !task.inPopup && task.tasksRoot.chengyuDock && !task.model.IsLauncher && !task.model.IsStartup
+        width: task.model.IsActive ? 5 : 3
+        height: width
+        radius: width / 2
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 1
+        color: Qt.alpha(Kirigami.Theme.textColor, task.model.IsMinimized ? 0.46 : 0.90)
+    }
+
     Loader {
         id: taskProgressOverlayLoader
 
@@ -561,6 +575,17 @@ PlasmaCore.ToolTipArea {
         width: task.inPopup ? Math.max(Kirigami.Units.iconSizes.sizeForLabels, Kirigami.Units.iconSizes.medium) : Math.min(task.parent?.minimumWidth ?? 0, task.height)
         height: task.inPopup ? width : (parent.height - adjustMargin(false, parent.height, taskFrame.margins.top)
                  - adjustMargin(false, parent.height, taskFrame.margins.bottom))
+
+        scale: task.dockVisual?.scale ?? 1
+        transform: Translate {
+            readonly property real growth: (iconBox.scale - 1) * Math.min(iconBox.width, iconBox.height) / 2
+            readonly property real lift: (task.dockVisual?.lift ?? 0) + growth
+            x: task.tasksRoot.vertical
+                ? lift * (Plasmoid.location === PlasmaCore.Types.LeftEdge ? 1 : -1)
+                : task.dockVisual?.shift ?? 0
+            y: task.tasksRoot.vertical ? (task.dockVisual?.shift ?? 0)
+                : lift * (Plasmoid.location === PlasmaCore.Types.TopEdge ? 1 : -1)
+        }
 
         asynchronous: true
         active: height >= Kirigami.Units.iconSizes.small
@@ -590,6 +615,7 @@ PlasmaCore.ToolTipArea {
             enabled: true
 
             source: task.model.decoration
+            color: task.Window.window?.chengyuAppearance?.iconColor ?? Kirigami.Theme.textColor
         }
 
         states: [

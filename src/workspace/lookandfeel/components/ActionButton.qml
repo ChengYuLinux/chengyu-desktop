@@ -11,6 +11,7 @@ import org.kde.kirigami as Kirigami
 
 PlasmaComponents3.AbstractButton {
     id: root
+    property var sessionColors: ({})
     readonly property bool softwareRendering: GraphicsInfo.api === GraphicsInfo.Software
 
     font.pointSize: Kirigami.Theme.defaultFont.pointSize + 1
@@ -93,6 +94,7 @@ PlasmaComponents3.AbstractButton {
         Kirigami.Icon {
             anchors.horizontalCenter: parent.horizontalCenter
             source: root.icon.name
+            color: root.sessionColors.iconColor ?? root.sessionColors.textColor ?? Kirigami.Theme.textColor
             implicitWidth: root.icon.width
             implicitHeight: root.icon.height
             active: root.hovered || root.activeFocus
@@ -101,6 +103,7 @@ PlasmaComponents3.AbstractButton {
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.min(implicitWidth, parent.width)
             text: root.Kirigami.MnemonicData.richTextLabel
+            color: root.sessionColors.textColor ?? Kirigami.Theme.textColor
             style: root.softwareRendering ? Text.Outline : Text.Normal
             styleColor: Kirigami.Theme.backgroundColor // Unused without outline
             horizontalAlignment: Text.AlignHCenter

@@ -50,6 +50,9 @@ ExpoCell {
     property bool closeButtonVisible: true
     // Show a text label under this thumbnail
     property bool windowTitleVisible: true
+    property color previewBacking: "transparent"
+    property color captionInk: Kirigami.Theme.textColor
+    property color captionSurface: Kirigami.Theme.backgroundColor
 
     // Same as for window heap
     property bool animationEnabled: false
@@ -171,6 +174,16 @@ ExpoCell {
                 thumb.windowHeap.deleteDND(thumb.window.internalId);
             }
 
+            // WindowThumbnail omits the compositor blur behind translucent clients.
+            Rectangle {
+                anchors.fill: parent
+                z: -1
+                radius: Math.min(8, width / 2, height / 2)
+                color: thumb.previewBacking
+                opacity: thumb.partialActivationFactor
+                visible: color.a > 0
+            }
+
             // Not using FrameSvg hover element intentionally for stylistic reasons
             Rectangle {
                 border.width: 6
@@ -226,13 +239,14 @@ ExpoCell {
             anchors.fill: thumbSource
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
+            color: thumb.captionInk
             text: i18nd("kwin", "Drag Down To Close")
             visible: !thumb.activeHidden && touchDragHandler.active
             background: Rectangle {
                 anchors.centerIn: parent
                 height: parent.contentHeight + Kirigami.Units.smallSpacing
                 width: parent.contentWidth + Kirigami.Units.smallSpacing
-                color: Kirigami.Theme.backgroundColor
+                color: thumb.captionSurface
                 radius: Kirigami.Units.cornerRadius
             }
         }
@@ -261,7 +275,7 @@ ExpoCell {
             anchors.horizontalCenter: icon.horizontalCenter
             elide: Text.ElideRight
             text: thumb.window.caption
-            color: Kirigami.Theme.textColor
+            color: thumb.captionInk
             font.weight: Font.DemiBold
             textFormat: Text.PlainText
             horizontalAlignment: Text.AlignHCenter
@@ -270,7 +284,7 @@ ExpoCell {
                 anchors.centerIn: parent
                 height: parent.contentHeight + Kirigami.Units.smallSpacing
                 width: parent.contentWidth + Kirigami.Units.smallSpacing
-                color: Kirigami.Theme.backgroundColor
+                color: thumb.captionSurface
                 radius: Kirigami.Units.cornerRadius
             }
         }

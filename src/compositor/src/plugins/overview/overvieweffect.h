@@ -17,6 +17,7 @@ class VirtualDesktop;
 class OverviewEffect : public QuickSceneEffect
 {
     Q_OBJECT
+    Q_PROPERTY(QVariantMap glassProfile READ glassProfile NOTIFY glassProfileChanged)
     Q_PROPERTY(int animationDuration READ animationDuration NOTIFY animationDurationChanged)
     Q_PROPERTY(bool ignoreMinimized READ ignoreMinimized NOTIFY ignoreMinimizedChanged)
     Q_PROPERTY(bool filterWindows READ filterWindows NOTIFY filterWindowsChanged)
@@ -35,6 +36,8 @@ public:
     OverviewEffect();
     ~OverviewEffect() override;
 
+    QVariantMap glassProfile() const;
+    bool eventFilter(QObject *object, QEvent *event) override;
     bool ignoreMinimized() const;
     bool organizedGrid() const;
     qreal gestureThreshold() const;
@@ -61,6 +64,7 @@ public:
     void setSearchText(const QString &text);
 
 Q_SIGNALS:
+    void glassProfileChanged();
     void animationDurationChanged();
     void overviewPartialActivationFactorChanged();
     void overviewGestureInProgressChanged();

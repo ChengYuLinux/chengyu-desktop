@@ -1,0 +1,12 @@
+{
+    "KPlugin": {
+        "Name": "Desktop Materials & Panels",
+        "Name[zh_CN]": "桌面材质与面板",
+        "Description": "Configure shared glass materials, the top bar, and the Dock",
+        "Description[zh_CN]": "调整共享玻璃材质以及顶栏和 Dock 的布局与交互",
+        "Icon": "preferences-desktop-plasma"
+    },
+    "X-KDE-System-Settings-Parent-Category": "workspace",
+    "X-KDE-Keywords": "panel,bar,dock,glass,layout,hover,顶栏,面板,毛玻璃,布局,悬停",
+    "X-KDE-Weight": 15
+}

@@ -14,6 +14,13 @@ inline constexpr std::array<QStringView, 4> themes{
     u"org.chengyu.light", u"org.chengyu.dark", u"org.chengyu.light-glass", u"org.chengyu.desktop"
 };
 
+// Retain the installed light-glass package for existing sessions.
+inline std::array<QStringView, 3> visibleThemes(QStringView current)
+{
+    return {u"org.chengyu.light", u"org.chengyu.dark",
+            current == u"org.chengyu.light-glass" ? QStringView(u"org.chengyu.light-glass") : QStringView(u"org.chengyu.desktop")};
+}
+
 inline bool isSession()
 {
     static const bool enabled = qgetenv("CHENGYU_SESSION") == QByteArrayView("1");

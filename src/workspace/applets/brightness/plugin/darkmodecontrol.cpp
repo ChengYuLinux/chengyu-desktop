@@ -104,8 +104,7 @@ QVariantList DarkModeControl::themes() const
     } themes[] = {
         {QLatin1String("org.chengyu.light"), "Light", "亮色"},
         {QLatin1String("org.chengyu.dark"), "Dark", "暗色"},
-        {QLatin1String("org.chengyu.light-glass"), "Light Glass", "亮色玻璃"},
-        {QLatin1String("org.chengyu.desktop"), "Dark Glass", "暗色玻璃"},
+        {QLatin1String("org.chengyu.desktop"), "Glass", "玻璃"},
     };
 
     QVariantList list;

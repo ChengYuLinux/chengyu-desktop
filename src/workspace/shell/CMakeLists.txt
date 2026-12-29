@@ -73,7 +73,7 @@ set_source_files_properties("${chengyu_panel_layout}" PROPERTIES QT_RESOURCE_ALI
 set_source_files_properties(panels/ManagedPanelWidgets.qml PROPERTIES QT_RESOURCE_ALIAS ManagedPanelWidgets.qml)
 qt_add_resources(plasmashell chengyu_panels
     PREFIX "/chengyu"
-    FILES "${chengyu_panel_layout}" panels/ManagedPanelWidgets.qml
+    FILES "${chengyu_panel_layout}" panels/ManagedPanelWidgets.qml panels/PopupGlass.qml
 )
 
 ecm_add_qml_module(plasmashell

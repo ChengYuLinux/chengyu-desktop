@@ -5,13 +5,33 @@
 
 #include "notificationwindow.h"
 
+#include "../../../common/glass/bluravailability.h"
+#include "../../../common/glass/glassprofilewatcher.h"
+#include "../../../common/glass/material.h"
+
+#include <KWindowEffects>
 #include <KWindowSystem>
+#include <QPainterPath>
 #include <KX11Extras>
 #include <PlasmaQuick/PlasmaShellWaylandIntegration>
 
 NotificationWindow::NotificationWindow()
-    : PlasmaQuick::PlasmaWindow(QStringLiteral("dialogs/background"))
+    : NotificationWindow(Chengyu::isSession() && Chengyu::isGlass(Chengyu::plasmaTheme()))
 {
+}
+
+NotificationWindow::NotificationWindow(bool sharedSurface)
+    : PlasmaQuick::PlasmaWindow(sharedSurface ? QStringLiteral("dialogs/chengyu-notification") : QStringLiteral("dialogs/background"))
+    , m_sharedSurface(sharedSurface)
+{
+    if (m_sharedSurface) {
+        const auto refresh = [this] {
+            Q_EMIT glassProfileChanged();
+            updateSharedBlur();
+        };
+        connect(Chengyu::GlassProfileWatcher::instance(), &Chengyu::GlassProfileWatcher::changed, this, refresh);
+        connect(Chengyu::BlurAvailability::instance(), &Chengyu::BlurAvailability::changed, this, refresh);
+    }
     PlasmaShellWaylandIntegration::get(this)->setRole(QtWayland::org_kde_plasma_surface::role_notification);
     PlasmaShellWaylandIntegration::get(this)->setTakesFocus(false);
 
@@ -22,6 +42,47 @@ NotificationWindow::NotificationWindow()
 }
 
 NotificationWindow::~NotificationWindow() = default;
+
+bool NotificationWindow::usesSharedSurface() const
+{
+    return m_sharedSurface;
+}
+
+QVariantMap NotificationWindow::glassProfile() const
+{
+    return Chengyu::liveGlassProfile();
+}
+
+bool NotificationWindow::blurAvailable() const
+{
+    return Chengyu::BlurAvailability::instance()->available();
+}
+
+void NotificationWindow::updateSharedBlur()
+{
+    if (!m_sharedSurface || !isVisible()) {
+        return;
+    }
+    const auto profile = glassProfile();
+    const bool blur = blurAvailable() && profile.value(QStringLiteral("material")).toInt() != 3
+        && profile.value(QStringLiteral("blur"), 5).toInt() > 0;
+    QPainterPath shape;
+    const auto radius = profile.value(QStringLiteral("radius"), 16).toInt();
+    shape.addRoundedRect(QRectF(QPointF(), QSizeF(size())), radius, radius);
+    KWindowEffects::enableBlurBehind(this, blur, QRegion(shape.toFillPolygon().toPolygon()));
+}
+
+void NotificationWindow::showEvent(QShowEvent *event)
+{
+    PlasmaWindow::showEvent(event);
+    updateSharedBlur();
+}
+
+void NotificationWindow::resizeEvent(QResizeEvent *event)
+{
+    PlasmaWindow::resizeEvent(event);
+    updateSharedBlur();
+}
 
 bool NotificationWindow::takeFocus() const
 {

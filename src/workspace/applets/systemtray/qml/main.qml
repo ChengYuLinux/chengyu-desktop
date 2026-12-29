@@ -15,6 +15,7 @@ import org.kde.kirigami as Kirigami
 import org.kde.ksvg as KSvg
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasmoid
+import org.kde.plasma.private.containmentlayoutmanager as LayoutManager
 
 ContainmentItem {
     id: root
@@ -268,6 +269,59 @@ ContainmentItem {
         PlasmaCore.AppletPopup {
             id: dialog
             objectName: "popupWindow"
+            readonly property var profile: root.Containment.corona?.chengyuGlassProfile ?? ({})
+            readonly property bool sharedGlass: profile.material !== undefined
+                && ["chengyu-light-glass", "chengyu-dark-glass"].includes(KSvg.ImageSet.imageSetName)
+            // PlasmaWindow can wrap its frame in a private container.
+            function frameFor(item) {
+                for (const child of item.children) {
+                    if (child === expandedRepresentation || child === trayGlass) {
+                        continue;
+                    }
+                    if (child instanceof KSvg.FrameSvgItem) {
+                        return child;
+                    }
+                    const frame = frameFor(child);
+                    if (frame) {
+                        return frame;
+                    }
+                }
+                return null;
+            }
+            // Resolve the frame during construction, including lazy children,
+            // so the native SVG never gets a frame ahead of the glass layer.
+            readonly property Item nativeFrame: sharedGlass && contentItem ? frameFor(contentItem) : null
+            Binding {
+                target: dialog.nativeFrame
+                property: "opacity"
+                when: dialog.sharedGlass && !!dialog.nativeFrame
+                value: 0
+                restoreMode: Binding.RestoreBindingOrValue
+            }
+
+            LayoutManager.ChengyuGlassSurface {
+                id: trayGlass
+                parent: expandedRepresentation
+                z: -100
+                anchors.leftMargin: -dialog.leftPadding
+                anchors.rightMargin: -dialog.rightPadding
+                anchors.topMargin: -dialog.topPadding
+                anchors.bottomMargin: -dialog.bottomPadding
+                anchors.fill: parent
+                visible: dialog.sharedGlass
+                material: dialog.profile
+                fallbackTint: dialog.profile.textColor && currentInk.hslLightness > 0.5 ? "#18232f" : "#f3f6fa"
+                readonly property color currentInk: dialog.profile.textColor ?? Kirigami.Theme.textColor
+                contentSurface: true
+                radius: dialog.profile.radius ?? 16
+            }
+            Binding {
+                target: expandedRepresentation.Kirigami.Theme
+                property: "textColor"
+                when: dialog.sharedGlass && !!dialog.profile.textColor
+                value: dialog.profile.textColor ?? "transparent"
+                restoreMode: Binding.RestoreBindingOrValue
+            }
             readonly property bool chengyuTrayChrome: [
                 "chengyu-light", "chengyu-dark", "chengyu-light-glass", "chengyu-dark-glass", "MacTahoe-Glass"
             ].includes(KSvg.ImageSet.imageSetName)

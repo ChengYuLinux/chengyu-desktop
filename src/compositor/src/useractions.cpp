@@ -81,13 +81,27 @@ public:
     {
     }
 
-    void polish(QWidget *) override
+    void polish(QWidget *widget) override
     {
-        // Breeze would add blur and paint a second frame around the menu.
+        widget->installEventFilter(this);
     }
 
-    void unpolish(QWidget *) override
+    void unpolish(QWidget *widget) override
     {
+        widget->removeEventFilter(this);
+    }
+
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        if (event->type() == QEvent::Show || event->type() == QEvent::Resize) {
+            auto *menu = qobject_cast<QMenu *>(object);
+            if (menu && menu->windowHandle() && !menu->rect().isEmpty()) {
+                const bool blur = Chengyu::glassEnabled() && Chengyu::liveGlassProfile().value(QStringLiteral("blur"), 5).toInt() > 0;
+                menu->windowHandle()->setProperty("kwin_blur", blur
+                    ? QVariant::fromValue(RegionF(Chengyu::glassPopupRegion(menu->rect()))) : QVariant());
+            }
+        }
+        return false;
     }
 
     void drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const override
@@ -108,13 +122,7 @@ public:
     {
         if (element == CE_MenuItem && Chengyu::isGlass(Chengyu::plasmaTheme())) {
             if (const auto *menu = qstyleoption_cast<const QStyleOptionMenuItem *>(option)) {
-                auto item = *menu;
-                const auto foreground = Chengyu::glassForeground(Chengyu::plasmaTheme() == u"chengyu-light-glass");
-                for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) {
-                    item.palette.setColor(QPalette::Active, role, foreground);
-                    item.palette.setColor(QPalette::Inactive, role, foreground);
-                }
-                QProxyStyle::drawControl(element, &item, painter, widget);
+                Chengyu::drawGlassMenuItem(baseStyle(), *menu, painter, widget, true);
                 return;
             }
         }

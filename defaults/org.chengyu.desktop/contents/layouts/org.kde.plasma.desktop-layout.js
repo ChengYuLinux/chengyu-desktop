@@ -14,6 +14,11 @@ if (seedTopBar) {
     const launcher = menuBar.addWidget("org.kde.plasma.kicker");
     launcher.currentConfigGroup = ["General"];
     launcher.writeConfig("icon", "chengyu-launcher");
+    const clock = menuBar.addWidget("org.kde.plasma.digitalclock");
+    clock.currentConfigGroup = ["Appearance"];
+    clock.writeConfig("showDate", true);
+    clock.writeConfig("showSeconds", 0);
+    clock.writeConfig("use24hFormat", 2);
     menuBar.addWidget("org.kde.plasma.appmenu");
     menuBar.addWidget("org.kde.plasma.panelspacer");
     menuBar.addWidget("org.kde.plasma.marginsseparator");
@@ -26,13 +31,6 @@ if (seedTopBar) {
     openWindows.writeConfig("showOnlyCurrentScreen", false);
 
     menuBar.addWidget("org.kde.plasma.systemtray");
-    menuBar.addWidget("org.kde.plasma.marginsseparator");
-    const clock = menuBar.addWidget("org.kde.plasma.digitalclock");
-    clock.currentConfigGroup = ["Appearance"];
-    clock.writeConfig("showDate", true);
-    clock.writeConfig("showSeconds", 0);
-    clock.writeConfig("use24hFormat", 2);
-
 }
 
 if (seedDock) {

@@ -47,6 +47,23 @@
       <arg name="theme" type="s" direction="in"/>
       <arg name="accepted" type="b" direction="out"/>
     </method>
+    <signal name="chengyuPanelRenderingChanged">
+      <arg name="appearance" type="ay" direction="out"/>
+    </signal>
+    <method name="chengyuEffectiveAppearance">
+      <arg name="appearance" type="ay" direction="out"/>
+    </method>
+    <method name="chengyuPanelAppearance">
+      <arg name="appearance" type="ay" direction="out"/>
+    </method>
+    <method name="previewChengyuPanels">
+      <arg name="draft" type="ay" direction="in"/>
+      <arg name="accepted" type="b" direction="out"/>
+    </method>
+    <method name="applyChengyuPanels">
+      <arg name="draft" type="ay" direction="in"/>
+      <arg name="saved" type="b" direction="out"/>
+    </method>
     <method name="previewWallpaperDrafts">
       <arg name="drafts" type="a{sv}" direction="in"/>
       <arg name="accepted" type="b" direction="out"/>

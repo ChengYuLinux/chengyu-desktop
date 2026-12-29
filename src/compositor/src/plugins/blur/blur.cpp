@@ -17,6 +17,8 @@
 #include "scene/backgroundeffectitem.h"
 #include "scene/decorationitem.h"
 #include "scene/scene.h"
+#include "scene/glasscontrast.h"
+#include <QScopedValueRollback>
 #include "scene/surfaceitem.h"
 #include "scene/windowitem.h"
 #include "wayland/backgroundeffect_v1.h"
@@ -52,6 +54,7 @@
 #include <KDecoration3/Decoration>
 
 #include "../../../../common/glass/material.h"
+#include "../../../../common/settings/panelappearance.h"
 
 Q_LOGGING_CATEGORY(KWIN_BLUR, "kwin_effect_blur", QtWarningMsg)
 
@@ -347,8 +350,11 @@ BlurEffect::BlurEffect()
             }
         });
     }
-    if (m_liquidOnscreenPass.shader && Chengyu::isSession()) {
-        watchLiquidThemePreview();
+    if (Chengyu::isSession()) {
+        watchPanelAppearance();
+        if (m_liquidOnscreenPass.shader) {
+            watchLiquidThemePreview();
+        }
     }
 }
 
@@ -444,9 +450,80 @@ void BlurEffect::updateGlassMode()
     m_suppressRoundedLens = Chengyu::isLiquidEdgeTheme(theme) && Chengyu::highContrastColorScheme();
     m_liquidEdge = m_liquidOnscreenPass.shader && !m_liquidThemePreview && Chengyu::isLiquidEdgeTheme(theme) && !m_suppressRoundedLens;
     for (auto &[window, data] : m_windows) {
-        data.blurItem->setPixelsToExpandRepaintsBelowOpaqueRegions(usesLightGlassBlur(window->window()) ? glassRepaintPadding : m_expandSize);
+        data.blurItem->setPixelsToExpandRepaintsBelowOpaqueRegions(repaintPadding(window->window()));
         data.blurItem->setReadsBehindOpaqueRegion(m_chengyuGlass && data.content.has_value() && isChengyuSettingsSurface(window->window()));
     }
+}
+
+void BlurEffect::watchPanelAppearance()
+{
+    auto bus = QDBusConnection::sessionBus();
+    const auto service = QStringLiteral("org.kde.plasmashell");
+    auto *watcher = new QDBusServiceWatcher(service, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this] {
+        setPanelAppearance({});
+    });
+    bus.connect(service, QStringLiteral("/PlasmaShell"), QStringLiteral("org.kde.PlasmaShell"),
+                       QStringLiteral("chengyuPanelRenderingChanged"), this, SLOT(setPanelAppearance(QByteArray)));
+    setPanelAppearance({});
+}
+
+void BlurEffect::setPanelAppearance(const QByteArray &appearance)
+{
+    if (appearance.isEmpty()) {
+        Chengyu::panelAppearanceConfig().config()->reparseConfiguration();
+    }
+    const auto values = appearance.isEmpty() ? Chengyu::savedPanelAppearances() : Chengyu::decodePanelAppearances(appearance);
+    if (values.isEmpty()) {
+        return;
+    }
+    const auto read = [](const QVariantMap &panel) {
+        return PanelBlur{panel.value(QStringLiteral("blur")).toInt(), panel.value(QStringLiteral("material")).toInt(),
+                         panel.value(QStringLiteral("refraction")).toInt(), panel.value(QStringLiteral("highlight")).toInt()};
+    };
+    const auto top = read(Chengyu::resolvedPanelAppearance(values, false));
+    const auto dock = read(Chengyu::resolvedPanelAppearance(values, true));
+    const auto shared = read(values.value(QStringLiteral("glass")).toMap());
+    if (top == m_topBarBlur && dock == m_dockBlur && shared == m_sharedBlur) {
+        return;
+    }
+    m_topBarBlur = top;
+    m_dockBlur = dock;
+    m_sharedBlur = shared;
+    for (auto &[window, data] : m_windows) {
+        if (appearanceBlur(window->window())) {
+            data.blurItem->setPixelsToExpandRepaintsBelowOpaqueRegions(repaintPadding(window->window()));
+        }
+    }
+    effects->addRepaintFull();
+}
+
+const BlurEffect::PanelBlur *BlurEffect::panelBlur(const Window *window) const
+{
+    if (!window->isDock() || window->isDeleted()) {
+        return nullptr;
+    }
+    const auto role = window->property("chengyuPanelRole").toString();
+    if (role == u"topBar") {
+        return &m_topBarBlur;
+    }
+    return role == u"dock" ? &m_dockBlur : nullptr;
+}
+
+const BlurEffect::PanelBlur *BlurEffect::appearanceBlur(const Window *window) const
+{
+    if (const auto *panel = panelBlur(window)) {
+        return panel;
+    }
+    return m_chengyuGlass ? &m_sharedBlur : nullptr;
+}
+
+int BlurEffect::repaintPadding(const Window *window) const
+{
+    if (const auto *panel = appearanceBlur(window); panel && panel->strength > 0) {
+        return blurOffsets[blurStrengthValues[panel->strength - 1].iteration - 1].expandSize;
+    }
+    return usesLightGlassBlur(window) ? glassRepaintPadding : m_expandSize;
 }
 
 void BlurEffect::watchLiquidThemePreview()
@@ -549,7 +626,7 @@ void BlurEffect::updateBlurRegion(EffectWindow *w)
         if (!data.blurItem) {
             data.blurItem = std::make_unique<BackgroundEffectItem>(w->windowItem());
         }
-        data.blurItem->setPixelsToExpandRepaintsBelowOpaqueRegions(usesLightGlassBlur(w->window()) ? glassRepaintPadding : m_expandSize);
+        data.blurItem->setPixelsToExpandRepaintsBelowOpaqueRegions(repaintPadding(w->window()));
         // The Qt settings surfaces can still advertise their old opaque region while switching material.
         data.blurItem->setReadsBehindOpaqueRegion(m_chengyuGlass && content.has_value() && isChengyuSettingsSurface(w->window()));
         data.blurItem->setEffectBoundingRect(blurRegion(w).boundingRect());
@@ -786,6 +863,7 @@ bool BlurEffect::shouldBlur(const EffectWindow *w, int mask, const WindowPaintDa
 
 bool BlurEffect::drawWindow(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, int mask, const Region &deviceRegion, WindowPaintData &data)
 {
+    QScopedValueRollback<GlassContrast> scope(currentGlassContrast(), GlassContrast{});
     blur(renderTarget, viewport, w, mask, deviceRegion, data);
 
     // Draw the window over the blurred area
@@ -842,19 +920,44 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
 
     // Keep the shallow pass for legacy notification and desktop popup paths.
     const bool lightGlass = usesLightGlassBlur(w->window());
-    const size_t iterations = lightGlass ? 1 : m_iterationCount;
-    const float offset = lightGlass ? 0.75f : float(m_offset);
-    const QMatrix4x4 colorMatrix = lightGlass || m_chengyuGlass ? QMatrix4x4() : m_colorMatrix;
+    const auto *panel = appearanceBlur(w->window());
+    if (panel && (panel->strength == 0 || panel->material == 3)) {
+        return;
+    }
+    const auto strength = panel ? blurStrengthValues[panel->strength - 1]
+                                : BlurValuesStruct{int(lightGlass ? 1 : m_iterationCount), lightGlass ? 0.75f : float(m_offset)};
+    const size_t iterations = strength.iteration;
+    const float offset = strength.offset;
+    const QMatrix4x4 colorMatrix = panel || lightGlass || m_chengyuGlass ? QMatrix4x4() : m_colorMatrix;
+    const auto app = w->window()->resourceClass();
+    const bool terminal = app == u"konsole" || app == u"org.kde.konsole";
+    const bool menu = w->window()->isPopupMenu() || w->window()->isDropdownMenu();
+    const bool suite = (isChengyuSettingsSurface(w->window()) && !isPlasmaShell(w->window())) || app == u"org.kde.dolphin"
+        || app == u"org.kde.gwenview" || app == u"org.kde.okular" || app == u"org.kde.spectacle"
+        || app == u"org.kde.partitionmanager" || app == u"org.kde.plasma-systemmonitor"
+        || app == u"org.kde.kup-filedigger" || app == u"org.kde.kup-purger";
+    const auto profile = Chengyu::liveGlassProfile();
+    const bool automatic = m_chengyuGlass && profile.value(QStringLiteral("automaticContrast"), 1).toBool();
+    // Bound only the backdrop behind controls. The client paints document,
+    // image and chart pixels afterwards, with their original color values.
+    float contrastGuard = 0;
+    if (automatic && (suite || menu || isPlasmaShell(w->window()) || w->window()->isNotification()
+        || w->window()->isAppletPopup() || w->window()->isTooltip())) {
+        const auto ink = Chengyu::glassForeground(Chengyu::plasmaTheme() == u"chengyu-light-glass");
+        contrastGuard = ink.lightnessF() > 0.55 ? -1.0f : 1.0f;
+    }
+    const bool allowLens = panel ? m_liquidOnscreenPass.shader && !m_suppressRoundedLens && panel->material == 0
+        && (panel->refraction > 0 || panel->highlight > 0) : m_liquidEdge;
 
     // Compute the effective blur shape. Note that if the window is transformed, so will be the blur shape.
     RegionF blurShape = blurRegion(w);
     const BorderRadius cornerRadius = w->window()->borderRadius();
     const bool hasDecorationCorners = !cornerRadius.isNull();
-    if (m_liquidEdge && !w->window()->isDeleted() && blurInfo.liquidMask != blurShape) {
+    if (allowLens && !w->window()->isDeleted() && blurInfo.liquidMask != blurShape) {
         blurInfo.liquidMaskCorners = liquidMaskCorners(blurShape);
         blurInfo.liquidMask = blurShape;
     }
-    const bool liquidCandidate = m_liquidEdge && !blurShape.isEmpty() && blurInfo.liquidMask == blurShape
+    const bool liquidCandidate = allowLens && !blurShape.isEmpty() && blurInfo.liquidMask == blurShape
         && blurInfo.liquidMaskCorners.has_value();
     if (data.xScale() != 1 || data.yScale() != 1) {
         blurShape.scale(data.xScale(), data.yScale());
@@ -1148,6 +1251,7 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
         const float scale = float(viewport.scale());
         pass.shader->setUniform(pass.mvpMatrixLocation, projectionMatrix);
         pass.shader->setUniform(pass.colorMatrixLocation, colorMatrix);
+        pass.shader->setUniform("contrastGuard", contrastGuard);
         pass.shader->setUniform(pass.halfpixelLocation, halfpixel);
         pass.shader->setUniform(pass.offsetLocation, offset);
         pass.shader->setUniform(pass.boxLocation, QVector4D(nativeBox.horizontalCenter(), nativeBox.verticalCenter(), nativeBox.width() * 0.5, nativeBox.height() * 0.5));
@@ -1156,8 +1260,10 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
         if (liquidEdge) {
             const auto &chrome = Chengyu::chromeMaterial();
             const float band = std::min(float(chrome.liquidEdgeWidth) * scale, float(std::min(nativeBox.width(), nativeBox.height())) * 0.25f);
-            const float displacement = std::min(float(chrome.liquidEdgeDisplacement) * scale, band * 0.25f);
-            pass.shader->setUniform(pass.lensLocation, QVector3D(band, displacement, chrome.liquidEdgeHighlight));
+            const float refraction = panel ? panel->refraction / 50.0f : 1.0f;
+            const float sheen = panel ? panel->highlight / 50.0f : 1.0f;
+            const float displacement = std::min(float(chrome.liquidEdgeDisplacement) * scale * refraction, band * (panel ? 0.35f : 0.25f));
+            pass.shader->setUniform(pass.lensLocation, QVector3D(band, displacement, chrome.liquidEdgeHighlight * sheen));
             pass.shader->setUniform(pass.sampleStepLocation, QVector2D(1.0 / scaledBackgroundRect.width(), -1.0 / scaledBackgroundRect.height()));
             pass.shader->setUniform(pass.clipCornersLocation, hasDecorationCorners);
             if (!blurInfo.liquidPassReported && KWIN_BLUR().isDebugEnabled()) {
@@ -1193,6 +1299,7 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
 
         m_onscreenPass.shader->setUniform(m_onscreenPass.mvpMatrixLocation, projectionMatrix);
         m_onscreenPass.shader->setUniform(m_onscreenPass.colorMatrixLocation, colorMatrix);
+        m_onscreenPass.shader->setUniform("contrastGuard", contrastGuard);
         m_onscreenPass.shader->setUniform(m_onscreenPass.halfpixelLocation, halfpixel);
         m_onscreenPass.shader->setUniform(m_onscreenPass.offsetLocation, offset);
 
@@ -1244,6 +1351,22 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
     }
 
     vbo->unbindArrays();
+    const bool flipped = viewport.transform() == OutputTransform::FlipY;
+    if (automatic && terminal && !menu
+        && (flipped || viewport.transform() == OutputTransform::Normal) && !deviceBackgroundRect.isEmpty()
+        && !w->window()->isDeleted() && renderInfo.textures.size() > 1) {
+        const auto ink = profile.value(QStringLiteral("textColor"), QColor(Qt::white)).value<QColor>();
+        const auto coverage = Chengyu::adjustedGlassOpacity(0);
+        if (coverage < 0.55) {
+            auto &contrast = currentGlassContrast();
+            contrast.paint = &data;
+            contrast.texture = renderInfo.textures[1].get();
+            contrast.bounds = QVector4D(deviceBackgroundRect.x(),
+                                        flipped ? deviceBackgroundRect.bottom() : viewport.deviceRect().height() - deviceBackgroundRect.bottom(),
+                                        deviceBackgroundRect.width(), flipped ? -deviceBackgroundRect.height() : deviceBackgroundRect.height());
+            contrast.ink = QVector4D(ink.redF(), ink.greenF(), ink.blueF(), coverage);
+        }
+    }
 }
 
 bool BlurEffect::isActive() const

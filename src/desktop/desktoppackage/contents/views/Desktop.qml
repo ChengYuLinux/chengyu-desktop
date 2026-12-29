@@ -326,6 +326,8 @@ Item {
         }
     }
 
+    readonly property Item chengyuWallpaper: root.containment?.wallpaper ?? null
+
     Loader {
         id: wallpaperColors
 

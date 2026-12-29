@@ -118,11 +118,13 @@ Item {
         color: "black"
         opacity: 0.85
     }
-    KSvg.FrameSvgItem {
-        anchors.fill: parent
-        visible: root.glass
-        imagePath: "widgets/background"
-        enabledBorders: KSvg.FrameSvg.NoBorder
+    // The Quick window already paints the shared glass tint.
+    Binding {
+        target: root.Kirigami.Theme
+        property: "textColor"
+        when: root.glass && typeof chengyuWindowForeground !== "undefined"
+        value: typeof chengyuWindowForeground !== "undefined" ? chengyuWindowForeground : "white"
+        restoreMode: Binding.RestoreBindingOrValue
     }
     MouseArea {
         anchors.fill: parent

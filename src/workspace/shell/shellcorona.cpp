@@ -10,6 +10,8 @@
 #include "../../common/settings/themepreviewstate.h"
 
 #include "shellcorona.h"
+#include "../../common/settings/panelappearance.h"
+#include "../../common/glass/readableprofile.h"
 #include "wallpaperpreview.h"
 #include "../../common/desktopshortcuts.h"
 
@@ -292,6 +294,7 @@ void ShellCorona::init()
 
 ShellCorona::~ShellCorona()
 {
+    m_panelAppearancePreview.commit();
     m_closingDown = true;
     destroyDesktopsAndPanels();
 
@@ -992,6 +995,7 @@ void ShellCorona::showAlternativesForApplet(Plasma::Applet *applet)
 
 void ShellCorona::unload()
 {
+    m_panelAppearancePreview.reset();
     if (m_panelWidgets) {
         m_panelWidgets->close();
     }
@@ -2251,6 +2255,100 @@ bool ShellCorona::applyWallpaper(const QString &wallpaperPlugin, const QVariantM
 QString ShellCorona::chengyuThemePreview() const
 {
     return m_previewTheme;
+}
+
+QVariantMap ShellCorona::managedPanelAppearance(Chengyu::PanelRole role) const
+{
+    const auto values = m_panelAppearanceDraft.isEmpty() ? Chengyu::savedPanelAppearances() : m_panelAppearanceDraft;
+    auto effective = values;
+    effective[u"glass"_s] = Chengyu::readableGlassProfile(values.value(u"glass"_s).toMap());
+    return Chengyu::resolvedPanelAppearance(effective, role == Chengyu::PanelRole::Dock);
+}
+
+QVariantMap ShellCorona::chengyuGlassProfile() const
+{
+    if (!Chengyu::isSession()) {
+        return {};
+    }
+    const auto values = m_panelAppearanceDraft.isEmpty() ? Chengyu::savedPanelAppearances() : m_panelAppearanceDraft;
+    return Chengyu::readableGlassProfile(values.value(u"glass"_s).toMap());
+}
+
+QByteArray ShellCorona::chengyuPanelAppearance() const
+{
+    return Chengyu::isSession() ? Chengyu::encodePanelAppearances(Chengyu::savedPanelAppearances()) : QByteArray{};
+}
+
+QByteArray ShellCorona::chengyuEffectiveAppearance() const
+{
+    return m_panelAppearanceDraft.isEmpty() ? chengyuPanelAppearance() : Chengyu::encodePanelAppearances(m_panelAppearanceDraft);
+}
+
+void ShellCorona::updateManagedPanelAppearance(const QVariantMap &values, bool preview)
+{
+    Q_EMIT chengyuPanelRenderingChanged(Chengyu::encodePanelAppearances(values));
+    Q_EMIT chengyuGlassProfileChanged();
+    auto effective = values;
+    effective[u"glass"_s] = Chengyu::readableGlassProfile(values.value(u"glass"_s).toMap());
+    for (auto *view : std::as_const(m_panelViews)) {
+        const auto role = Chengyu::panelRole(view->containment());
+        if (role != Chengyu::PanelRole::None) {
+            view->setManagedAppearance(Chengyu::resolvedPanelAppearance(effective, role == Chengyu::PanelRole::Dock), preview);
+        }
+    }
+}
+
+bool ShellCorona::previewChengyuPanels(const QByteArray &draft)
+{
+    if (!Chengyu::isSession() || !calledFromDBus()) {
+        return false;
+    }
+    const auto owner = message().service();
+    if (draft.isEmpty()) {
+        if (m_panelAppearancePreview.owns(owner)) {
+            m_panelAppearancePreview.reset();
+        }
+        return true;
+    }
+    const auto values = Chengyu::decodePanelAppearances(draft);
+    if (values.isEmpty()) {
+        return false;
+    }
+    if (!m_panelAppearancePreview.owns(owner)) {
+        m_panelAppearancePreview.begin(owner, [this] {
+            m_panelAppearanceDraft.clear();
+            updateManagedPanelAppearance(Chengyu::savedPanelAppearances(), false);
+        });
+    }
+    m_panelAppearanceDraft = values;
+    updateManagedPanelAppearance(values, true);
+    return true;
+}
+
+bool ShellCorona::applyChengyuPanels(const QByteArray &draft)
+{
+    if (!Chengyu::isSession() || !calledFromDBus() || !m_panelAppearancePreview.owns(message().service())) {
+        return false;
+    }
+    const auto values = Chengyu::decodePanelAppearances(draft);
+    if (values.isEmpty() || values != m_panelAppearanceDraft) {
+        return false;
+    }
+    auto group = Chengyu::panelAppearanceConfig();
+    if (!group.config()->isConfigWritable(false)) {
+        return false;
+    }
+    group.writeEntry("Panels", Chengyu::encodePanelAppearances(values));
+    if (!group.sync()) {
+        auto *config = group.config();
+        config->markAsClean();
+        config->reparseConfiguration();
+        return false;
+    }
+    m_panelAppearancePreview.commit();
+    m_panelAppearanceDraft.clear();
+    updateManagedPanelAppearance(values, false);
+    return true;
 }
 
 bool ShellCorona::previewChengyuTheme(const QString &theme)

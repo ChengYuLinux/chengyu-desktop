@@ -15,7 +15,9 @@ ecm_target_qml_sources(components SOURCES
     components/WallpaperFader.qml
 )
 target_sources(components PRIVATE components/componentsplugin.cpp)
-target_link_libraries(components PRIVATE Plasma::Plasma)
+target_link_libraries(components PRIVATE Plasma::Plasma KF6::ConfigCore)
+include(../../common/glass/bluravailability.cmake)
+chengyu_use_blur_availability(components)
 ecm_finalize_qml_module(components DESTINATION ${KDE_INSTALL_QMLDIR})
 
 qt6_add_shaders(components LNFSHADERS

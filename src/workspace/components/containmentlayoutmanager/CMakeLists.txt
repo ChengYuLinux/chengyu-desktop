@@ -19,6 +19,8 @@ target_sources(containmentlayoutmanagerplugin PRIVATE
 ecm_target_qml_sources(containmentlayoutmanagerplugin
     SOURCES
     qml/BasicAppletContainer.qml
+    qml/ChengyuGlassSurface.qml
+    qml/WidgetControlColors.qml
     qml/ConfigOverlayWithHandles.qml
     qml/PlaceHolder.qml
 )
@@ -34,7 +36,7 @@ target_link_libraries(containmentlayoutmanagerplugin
             Qt::Core
         PRIVATE
             Qt::Qml Qt::Quick
-            KF6::ConfigQml KF6::GlobalAccel KF6::Package
+            KF6::ConfigQml KF6::GlobalAccel KF6::I18n KF6::Package
             Plasma::Plasma Plasma::PlasmaQuick
     )
 

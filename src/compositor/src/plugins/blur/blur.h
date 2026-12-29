@@ -124,8 +124,21 @@ public Q_SLOTS:
 
 private Q_SLOTS:
     void setLiquidThemePreview(const QString &theme);
+    void setPanelAppearance(const QByteArray &appearance);
 
 private:
+    struct PanelBlur {
+        int strength = 5;
+        int material = 0;
+        int refraction = 50;
+        int highlight = 50;
+        bool operator==(const PanelBlur &) const = default;
+    };
+
+    void watchPanelAppearance();
+    const PanelBlur *panelBlur(const Window *window) const;
+    const PanelBlur *appearanceBlur(const Window *window) const;
+    int repaintPadding(const Window *window) const;
     void initBlurStrengthValues();
     RegionF blurRegion(EffectWindow *w) const;
     RegionF decorationBlurRegion(const EffectWindow *w) const;
@@ -228,6 +241,9 @@ private:
     };
 
     QList<BlurValuesStruct> blurStrengthValues;
+    PanelBlur m_topBarBlur;
+    PanelBlur m_dockBlur;
+    PanelBlur m_sharedBlur;
 
     QMap<EffectWindow *, QMetaObject::Connection> windowBlurChangedConnections;
     std::unordered_map<EffectWindow *, BlurEffectData> m_windows;

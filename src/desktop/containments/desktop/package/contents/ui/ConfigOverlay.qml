@@ -36,8 +36,10 @@ ContainmentLayoutManager.ConfigOverlayWithHandles {
         }
     }
 
-    KSvg.FrameSvgItem {
+    Item {
         id: frame
+        readonly property var margins: nativeFrame.margins
+        readonly property bool glass: overlay.itemContainer?.sharedGlass ?? false
 
         anchors.verticalCenter: parent.verticalCenter
         anchors.verticalCenterOffset: {
@@ -79,7 +81,21 @@ ContainmentLayoutManager.ConfigOverlayWithHandles {
         }
         width: layout.implicitWidth + margins.left + margins.right
         height: Math.max(layout.implicitHeight + margins.top + margins.bottom, parent.height)
-        imagePath: "widgets/background"
+        KSvg.FrameSvgItem {
+            id: nativeFrame
+            anchors.fill: parent
+            visible: !frame.glass
+            imagePath: "widgets/background"
+        }
+        ContainmentLayoutManager.ChengyuGlassSurface {
+            anchors.fill: parent
+            visible: frame.glass
+            material: overlay.itemContainer?.glassProfile ?? ({})
+            fallbackTint: "#111c28"
+            contentSurface: true
+            radius: Math.min(width / 2, material.radius ?? 12)
+            color: Qt.alpha(tint, Math.max(0.82, fillAlpha))
+        }
 
         ColumnLayout {
             id: layout

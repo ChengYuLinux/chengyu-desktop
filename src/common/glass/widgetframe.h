@@ -15,7 +15,9 @@ namespace Chengyu
 
 inline QPainterPath glassPopupOutline(const QRectF &bounds, qreal inset = 0)
 {
-    const qreal radius = qMax<qreal>(0, chromeMaterial().popupRadius - inset);
+    const auto profile = liveGlassProfile();
+    const qreal configured = profile.value(QStringLiteral("radius"), chromeMaterial().popupRadius).toReal();
+    const qreal radius = qMax<qreal>(0, qMin(configured, qMin(bounds.width(), bounds.height()) / 2) - inset);
     QPainterPath shape;
     shape.addRoundedRect(bounds.adjusted(inset, inset, -inset, -inset), radius, radius);
     return shape;
@@ -44,12 +46,71 @@ inline QColor glassWidgetTint()
     return tint;
 }
 
-inline QColor glassPopupWidgetTint()
+inline QColor glassPopupWidgetTint(bool blurAvailable = true)
 {
-    auto tint = glassTint(plasmaTheme() == u"chengyu-light-glass");
-    // Menus and tips cover content from the same window as well as other windows.
-    tint.setAlpha(255);
+    const bool light = plasmaTheme() == u"chengyu-light-glass";
+    auto tint = glassTint(light);
+    const auto profile = liveGlassProfile();
+    if (!blurAvailable || profile.isEmpty()) {
+        tint.setAlpha(255);
+    } else if (!profile.contains(QStringLiteral("baseColor"))) {
+        const auto ink = glassForeground(light);
+        const auto alpha = tint.alphaF();
+        tint = solidTint(ink.lightnessF() < 0.55);
+        tint.setAlphaF(alpha);
+    }
     return tint;
+}
+
+inline void drawGlassMenuItem(QStyle *style, const QStyleOptionMenuItem &original, QPainter *painter, const QWidget *widget, bool windowMenu = false)
+{
+    auto item = original;
+    const auto profile = liveGlassProfile();
+    const auto ink = glassForeground(plasmaTheme() == u"chengyu-light-glass");
+    auto disabled = ink;
+    disabled.setAlphaF(0.68);
+    disabled = profile.value(QStringLiteral("disabledColor"), disabled).value<QColor>();
+    const auto selected = profile.value(QStringLiteral("selectedColor"), item.palette.highlightedText().color()).value<QColor>();
+    for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) {
+        item.palette.setColor(QPalette::Active, role, ink);
+        item.palette.setColor(QPalette::Inactive, role, ink);
+        item.palette.setColor(QPalette::Disabled, role, disabled);
+    }
+    item.palette.setColor(QPalette::HighlightedText, selected);
+    const auto tab = item.text.indexOf(u'\t');
+    const bool customShortcut = tab >= 0 && profile.contains(QStringLiteral("shortcutColor"))
+        && item.menuItemType == QStyleOptionMenuItem::Normal;
+    if (customShortcut) {
+        item.text.truncate(tab);
+    }
+    const bool indicator = windowMenu && item.checkType != QStyleOptionMenuItem::NotCheckable && !item.icon.isNull();
+    const bool checked = item.checked;
+    if (indicator) {
+        // Breeze paints a second checkbox next to an action icon. Reserve
+        // the native column and paint a single state mark with the menu ink.
+        item.checkType = QStyleOptionMenuItem::NotCheckable;
+        item.checked = false;
+    }
+    style->drawControl(QStyle::CE_MenuItem, &item, painter, widget);
+    if (indicator && checked) {
+        const int size = style->pixelMetric(QStyle::PM_SmallIconSize, &item, widget);
+        const auto mark = QStyle::visualRect(item.direction, item.rect,
+            QRect(item.rect.left() + 2, item.rect.center().y() - size / 2, size, size));
+        painter->save();
+        painter->setPen(ink);
+        painter->drawText(mark, Qt::AlignCenter, QStringLiteral("✓"));
+        painter->restore();
+    }
+    if (customShortcut) {
+        painter->save();
+        painter->setFont(item.font);
+        painter->setPen(profile.value(QStringLiteral("shortcutColor")).value<QColor>());
+        const auto alignment = item.direction == Qt::RightToLeft ? Qt::AlignLeft : Qt::AlignRight;
+        const int margin = style->pixelMetric(QStyle::PM_SmallIconSize, &item, widget) + 6;
+        painter->drawText(item.rect.adjusted(margin, 0, -margin, 0), alignment | Qt::AlignVCenter,
+                          original.text.mid(tab + 1));
+        painter->restore();
+    }
 }
 
 inline QColor solidPopupColor(const QPalette &palette, QPalette::ColorRole role)
@@ -79,18 +140,23 @@ inline void drawGlassControl(QPainter &painter,
     const bool selected = enabled && pressed && type == GlassControlSurface::Button;
     const bool passive = type == GlassControlSurface::Section || type == GlassControlSurface::Overlay;
     QColor tint = surface;
-    switch (type) {
-    case GlassControlSurface::Button:
-        tint.setAlphaF(0.32);
-        break;
-    case GlassControlSurface::Input:
-        tint.setAlphaF(0.52);
-        break;
-    case GlassControlSurface::Section:
-        tint.setAlphaF(0.30);
-        break;
-    case GlassControlSurface::Overlay:
-        break;
+    const auto profile = liveGlassProfile();
+    if (profile.isEmpty()) {
+        if (type != GlassControlSurface::Overlay) {
+            tint.setAlphaF(type == GlassControlSurface::Input ? 0.52 : passive ? 0.30 : 0.32);
+        }
+    } else {
+        const auto ink = glassForeground(plasmaTheme() == u"chengyu-light-glass");
+        if ((ink.lightnessF() > 0.55) == (tint.lightnessF() > 0.55)) {
+            tint = solidTint(ink.lightnessF() < 0.55);
+        }
+        const auto coverage = adjustedGlassOpacity(surface.alphaF());
+        // The parent window already supplies the backdrop. Avoid stacking
+        // another full layer on every toolbar button and docked panel.
+        const bool overlay = type == GlassControlSurface::Overlay;
+        const qreal local = passive ? 0.08 : type == GlassControlSurface::Input ? 0.23 : 0.15;
+        tint.setAlphaF(overlay || coverage >= 1 ? coverage : local + coverage * 0.32);
+        radius = std::min(radius, profile.value(QStringLiteral("radius"), 16).toReal());
     }
     const auto &material = inlineGlassMaterial();
     QColor sheen = selected ? option.palette.color(QPalette::Highlight)
@@ -98,7 +164,8 @@ inline void drawGlassControl(QPainter &painter,
     sheen.setAlphaF(selected ? 0.30 : !enabled ? 0.035 : hovered && !passive ? 0.16 : passive ? 0.05 : 0.10);
     const QColor edge = focused && enabled && !passive ? option.palette.color(QPalette::Highlight) : surfaceEdge(surface, passive || !enabled);
 
-    const qreal inset = 0.5 / painter.device()->devicePixelRatioF();
+    const qreal width = profile.value(QStringLiteral("border"), 1).toReal() / painter.device()->devicePixelRatioF();
+    const qreal inset = width / 2;
     const QRectF bounds(option.rect);
     const QRectF outline = bounds.adjusted(inset, inset, -inset, -inset);
     QLinearGradient fill(bounds.topLeft(), bounds.bottomLeft());
@@ -119,14 +186,18 @@ inline void drawGlassControl(QPainter &painter,
     painter.fillPath(shape, fill);
     shape = QPainterPath();
     shape.addRoundedRect(outline, qMax<qreal>(0, radius - inset), qMax<qreal>(0, radius - inset));
-    painter.strokePath(shape, QPen(edge, 0));
+    if (width > 0 || focused) {
+        painter.strokePath(shape, QPen(edge, qMax(width, 1.0 / painter.device()->devicePixelRatioF())));
+    }
     painter.restore();
 }
 
 inline void drawPopupSurface(QPainter &painter, const QRect &rect, const QColor &surface, const QPointF &origin = QPointF())
 {
     const auto shape = glassPopupOutline(rect);
-    const qreal inset = 0.5 / painter.device()->devicePixelRatioF();
+    const auto profile = liveGlassProfile();
+    const qreal width = profile.value(QStringLiteral("border"), 1).toReal() / painter.device()->devicePixelRatioF();
+    const qreal inset = width / 2;
     const auto outline = glassPopupOutline(rect, inset);
 
     painter.save();
@@ -136,7 +207,9 @@ inline void drawPopupSurface(QPainter &painter, const QRect &rect, const QColor 
     painter.translate(-origin);
     painter.fillPath(shape, surface);
     painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-    painter.strokePath(outline, QPen(surfaceEdge(surface), 0));
+    if (width > 0) {
+        painter.strokePath(outline, QPen(surfaceEdge(surface), width));
+    }
     painter.restore();
 }
 

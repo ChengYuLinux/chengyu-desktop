@@ -87,7 +87,7 @@ Item {
         fallback: root.useChengyuIcon ? "chengyu-launcher" : "unknown"
         visible: !imageFallback.visible
         isMask: root.useChengyuIcon
-        color: root.useChengyuIcon ? root.chengyuIconColor : "transparent"
+        color: root.useChengyuIcon ? (root.Window.window?.chengyuAppearance?.iconColor ?? root.chengyuIconColor) : "transparent"
 
         // A custom icon could also be rectangular, but Kirigami.Icon only supports square ones.
         // If a square, custom, icon is given, we load it using Kirigami.Icon and round it to

@@ -20,6 +20,9 @@ class DashboardWindow : public QQuickWindow
     Q_PROPERTY(QQuickItem *visualParent READ visualParent WRITE setVisualParent NOTIFY visualParentChanged)
     Q_PROPERTY(QQuickItem *keyEventProxy READ keyEventProxy WRITE setKeyEventProxy NOTIFY keyEventProxyChanged)
     Q_PROPERTY(QColor backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY backgroundColorChanged)
+    Q_PROPERTY(QVariantMap glassProfile READ glassProfile NOTIFY glassAppearanceChanged)
+    Q_PROPERTY(QColor glassTint READ glassTint NOTIFY glassAppearanceChanged)
+    Q_PROPERTY(bool glassBlurAvailable READ glassBlurAvailable NOTIFY glassAppearanceChanged)
 
     Q_CLASSINFO("DefaultProperty", "mainItem")
 
@@ -38,6 +41,9 @@ public:
 
     QColor backgroundColor() const;
     void setBackgroundColor(const QColor &color);
+    QVariantMap glassProfile() const;
+    QColor glassTint() const;
+    bool glassBlurAvailable() const;
 
     Q_INVOKABLE void toggle();
 
@@ -47,6 +53,7 @@ Q_SIGNALS:
     void keyEventProxyChanged() const;
     void backgroundColorChanged() const;
     void keyEscapePressed() const;
+    void glassAppearanceChanged();
 
 private Q_SLOTS:
     void updateTheme();

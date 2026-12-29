@@ -4,6 +4,7 @@
 #include "desktopview.h"
 #include "panelview.h"
 #include "../../common/glass/widgetframe.h"
+#include "../../common/glass/glassprofilewatcher.h"
 
 #include <KWindowEffects>
 #include <QEvent>
@@ -57,6 +58,9 @@ int DesktopMenuStyle::pixelMetric(PixelMetric metric, const QStyleOption *option
 
 void DesktopMenuStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const
 {
+    if (Chengyu::isSession()) {
+        Chengyu::GlassProfileWatcher::instance();
+    }
     if (element == PE_FrameMenu) {
         return;
     }
@@ -76,13 +80,7 @@ void DesktopMenuStyle::drawControl(ControlElement element, const QStyleOption *o
 {
     if (element == CE_MenuItem && Chengyu::glassEnabled() && !Chengyu::isMacTahoeGlass(Chengyu::plasmaTheme())) {
         if (const auto *menu = qstyleoption_cast<const QStyleOptionMenuItem *>(option)) {
-            auto item = *menu;
-            const auto foreground = Chengyu::glassForeground(Chengyu::plasmaTheme() == u"chengyu-light-glass");
-            for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) {
-                item.palette.setColor(QPalette::Active, role, foreground);
-                item.palette.setColor(QPalette::Inactive, role, foreground);
-            }
-            QProxyStyle::drawControl(element, &item, painter, widget);
+            Chengyu::drawGlassMenuItem(baseStyle(), *menu, painter, widget);
             return;
         }
     }
@@ -104,7 +102,7 @@ bool DesktopMenuStyle::eventFilter(QObject *object, QEvent *event)
         menu->setStyle(this);
     }
     if (!menu->rect().isEmpty()) {
-        const bool blur = !(Chengyu::isSession() && Chengyu::isPanelTheme(Chengyu::plasmaTheme())) && Chengyu::glassEnabled();
+        const bool blur = Chengyu::glassEnabled() && Chengyu::liveGlassProfile().value(QStringLiteral("blur"), 5).toInt() > 0;
         KWindowEffects::enableBlurBehind(menu->windowHandle(), blur, blur ? Chengyu::glassPopupRegion(menu->rect()) : QRegion());
     }
     return false;

@@ -240,7 +240,7 @@ PlasmaComponents.AbstractButton {
             verticalAlignment: Text.AlignVCenter
             text: dayStyle.model.label || dayStyle.model.dayLabel
             textFormat: Text.PlainText
-            opacity: dayStyle.isCurrent ? 1.0 : 0.5
+            opacity: dayStyle.isCurrent ? 1.0 : dayStyle.Window.window?.mainItem?.children.some(item => item.chengyuPopupSurface && item.profile.automaticContrast === 1) ? 0.90 : 0.5
             wrapMode: Text.NoWrap
             elide: Text.ElideRight
         }

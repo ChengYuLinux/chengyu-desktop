@@ -442,7 +442,7 @@ void KCMLookandFeel::loadModel()
     QList<KPackage::Package> pkgs = availablePackages({u"defaults"_s, u"layouts"_s});
 
     if (chengyuSession()) {
-        for (const auto id : Chengyu::themes) {
+        for (const auto id : Chengyu::visibleThemes(settings()->lookAndFeelPackage())) {
             const auto package = std::ranges::find_if(pkgs, [id](const KPackage::Package &pkg) {
                 return pkg.metadata().pluginId() == id;
             });
