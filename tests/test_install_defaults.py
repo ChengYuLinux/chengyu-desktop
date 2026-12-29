@@ -35,36 +35,31 @@ class DefaultResourcesTest(unittest.TestCase):
             self.assertEqual(bytes(map(int, rgb.split(","))).hex(),
                              login_config["General"]["color"].removeprefix("#"))
 
-    def test_terminal_launcher_uses_preset_without_changing_data_paths(self):
+    def test_terminal_launcher_preserves_profile_selection(self):
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory)
+            subprocess.run(["bash", ROOT / "scripts/install-defaults.sh", prefix], check=True)
             launcher = prefix / "bin/konsole"
             binary = prefix / "libexec/chengyu-suite/konsole"
-            launcher.parent.mkdir()
             binary.parent.mkdir(parents=True)
-            shutil.copy2(ROOT / "src/terminal/konsole", launcher)
-            launcher.chmod(0o755)
             binary.write_text('#!/bin/bash\nprintf "%s\\n" "$XDG_DATA_DIRS" "$@"\n', encoding="utf-8")
             binary.chmod(0o755)
             readconfig = launcher.with_name("kreadconfig6")
-            readconfig.write_text('#!/bin/bash\nprintf "%s\\n" "$TEST_PLASMA_THEME"\n', encoding="utf-8")
+            readconfig.write_text('#!/bin/bash\nprintf "chengyu-dark-glass\\n"\n', encoding="utf-8")
             readconfig.chmod(0o755)
-            args = ["--separate", "-e", "command with spaces"]
-            for theme, scheme in (
-                ("chengyu-light-glass", "chengyu-light-glass"),
-                ("chengyu-dark-glass", "chengyu-dark-glass"),
-                ("chengyu-light", "chengyu-light"),
-                ("chengyu-dark", "chengyu-dark"),
-                ("MacTahoe-Glass", None),
-                ("custom-theme", None),
-            ):
-                with self.subTest(theme=theme):
-                    data_dirs = "/original:/usr/share"
-                    env = dict(os.environ, CHENGYU_SESSION="1", TEST_PLASMA_THEME=theme,
-                               PATH=f"{launcher.parent}:{os.environ['PATH']}", XDG_DATA_DIRS=data_dirs)
+            config = ConfigParser()
+            config.read(prefix / "etc/xdg/konsolerc")
+            self.assertEqual(config["Desktop Entry"]["DefaultProfile"], "ChengyuGlass.profile")
+            config.read(prefix / "share/konsole/ChengyuGlass.profile")
+            self.assertEqual(config["Appearance"]["ColorScheme"], "ChengyuGlass")
+
+            data_dirs = "/original:/usr/share"
+            env = dict(os.environ, CHENGYU_SESSION="1", PATH=f"{launcher.parent}:{os.environ['PATH']}",
+                       XDG_DATA_DIRS=data_dirs)
+            for args in ([], ["--separate", "--profile", "QAOpaque", "-e", "command with spaces"]):
+                with self.subTest(args=args):
                     result = subprocess.check_output([launcher, *args], env=env, text=True).splitlines()
-                    preset = ["-p", f"ColorScheme={scheme}"] if scheme else []
-                    self.assertEqual(result, [data_dirs, "-style", "ChengyuTerminal", *preset, *args])
+                    self.assertEqual(result, [data_dirs, "-style", "ChengyuTerminal", *args])
 
     def test_viewer_launchers_keep_arguments_and_load_the_chengyu_style(self):
         with tempfile.TemporaryDirectory() as directory:

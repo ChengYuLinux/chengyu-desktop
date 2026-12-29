@@ -32,6 +32,29 @@ ContainmentLayoutManager.AppletContainer {
             ? Kirigami.Theme.Complementary
             : Kirigami.Theme.Window
 
+    readonly property var glassProfile: applet?.plasmoid?.containment?.corona?.chengyuGlassProfile ?? ({})
+    readonly property bool sharedGlass: glassProfile.material !== undefined
+        && (KSvg.ImageSet.imageSetName === "chengyu-light-glass" || KSvg.ImageSet.imageSetName === "chengyu-dark-glass")
+        && ((displayBackgroundHints & PlasmaCore.Types.StandardBackground) !== 0
+            || (displayBackgroundHints & PlasmaCore.Types.TranslucentBackground) !== 0)
+    readonly property real glassRadius: Math.min(glassProfile.radius ?? 16, width / 2, height / 2)
+    readonly property bool wallpaperBlurAvailable: GraphicsInfo.api !== GraphicsInfo.Software
+        && !!layout?.containmentItem?.wallpaper
+
+    Binding {
+        target: appletContainer.Kirigami.Theme
+        property: "textColor"
+        when: appletContainer.sharedGlass && !!appletContainer.glassProfile.textColor
+        value: appletContainer.glassProfile.textColor ?? "transparent"
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+
+    ContainmentLayoutManager.WidgetControlColors {
+        rootItem: appletContainer.applet
+        profile: appletContainer.glassProfile
+        active: appletContainer.sharedGlass && appletContainer.visible
+    }
+
     onFocusChanged: {
         if (!focus && !dragActive && !layout?.desktopWidgetEditing) {
             editMode = false;
@@ -64,11 +87,11 @@ ContainmentLayoutManager.AppletContainer {
         }
     }
 
-    Layout.preferredWidth: Math.max(applet.Layout.minimumWidth, applet.Layout.preferredWidth)
-    Layout.preferredHeight: Math.max(applet.Layout.minimumHeight, applet.Layout.preferredHeight)
+    Layout.preferredWidth: desktopWidgetPreferredSize.width
+    Layout.preferredHeight: desktopWidgetPreferredSize.height
 
-    Layout.maximumWidth: applet.Layout.maximumWidth
-    Layout.maximumHeight: applet.Layout.maximumHeight
+    Layout.maximumWidth: desktopWidgetMaximumSize.width
+    Layout.maximumHeight: desktopWidgetMaximumSize.height
 
     // The widget library uses padded hints to reserve cells for a new applet.
     readonly property Item desktopWidgetSizeHintItem: applet && applet.preferredRepresentation !== applet.fullRepresentation && applet.compactRepresentationItem
@@ -93,74 +116,108 @@ ContainmentLayoutManager.AppletContainer {
     initialSize.width: applet.switchWidth + leftPadding + rightPadding
     initialSize.height: applet.switchHeight + topPadding + bottomPadding
 
-    background: KSvg.FrameSvgItem {
-        id: background
+    background: Item {
+        KSvg.FrameSvgItem {
+            id: background
 
-        property bool blurEnabled: false
-        property Item maskItem: null
+            property bool blurEnabled: false
+            property Item maskItem: null
 
-        prefix: blurEnabled ? "blurred" : ""
+            anchors.fill: parent
+            visible: !appletContainer.sharedGlass
+            prefix: blurEnabled && !appletContainer.sharedGlass ? "blurred" : ""
 
-        imagePath: {
-            if (!appletContainer.applet) {
-                return "";
-            }
-            if (appletContainer.displayBackgroundHints & PlasmaCore.Types.TranslucentBackground) {
-                return "widgets/translucentbackground";
-            } else if (appletContainer.displayBackgroundHints & PlasmaCore.Types.StandardBackground) {
-                return "widgets/background";
-            } else {
-                return "";
-            }
-        }
-
-        function bindBlurEnabled() {
-            // bind to api and hints automatically, refresh non-observable prefix manually
-            blurEnabled = Qt.binding(() =>
-                   GraphicsInfo.api !== GraphicsInfo.Software
-                && (appletContainer.displayBackgroundHints & PlasmaCore.Types.StandardBackground)
-                && hasElementPrefix("blurred")
-            );
-        }
-
-        Component.onCompleted: bindBlurEnabled()
-        onRepaintNeeded: bindBlurEnabled()
-
-        onBlurEnabledChanged: {
-            if (blurEnabled) {
-                if (maskItem === null) {
-                    maskItem = maskComponent.createObject(this);
+            imagePath: {
+                if (!appletContainer.applet) {
+                    return "";
                 }
-            } else {
-                if (maskItem !== null) {
-                    maskItem.destroy();
-                    maskItem = null;
+                if (appletContainer.displayBackgroundHints & PlasmaCore.Types.TranslucentBackground) {
+                    return "widgets/translucentbackground";
+                } else if (appletContainer.displayBackgroundHints & PlasmaCore.Types.StandardBackground) {
+                    return "widgets/background";
+                } else {
+                    return "";
                 }
             }
+
+            function bindBlurEnabled() {
+                // bind to api and hints automatically, refresh non-observable prefix manually
+                blurEnabled = Qt.binding(() =>
+                    appletContainer.wallpaperBlurAvailable && (appletContainer.sharedGlass
+                        ? appletContainer.glassProfile.material !== 3 && appletContainer.glassProfile.blur > 0
+                        : (appletContainer.displayBackgroundHints & PlasmaCore.Types.StandardBackground) && hasElementPrefix("blurred"))
+                );
+            }
+
+            Component.onCompleted: bindBlurEnabled()
+            onRepaintNeeded: bindBlurEnabled()
+
+            onBlurEnabledChanged: {
+                if (blurEnabled) {
+                    if (maskItem === null) {
+                        maskItem = maskComponent.createObject(this);
+                    }
+                } else {
+                    if (maskItem !== null) {
+                        maskItem.destroy();
+                        maskItem = null;
+                    }
+                }
+            }
+
+            DropShadow {
+                anchors {
+                    fill: parent
+                    leftMargin: appletContainer.leftPadding
+                    topMargin: appletContainer.topPadding
+                    rightMargin: appletContainer.rightPadding
+                    bottomMargin: appletContainer.bottomPadding
+                }
+                z: -1
+                horizontalOffset: 0
+                verticalOffset: 1
+
+                radius: 4
+                samples: 9
+                spread: 0.35
+
+                color: Qt.rgba(0, 0, 0, 0.5)
+                opacity: 1
+
+                source: appletContainer.applet && (appletContainer.displayBackgroundHints & PlasmaCore.Types.ShadowBackground)
+                    ? appletContainer.applet : null
+                visible: source !== null
+            }
         }
 
-        DropShadow {
-            anchors {
-                fill: parent
-                leftMargin: appletContainer.leftPadding
-                topMargin: appletContainer.topPadding
-                rightMargin: appletContainer.rightPadding
-                bottomMargin: appletContainer.bottomPadding
+        ContainmentLayoutManager.ChengyuGlassSurface {
+            anchors.fill: parent
+            visible: appletContainer.sharedGlass
+            material: appletContainer.glassProfile
+            fallbackTint: Kirigami.Theme.backgroundColor
+            radius: appletContainer.glassRadius
+            backdropAvailable: appletContainer.wallpaperBlurAvailable
+            contentSurface: true
+            readonly property color foreground: material.textColor ?? Kirigami.Theme.textColor
+            readonly property bool guard: material.automaticContrast === 1 && !solid
+            // Wallpaper is rendered in this scene, outside KWin's blur pass.
+            // Adjust only the area behind this widget, not the wallpaper itself.
+            Rectangle {
+                anchors.fill: parent
+                radius: parent.radius
+                visible: parent.guard && parent.fillAlpha < 0.5
+                color: parent.foreground.hslLightness > 0.55 ? "black" : "white"
+                opacity: 0.50 - Math.min(0.50, parent.fillAlpha)
             }
-            z: -1
-            horizontalOffset: 0
-            verticalOffset: 1
 
-            radius: 4
-            samples: 9
-            spread: 0.35
-
-            color: Qt.rgba(0, 0, 0, 0.5)
-            opacity: 1
-
-            source: appletContainer.applet && (appletContainer.displayBackgroundHints & PlasmaCore.Types.ShadowBackground)
-                ? appletContainer.applet : null
-            visible: source !== null
+            layer.enabled: visible && appletContainer.glassProfile.shadow === 1
+                && appletContainer.wallpaperBlurAvailable
+            layer.effect: Effects.MultiEffect {
+                shadowEnabled: true
+                shadowVerticalOffset: 3
+                shadowBlur: 0.25
+                shadowOpacity: 0.27
+            }
         }
     }
 
@@ -237,8 +294,8 @@ ContainmentLayoutManager.AppletContainer {
             maskEnabled: true
             maskSource: mask
             // In the config they are more or less from 0 to 2, here from -1 to 1
-            contrast: ContainmentLayoutManager.PlasmaBackground.backgroundContrast - 1.0
-            saturation: ContainmentLayoutManager.PlasmaBackground.backgroundSaturation - 1.0
+            contrast: appletContainer.sharedGlass ? 0 : ContainmentLayoutManager.PlasmaBackground.backgroundContrast - 1.0
+            saturation: appletContainer.sharedGlass ? 0 : ContainmentLayoutManager.PlasmaBackground.backgroundSaturation - 1.0
 
             Item {
                 id: mask
@@ -250,18 +307,26 @@ ContainmentLayoutManager.AppletContainer {
 
                 clip: true
 
-                KSvg.FrameSvgItem {
-                    imagePath: "widgets/background"
-                    prefix: "blurred-mask"
-
+                Item {
                     x: appletContainer.Kirigami.ScenePosition.x - backgroundEffect.appletContainerScreenRect.x - appletContainer.layout.containmentItem.Kirigami.ScenePosition.x
                     y: appletContainer.Kirigami.ScenePosition.y - backgroundEffect.appletContainerScreenRect.y - appletContainer.layout.containmentItem.Kirigami.ScenePosition.y
-
                     width: background.width
                     height: background.height
-
                     rotation: appletContainer.rotation
                     scale: appletContainer.scale
+
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: appletContainer.sharedGlass
+                        radius: appletContainer.glassRadius
+                        antialiasing: true
+                    }
+                    KSvg.FrameSvgItem {
+                        anchors.fill: parent
+                        visible: !appletContainer.sharedGlass
+                        imagePath: "widgets/background"
+                        prefix: "blurred-mask"
+                    }
                 }
             }
 
@@ -273,8 +338,8 @@ ContainmentLayoutManager.AppletContainer {
                 autoPaddingEnabled: false
 
                 blurEnabled: true
-                blur: 1
-                blurMax: 128
+                blur: appletContainer.sharedGlass ? appletContainer.glassProfile.blur / 15 : 1
+                blurMax: appletContainer.sharedGlass ? 56 : 128
 
                 source: ShaderEffectSource {
                     width: backgroundEffect.appletContainerScreenRect.width
@@ -286,10 +351,45 @@ ContainmentLayoutManager.AppletContainer {
         }
     }
 
-    busyIndicatorComponent: PlasmaComponents.BusyIndicator {
+    PlasmaComponents.Label {
         anchors.centerIn: parent
-        visible: appletContainer.applet.plasmoid.busy
-        running: visible
+        width: Math.max(1, parent.width - appletContainer.leftPadding - appletContainer.rightPadding)
+        visible: appletContainer.launchError.length > 0
+        z: 1000
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        maximumLineCount: 3
+        elide: Text.ElideRight
+        text: appletContainer.launchError
+        Accessible.name: text
+    }
+
+    busyIndicatorComponent: Item {
+        id: loading
+        anchors.fill: parent
+        visible: appletContainer.applet.plasmoid.busy && appletContainer.launchError.length === 0
+
+        Timer {
+            id: loadingNotice
+            interval: 6000
+            running: loading.visible
+        }
+
+        PlasmaComponents.BusyIndicator {
+            anchors.centerIn: parent
+            visible: loadingNotice.running
+            running: visible
+        }
+
+        PlasmaComponents.Label {
+            anchors.centerIn: parent
+            width: Math.max(1, parent.width - appletContainer.leftPadding - appletContainer.rightPadding)
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            visible: !loadingNotice.running
+            text: Qt.locale().name.startsWith("zh") ? "小部件仍在加载"
+                : i18nd("plasmashellprivateplugin", "This widget is taking a while to load.")
+        }
     }
     configurationRequiredComponent: PlasmaComponents.Button {
         id: configureButton

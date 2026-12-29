@@ -57,6 +57,7 @@ Item {
         }
 
         UserDelegate {
+            sessionColors: typeof chengyuSessionProfile !== "undefined" ? chengyuSessionProfile : ({})
             anchors.fill: parent
             constrainText: false
             avatarPath: kuser.faceIconUrl

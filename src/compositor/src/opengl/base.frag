@@ -42,6 +42,13 @@ uniform vec4 modulation;
 #include "colormanagement.glsl"
 #endif
 
+#if TRAIT_GLASS_CONTRAST
+uniform sampler2D glassBackdrop;
+uniform vec4 glassBounds;
+uniform vec4 glassInk;
+uniform vec2 surfaceTexelSize;
+#endif
+
 out vec4 fragColor;
 
 void main(void)
@@ -50,6 +57,34 @@ void main(void)
 
 #if TRAIT_MAP_TEXTURE
     result = texture(sampler, texcoord0);
+#if TRAIT_GLASS_CONTRAST
+    // Estimate glyph coverage in the premultiplied terminal surface. Only
+    // match the default pen adjacent to transparent cells, not ANSI fills.
+    vec2 backdropUV = (gl_FragCoord.xy - glassBounds.xy) / glassBounds.zw;
+    float coverage = clamp((result.a - glassInk.a) / (1.0 - glassInk.a), 0.0, 1.0);
+    if (coverage > 0.01 && all(greaterThanEqual(backdropUV, vec2(0.0))) && all(lessThanEqual(backdropUV, vec2(1.0)))) {
+        vec2 d = 3.0 * surfaceTexelSize;
+        vec4 nearX = texture(sampler, texcoord0 + vec2(d.x, 0.0));
+        vec4 nearY = texture(sampler, texcoord0 + vec2(0.0, d.y));
+        vec4 base = nearX.a < nearY.a ? nearX : nearY;
+        if (base.a > glassInk.a + 0.08) {
+            vec4 left = texture(sampler, texcoord0 - vec2(d.x, 0.0));
+            vec4 above = texture(sampler, texcoord0 - vec2(0.0, d.y));
+            base = left.a < above.a ? left : above;
+        }
+        vec3 pen = result.rgb - base.rgb * (1.0 - coverage);
+        if (abs(base.a - glassInk.a) < 0.08 && distance(pen, glassInk.rgb * coverage) < 0.09) {
+            vec3 paper = base.rgb + texture(glassBackdrop, backdropUV).rgb * (1.0 - base.a);
+            vec3 weights = vec3(0.2126, 0.7152, 0.0722);
+            float luminance = dot(paper, weights);
+            float inkLuminance = dot(glassInk.rgb, weights);
+            bool invert = inkLuminance > 0.5 ? luminance > 0.55 : luminance < 0.45;
+            if (invert) {
+                result.rgb = base.rgb * (1.0 - coverage) + (1.0 - glassInk.rgb) * coverage;
+            }
+        }
+    }
+#endif
 #endif
 #if TRAIT_MAP_MULTI_PLANE_TEXTURE
     result = vec4(texture(sampler, texcoord0).x, texture(sampler1, texcoord0).rg, 1.0);

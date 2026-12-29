@@ -13,10 +13,20 @@ import org.kde.breeze.components
 import "timer.js" as AutoTriggerTimer
 
 ActionButton {
+    id: actionButton
+    sessionColors: typeof chengyuSessionProfile !== "undefined" ? chengyuSessionProfile : ({})
     // otherwise the Button color group is used
     // and text legibility is broken with light themes
     // which set their own color scheme
-    Kirigami.Theme.inherit: false
+    readonly property bool sharedGlass: typeof chengyuGlassActive !== "undefined" && chengyuGlassActive
+    Kirigami.Theme.inherit: sharedGlass
+    Binding {
+        target: actionButton.Kirigami.Theme
+        property: "textColor"
+        when: actionButton.sharedGlass
+        value: actionButton.sharedGlass ? chengyuWindowForeground : "white"
+        restoreMode: Binding.RestoreBindingOrValue
+    }
     Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
 
     Layout.alignment: Qt.AlignTop

@@ -22,6 +22,7 @@ add_subdirectory(qtquicksettings)
 add_subdirectory(touchscreen)
 
 add_subdirectory(workspaceoptions)
+add_subdirectory(chengyupanels)
 if (KF6Baloo_FOUND)
    add_subdirectory(baloo)
 endif()

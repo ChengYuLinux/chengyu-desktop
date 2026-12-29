@@ -218,6 +218,10 @@ void KSMShutdownDlg::init(const KPackage::Package &package)
     const QString fileName = package.filePath("logoutmainscript");
 
     if (QFile::exists(fileName)) {
+        if (Chengyu::isSession()) {
+            Chengyu::GlassProfileWatcher::instance();
+            rootContext()->setContextProperty(QStringLiteral("chengyuGlassProfile"), Chengyu::liveGlassProfile());
+        }
         setSource(package.fileUrl("logoutmainscript"));
     } else {
         qCWarning(LOGOUT_GREETER) << "Couldn't find a theme for the Shutdown dialog" << fileName;

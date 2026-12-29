@@ -272,7 +272,7 @@ QVariantList KCMLandingPage::chengyuThemes() const
 {
     QVariantList themes;
     auto package = KPackage::PackageLoader::self()->loadPackage(QStringLiteral("Plasma/LookAndFeel"));
-    for (const auto id : Chengyu::themes) {
+    for (const auto id : Chengyu::visibleThemes(globalsSettings()->lookAndFeelPackage())) {
         package.setPath(id.toString());
         if (package.metadata().pluginId() == id) {
             auto preview = Chengyu::themePreview(id);

@@ -71,6 +71,7 @@ ItemAbstractDelegate {
             animated: false
 
             source: root.model.decoration
+            color: root.Window.window?.glassProfile?.iconColor ?? Kirigami.Theme.textColor
 
             Loader {
                 anchors {

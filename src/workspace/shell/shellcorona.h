@@ -61,6 +61,7 @@ class ShellCorona : public Plasma::Corona, QDBusContext
     Q_PROPERTY(PanelView *panelBeingConfigured READ panelBeingConfigured NOTIFY panelBeingConfiguredChanged)
     Q_PROPERTY(bool managingPanelWidgets READ managingPanelWidgets NOTIFY managedPanelChanged)
     Q_PROPERTY(int managedPanelRevision READ managedPanelRevision NOTIFY managedPanelChanged)
+    Q_PROPERTY(QVariantMap chengyuGlassProfile READ chengyuGlassProfile NOTIFY chengyuGlassProfileChanged)
     Q_CLASSINFO("D-Bus Interface", "org.kde.PlasmaShell")
 
 public:
@@ -165,6 +166,9 @@ public:
     [[nodiscard]] bool grabContainmentImage(const QString &name, int width, int height, const QString &targetPath);
 
     Plasma::Containment *managedPanel(Chengyu::PanelRole role) const;
+    QVariantMap managedPanelAppearance(Chengyu::PanelRole role) const;
+    QVariantMap chengyuGlassProfile() const;
+    DesktopView *desktopForScreen(QScreen *screen) const;
     void showManagedPanelWidgets(Plasma::Containment *panel);
     bool managingPanelWidgets() const;
     int managedPanelRevision() const;
@@ -182,6 +186,8 @@ Q_SIGNALS:
 
     void wallpaperChanged(uint screenNum);
     void chengyuThemePreviewChanged(const QString &theme);
+    void chengyuPanelRenderingChanged(const QByteArray &appearance);
+    void chengyuGlassProfileChanged();
     void panelBeingConfiguredChanged();
     void managedPanelChanged();
     // Emitted when the shell property is set, but before the new shell is loaded
@@ -225,6 +231,10 @@ public Q_SLOTS:
     QString evaluateScript(const QString &string);
     void setWallpaper(const QString &wallpaperPlugin, const QVariantMap &parameters, uint screenNum = 0);
     bool previewChengyuTheme(const QString &theme);
+    QByteArray chengyuPanelAppearance() const;
+    QByteArray chengyuEffectiveAppearance() const;
+    bool previewChengyuPanels(const QByteArray &draft);
+    bool applyChengyuPanels(const QByteArray &draft);
     QString chengyuThemePreview() const;
     bool previewWallpaperDrafts(const QVariantMap &drafts);
     bool applyWallpaper(const QString &wallpaperPlugin, const QVariantMap &parameters, uint screenNum);
@@ -301,7 +311,6 @@ private:
     void sanitizeScreenLayout(const QString &configFileName);
     void destroyDesktopsAndPanels();
     void updateStruts();
-    DesktopView *desktopForScreen(QScreen *screen) const;
     void setupWaylandIntegration();
     void executeSetupPlasmoidScript(Plasma::Containment *containment, Plasma::Applet *applet);
     void checkAllDesktopsUiReady();
@@ -335,6 +344,9 @@ private:
     QList<Chengyu::PanelRole> m_pendingPanelRoles;
     ManagedPanelWidgets *m_panelWidgets = nullptr;
     int m_managedPanelRevision = 0;
+    void updateManagedPanelAppearance(const QVariantMap &values, bool preview);
+    QVariantMap m_panelAppearanceDraft;
+    Chengyu::SettingsPreview m_panelAppearancePreview;
     // map from QScreen to desktop view
     QHash<uint, DesktopView *> m_desktopViewForScreen;
     KConfigGroup m_desktopDefaultsConfig;

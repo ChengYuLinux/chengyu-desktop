@@ -20,6 +20,14 @@ install -Dm644 "$defaults/xdg/kdeglobals" "$prefix/etc/xdg/kdeglobals"
 install -Dm644 "$defaults/xdg/kscreenlockerrc" "$prefix/etc/xdg/kscreenlockerrc"
 install -Dm644 "$defaults/xdg/startkderc" "$prefix/etc/xdg/startkderc"
 install -Dm644 "$defaults/xdg/kded5rc" "$prefix/share/chengyu/xdg-config/kded5rc"
+# Apply the suite style to the distribution's existing Qt authentication UI
+# only in Chengyu's private XDG tree. Keep the agent and activation rules intact.
+agent=/etc/xdg/autostart/polkit-kde-authentication-agent-1.desktop
+if [[ -r $agent ]] && grep -qxF 'Exec=/usr/lib/polkit-kde-authentication-agent-1' "$agent"; then
+    target="$prefix/share/chengyu/xdg-config/autostart/${agent##*/}"
+    install -Dm644 "$agent" "$target"
+    sed -i '/^Exec=\/usr\/lib\/polkit-kde-authentication-agent-1$/s/$/ -style ChengyuSuite/' "$target"
+fi
 # KScreenLocker resolves lockscreenmainscript through Plasma/Shell for every preset.
 shell_package="$prefix/share/plasma/shells/org.kde.plasma.desktop"
 install -d "$shell_package"

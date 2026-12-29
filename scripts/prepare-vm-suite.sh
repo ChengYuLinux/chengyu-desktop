@@ -52,6 +52,14 @@ for app in "${apps[@]}"; do
         # Desktop actions with an absolute Exec path must use the same source build.
         sed -i -e "/^Exec=/s|^Exec=/usr/bin/|Exec=$guest_bin/|" "$target"
         case "$app" in
+            spectacle)
+                # D-Bus activation can select the guest distribution's service
+                # instead of the binary mounted with this source build.
+                sed -i 's/^DBusActivatable=true$/DBusActivatable=false/' "$target"
+                ;;
+            partitionmanager|plasma-systemmonitor)
+                sed -Ei "s#^Exec=$app([[:space:]]|$)#Exec=$guest_bin/$app\\1#" "$target"
+                ;;
             dolphin|konsole|gwenview|okular)
                 # Route these entry points through the theme launcher, including desktop actions.
                 sed -Ei "s#^Exec=($guest_bin/)?$app([[:space:]]|$)#Exec=$guest_prefix/bin/$app\\2#" "$target"
@@ -77,11 +85,12 @@ for app in "${apps[@]}"; do
     if [[ $app == plasma-systemmonitor ]]; then
         mkdir -p "$stage_prefix/share/plasma-systemmonitor"
         cp -a "$install_tree/usr/share/plasma-systemmonitor/." "$stage_prefix/share/plasma-systemmonitor/"
-        for catalog in "$install_tree/usr/share/locale/"*/LC_MESSAGES/plasma-systemmonitor.mo; do
-            [[ -f $catalog ]] || continue
-            install -Dm644 "$catalog" "$stage_prefix/share/${catalog#"$install_tree/usr/share/"}"
-        done
     fi
+    # Keep the translations paired with the exact application binaries in this image.
+    for catalog in "$install_tree/usr/share/locale/"*/LC_MESSAGES/*.mo; do
+        [[ -f $catalog ]] || continue
+        install -Dm644 "$catalog" "$stage_prefix/share/${catalog#"$install_tree/usr/share/"}"
+    done
 
     source_dir=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$build/CMakeCache.txt")
     revision=$(git -C "$source_dir" rev-parse --short HEAD)

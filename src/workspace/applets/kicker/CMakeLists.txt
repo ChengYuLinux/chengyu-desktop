@@ -96,4 +96,7 @@ if (BUILD_TESTING)
     add_subdirectory(autotests)
 endif()
 
+include(../../../common/glass/bluravailability.cmake)
+chengyu_use_blur_availability(kickerplugin)
+
 ecm_finalize_qml_module(kickerplugin)

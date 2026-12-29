@@ -60,7 +60,7 @@ PlasmaComponents3.ItemDelegate {
 
                 PlasmaComponents3.ToolButton {
                     id: kcmButton
-                    visible: KConfig.KAuthorized.authorizeControlModule("kcm_lookandfeel")
+                    visible: KConfig.KAuthorized.authorizeControlModule("kcm_chengyupanels")
                     icon.name: "configure"
                     text: i18n("Configure…")
                     Layout.alignment: Qt.AlignRight
@@ -71,7 +71,7 @@ PlasmaComponents3.ItemDelegate {
                             event.accepted = true;
                         }
                     }
-                    onClicked: KCMLauncher.openSystemSettings("kcm_lookandfeel")
+                    onClicked: KCMLauncher.openSystemSettings("kcm_chengyupanels")
                 }
             }
 
@@ -86,6 +86,7 @@ PlasmaComponents3.ItemDelegate {
                         id: themeButton
                         required property var modelData
                         readonly property bool selected: modelData.id === DarkModeControl.currentThemeId
+                            || (modelData.glass && DarkModeControl.currentThemeId === "org.chengyu.light-glass")
 
                         Layout.fillWidth: true
                         enabled: !DarkModeControl.applying
@@ -144,7 +145,7 @@ PlasmaComponents3.ItemDelegate {
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                                 font.weight: themeButton.selected ? Font.DemiBold : Font.Normal
-                                color: Kirigami.Theme.textColor
+                                color: Window.window?.profile?.textColor ?? Kirigami.Theme.textColor
                             }
                         }
 

@@ -60,6 +60,9 @@ SessionManagementScreen {
 
         PlasmaExtras.PasswordField {
             id: passwordBox
+            // Preserve password input policy while the text is revealed.
+            inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhLatinOnly | Qt.ImhPreferLatin
+                | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
             ChengyuControlSurface {
                 control: passwordBox
                 controlBackground: passwordBox.background

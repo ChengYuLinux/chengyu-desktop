@@ -49,6 +49,7 @@ static QByteArray listDefines(ShaderTraits traits)
     ret += QByteArrayLiteral("#define TRAIT_MAP_MULTI_PLANE_TEXTURE ") + (traits & ShaderTrait::MapMultiPlaneTexture ? "1" : "0") + "\n";
     ret += QByteArrayLiteral("#define TRAIT_ROUNDED_CORNERS ") + (traits & ShaderTrait::RoundedCorners ? "1" : "0") + "\n";
     ret += QByteArrayLiteral("#define TRAIT_BORDER ") + (traits & ShaderTrait::Border ? "1" : "0") + "\n";
+    ret += QByteArrayLiteral("#define TRAIT_GLASS_CONTRAST ") + (traits & ShaderTrait::GlassContrast ? "1" : "0") + "\n";
     return ret;
 }
 
@@ -127,11 +128,12 @@ std::unique_ptr<GLShader> ShaderManager::generateShaderFromFile(ShaderTraits tra
 
 GLShader *ShaderManager::shader(ShaderTraits traits)
 {
-    std::unique_ptr<GLShader> &shader = m_shaderHash[traits];
-    if (!shader) {
-        shader = generateShader(traits);
+    auto [entry, inserted] = m_shaderHash.try_emplace(traits);
+    // The renderer can fall back without recompiling a failed optional variant on every frame.
+    if (inserted || (!entry->second && !traits.testFlag(ShaderTrait::GlassContrast))) {
+        entry->second = generateShader(traits);
     }
-    return shader.get();
+    return entry->second.get();
 }
 
 GLShader *ShaderManager::getBoundShader() const

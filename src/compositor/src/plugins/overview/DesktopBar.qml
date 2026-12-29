@@ -24,6 +24,10 @@ Item {
     readonly property int desktopCount: desktopRepeater.count
     readonly property int highlightThickness: Kirigami.Units.smallSpacing
 
+    required property bool glass
+    required property var profile
+    required property color ink
+    required property color surface
     property bool verticalDesktopBar
     property KWinComponents.WindowModel windowModel
     property alias desktopModel: desktopRepeater.model
@@ -194,8 +198,15 @@ Item {
                         height: Kirigami.Units.gridUnit
                         state: "normal"
 
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: bar.glass
+                            color: Qt.alpha(bar.surface, 0.84)
+                            radius: height / 2
+                        }
                         PC3.Label {
                             anchors.fill: parent
+                            color: bar.ink
                             elide: Text.ElideRight
                             text: delegate.desktop.name
                             textFormat: Text.PlainText
@@ -254,6 +265,26 @@ Item {
             }
 
             PC3.Button {
+                id: addDesktop
+                Binding {
+                    target: addDesktop
+                    property: "background"
+                    when: bar.glass
+                    restoreMode: Binding.RestoreBindingOrValue
+                    value: Rectangle {
+                        radius: Math.min(bar.profile.radius ?? 12, height / 2)
+                        color: Qt.alpha(bar.surface, addDesktop.hovered ? 0.86 : 0.72)
+                        border.width: addDesktop.activeFocus ? 2 : 1
+                        border.color: Qt.alpha(bar.ink, addDesktop.activeFocus ? 0.9 : 0.32)
+                    }
+                }
+                Binding {
+                    target: addDesktop.Kirigami.Theme
+                    property: "textColor"
+                    when: bar.glass
+                    value: bar.profile.iconColor ?? bar.ink
+                    restoreMode: Binding.RestoreBindingOrValue
+                }
                 width: bar.desktopWidth
                 height: bar.desktopHeight
 
@@ -276,8 +307,8 @@ Item {
                 PC3. ToolTip.delay: Kirigami.Units.toolTipDelay
                 Accessible.name: text
 
-                Keys.onReturnPressed: action.trigger()
-                Keys.onEnterPressed: action.trigger()
+                Keys.onReturnPressed: addDesktop.click()
+                Keys.onEnterPressed: addDesktop.click()
 
                 Keys.onLeftPressed: nextItemInFocusChain(LayoutMirroring.enabled).forceActiveFocus(Qt.BacktabFocusReason);
                 Keys.onRightPressed: nextItemInFocusChain(!LayoutMirroring.enabled).forceActiveFocus(Qt.TabFocusReason);

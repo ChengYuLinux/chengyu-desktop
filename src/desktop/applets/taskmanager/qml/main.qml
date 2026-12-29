@@ -37,6 +37,46 @@ PlasmoidItem {
     readonly property bool vertical: Plasmoid.formFactor === PlasmaCore.Types.Vertical
     readonly property bool iconsOnly: Plasmoid.pluginName === "org.kde.plasma.icontasks"
 
+    readonly property bool chengyuDock: iconsOnly && Window.window?.chengyuAppearance?.role === "dock"
+    readonly property int dockZoom: chengyuDock ? Window.window.chengyuDockZoom : 100
+    readonly property bool dockMagnificationEnabled: dockZoom > 100 && Kirigami.Units.longDuration > 0
+    property real dockHoverPosition: 0
+    property real dockHoverStrength: 0
+
+    readonly property var dockVisuals: {
+        if (!dockMagnificationEnabled || dockHoverStrength <= 0) {
+            return [];
+        }
+        const entries = [];
+        let totalExpansion = 0;
+        for (let i = 0; i < taskRepeater.count; ++i) {
+            const item = taskRepeater.itemAt(i);
+            if (!item) {
+                continue;
+            }
+            const slot = vertical ? item.height : item.width;
+            const center = (vertical ? item.y : item.x) + slot / 2;
+            const progress = Math.max(0, 1 - Math.abs(dockHoverPosition - center) / Math.max(1, slot * 2.55));
+            const weight = progress * progress * progress * (progress * (6 * progress - 15) + 10) * dockHoverStrength;
+            const scale = 1 + (dockZoom / 100 - 1) * weight;
+            const extra = slot * (scale - 1);
+            entries.push({index: i, center, scale, lift: slot * 0.04 * weight, extra});
+            totalExpansion += extra;
+        }
+        entries.sort((first, second) => first.center - second.center);
+        const visuals = [];
+        let offset = -totalExpansion / 2;
+        for (const entry of entries) {
+            visuals[entry.index] = {
+                scale: entry.scale,
+                lift: entry.lift,
+                shift: offset + entry.extra / 2
+            };
+            offset += entry.extra;
+        }
+        return visuals;
+    }
+
     property Task toolTipOpenedByClick
     property Task toolTipAreaItem
 
@@ -525,6 +565,35 @@ PlasmoidItem {
                 onAnimatingChanged: {
                     if (!animating) {
                         tasks.publishIconGeometries(children, tasks);
+                    }
+                }
+
+                HoverHandler {
+                    id: dockHover
+                    enabled: tasks.dockMagnificationEnabled
+                    blocking: false
+
+                    onHoveredChanged: {
+                        if (hovered && tasks.dockHoverStrength < 0.002) {
+                            tasks.dockHoverPosition = tasks.vertical ? point.position.y : point.position.x;
+                        }
+                    }
+                }
+
+                FrameAnimation {
+                    running: tasks.dockMagnificationEnabled && (dockHover.hovered || tasks.dockHoverStrength !== 0)
+                    onTriggered: {
+                        const elapsed = Math.min(1 / 30, frameTime);
+                        const target = dockHover.hovered ? 1 : 0;
+                        const smoothing = 1 - Math.exp(-elapsed / 0.026);
+                        const strength = tasks.dockHoverStrength + (target - tasks.dockHoverStrength) * smoothing;
+                        tasks.dockHoverStrength = Math.abs(target - strength) < 0.002 ? target : strength;
+                        if (dockHover.hovered) {
+                            const pointer = tasks.vertical ? dockHover.point.position.y : dockHover.point.position.x;
+                            const distance = pointer - tasks.dockHoverPosition;
+                            tasks.dockHoverPosition = Math.abs(distance) > 600 * elapsed
+                                ? pointer : pointer - Math.max(-0.6, Math.min(0.6, distance * (1 - smoothing)));
+                        }
                     }
                 }
 

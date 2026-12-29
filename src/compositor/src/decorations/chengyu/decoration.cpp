@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "../../../../common/glass/material.h"
+#include <QDynamicPropertyChangeEvent>
 #include "wayland/backgroundeffect_v1.h"
 #include "wayland_server.h"
 
@@ -144,6 +145,7 @@ public:
             connect(server->backgroundEffectManager(), &KWin::ExtBackgroundEffectManagerV1::blurCapabilityChanged,
                     this, &ChengyuDecoration::updateMaterial);
         }
+        QCoreApplication::instance()->installEventFilter(this);
         updateMaterial();
         return true;
     }
@@ -151,10 +153,7 @@ public:
     void paint(QPainter *painter, const QRectF &repaintArea) override
     {
         const QRectF bar = titleBar();
-        QLinearGradient tint(bar.topLeft(), bar.bottomLeft());
-        tint.setColorAt(0, m_tint.lighter(104));
-        tint.setColorAt(1, m_tint);
-        painter->fillRect(repaintArea, tint);
+        painter->fillRect(repaintArea, m_tint);
         QRectF bounds = bar.adjusted(captionMargin, 0, 0, 0);
         bounds.setRight(m_buttons.front()->geometry().left() - captionMargin);
         if (bounds.width() > 0) {
@@ -179,13 +178,26 @@ public:
     }
 
 private:
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        if (object == QCoreApplication::instance() && event->type() == QEvent::DynamicPropertyChange
+            && static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == Chengyu::glassProfileProperty) {
+            updateMaterial();
+            update();
+        }
+        return Decoration::eventFilter(object, event);
+    }
+
     void updateMaterial()
     {
         const auto theme = Chengyu::plasmaTheme();
         const auto server = KWin::waylandServer();
         m_glass = Chengyu::isGlass(theme) && server && server->backgroundEffectManager()->supportsBlur();
         const bool light = theme == u"chengyu-light" || theme == u"chengyu-light-glass";
-        m_tint = m_glass ? Chengyu::glassDialogTint(light) : Chengyu::solidTint(light);
+        const auto profile = Chengyu::liveGlassProfile();
+        const bool lightSurface = profile.contains(QStringLiteral("textColor"))
+            ? profile.value(QStringLiteral("textColor")).value<QColor>().lightnessF() < 0.55 : light;
+        m_tint = m_glass ? Chengyu::glassTint(lightSurface) : Chengyu::solidTint(light);
         m_foreground = Chengyu::glassForeground(light);
         updateGeometry();
     }

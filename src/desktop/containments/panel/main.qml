@@ -33,6 +33,14 @@ ContainmentItem {
     }
     Layout.fillHeight: Layout.fillWidth
 
+    readonly property var appearance: Window.window?.chengyuAppearance ?? ({})
+    readonly property var chengyuInputRects: managedPanel ? currentLayout.children
+        .filter(child => child.visible && child.applet
+            && child.applet.plasmoid.pluginName !== "org.kde.plasma.panelspacer"
+            && child.applet.plasmoid.pluginName !== "org.kde.plasma.marginsseparator")
+        .map(child => Qt.rect(dropArea.x + currentLayout.x + child.x,
+                              dropArea.y + currentLayout.y + child.y, child.width, child.height)) : []
+
     property Item toolBox
     property var layoutManager: LayoutManager
 
@@ -278,12 +286,41 @@ ContainmentItem {
                 Layout.leftMargin: getMargins('left')
                 Layout.rightMargin: getMargins('right')
 
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    z: -1
+                    radius: Math.min(6, height / 2)
+                    // These applets can retain the native light or dark palette
+                    // when the rest of a transparent panel adapts to its wallpaper.
+                    visible: root.appearance.role === "topBar"
+                        && (root.appearance.shape === 2 || (root.appearance.material !== 3 && root.appearance.tint < 54))
+                        && (container.applet?.Plasmoid?.pluginName === "org.kde.plasma.digitalclock"
+                            || container.applet?.Plasmoid?.pluginName === "org.kde.plasma.appmenu")
+                        && container.width > 2 && container.height > 2
+                    readonly property bool lightTheme: KSvg.ImageSet.imageSetName.startsWith("chengyu-light")
+                    readonly property color ink: root.appearance.textColor ?? "transparent"
+                    readonly property bool darkInk: root.appearance.textColor ? ink.hslLightness < 0.55 : lightTheme
+                    readonly property color base: root.appearance.baseColor ?? (darkInk ? "#f4f8fb" : "#08131e")
+                    color: Qt.alpha(base, (root.appearance.backing ?? 48) / 100)
+                }
+
+                Binding {
+                    target: container.applet?.Kirigami.Theme ?? null
+                    property: "textColor"
+                    when: !!container.applet && !!root.appearance.textColor
+                    value: root.appearance.textColor ?? "transparent"
+                    restoreMode: Binding.RestoreBindingOrValue
+                }
+
                 // Always fill width/height, in order to still shrink the applet when there is not enough space.
                 // When the applet doesn't want to expand set a Layout.maximumWidth accordingly
                 // https://bugs.kde.org/show_bug.cgi?id=473420
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: !(root.widgetPreview.removed ?? []).includes(applet?.Plasmoid?.id)
+                    && !(root.appearance.role === "topBar" && root.appearance.showTasks === 0
+                        && applet?.Plasmoid?.pluginName === "org.kde.plasma.icontasks")
                     && (applet?.Plasmoid?.status !== PlasmaCore.Types.HiddenStatus
                         || (!Plasmoid.immutable && Plasmoid.userConfiguring) || (!root.managedPanel && Containment.corona.editMode))
 

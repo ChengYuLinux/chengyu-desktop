@@ -91,6 +91,9 @@ target_link_libraries(org.kde.plasma.notifications PRIVATE
                       Wayland::Client
                       )
 
+include(../../../common/glass/bluravailability.cmake)
+chengyu_use_blur_availability(org.kde.plasma.notifications)
+
 ecm_qt_declare_logging_category(org.kde.plasma.notifications
     HEADER notifications_debug.h
     IDENTIFIER PLASMA_APPLET_NOTIFICATIONS_DEBUG

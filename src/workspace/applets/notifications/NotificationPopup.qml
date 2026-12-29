@@ -9,6 +9,7 @@ import QtQuick.Layouts
 
 import org.kde.kquickcontrolsaddons as KQuickAddons
 import org.kde.kirigami as Kirigami
+import org.kde.plasma.private.containmentlayoutmanager as LayoutManager
 
 import org.kde.notificationmanager as NotificationManager
 import plasma.applet.org.kde.plasma.notifications as NotificationsApplet
@@ -17,6 +18,18 @@ import "delegates" as Delegates
 
 NotificationsApplet.NotificationWindow {
     id: notificationPopup
+
+    LayoutManager.ChengyuGlassSurface {
+        parent: notificationPopup.contentItem
+        anchors.fill: parent
+        z: -1
+        visible: notificationPopup.sharedSurface
+        material: notificationPopup.glassProfile
+        fallbackTint: Kirigami.Theme.backgroundColor
+        radius: Math.min(material.radius ?? 16, width / 2, height / 2)
+        backdropAvailable: notificationPopup.sharedSurface && notificationPopup.blurAvailable
+        contentSurface: true
+    }
 
     property int popupWidth
     property bool showPopupTimeout

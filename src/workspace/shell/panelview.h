@@ -113,6 +113,10 @@ class PanelView : public PlasmaQuick::ContainmentView
      */
     Q_PROPERTY(bool adaptiveOpacityEnabled READ adaptiveOpacityEnabled NOTIFY adaptiveOpacityEnabledChanged)
     Q_PROPERTY(bool builtinAppearance READ builtinAppearance CONSTANT)
+    Q_PROPERTY(QVariantMap chengyuAppearance READ managedAppearance NOTIFY managedAppearanceChanged)
+    Q_PROPERTY(bool chengyuPanelBlurAvailable READ managedBlurAvailable NOTIFY managedAppearanceChanged)
+    Q_PROPERTY(int chengyuDockZoom READ managedDockZoom NOTIFY managedAppearanceChanged)
+    Q_PROPERTY(QQuickItem *chengyuDesktopRoot READ managedDesktopRoot NOTIFY managedDesktopRootChanged)
     Q_PROPERTY(bool settingsPreviewDirty READ settingsPreviewDirty NOTIFY settingsPreviewChanged)
 
     /**
@@ -257,6 +261,12 @@ public:
     bool isUserConfiguring() const;
     void restore();
 
+    QVariantMap managedAppearance() const;
+    bool managedBlurAvailable() const;
+    int managedDockZoom() const;
+    QQuickItem *managedDesktopRoot() const;
+    void setManagedAppearance(const QVariantMap &values, bool preview);
+
     bool settingsPreviewDirty() const;
     void beginSettingsPreview();
     void endSettingsPreview();
@@ -298,6 +308,8 @@ Q_SIGNALS:
     void adaptiveOpacityEnabledChanged();
     void userConfiguringChanged();
     void settingsPreviewChanged();
+    void managedAppearanceChanged();
+    void managedDesktopRootChanged();
 
 protected Q_SLOTS:
     /**
@@ -340,6 +352,8 @@ private:
 
     PanelSettings currentPanelSettings() const;
     std::optional<PanelSettings> m_savedSettings;
+    QVariantMap m_managedAppearance;
+    QTimer m_managedPreviewRevealTimer;
 
     bool defaultFloating() const;
     OpacityMode defaultOpacityMode() const;

@@ -27,9 +27,32 @@ FocusScope {
     readonly property bool chengyuTheme: KSvg.ImageSet.imageSetName.startsWith("chengyu-")
     readonly property bool glass: chengyuTheme && KSvg.ImageSet.imageSetName.endsWith("-glass")
 
-    readonly property bool lightBackground: Math.max(Kirigami.Theme.backgroundColor.r,
-                                                     Kirigami.Theme.backgroundColor.g,
-                                                     Kirigami.Theme.backgroundColor.b) > 0.5
+    readonly property var profile: effect.glassProfile ?? ({})
+    readonly property color ink: glass ? (profile.textColor ?? "#f2f6fa") : Kirigami.Theme.textColor
+    readonly property color surface: profile.baseColor ?? (ink.hslLightness > 0.55 ? "#111c28" : "#f6f9fc")
+    // Keep the wallpaper tint independent of the local contrast layer.
+    readonly property color contrastBase: {
+        const lightInk = ink.hslLightness > 0.55;
+        if ((lightInk && surface.hslLightness > 0.32) || (!lightInk && surface.hslLightness < 0.72)) {
+            return lightInk ? "#101d27" : "#f5f8fc";
+        }
+        return surface;
+    }
+    readonly property real coverage: {
+        if (profile.material === 3) {
+            return 1;
+        }
+        const alpha = 1 - (1 - (profile.tint ?? 28) / 100) * (1 - (profile.backing ?? 48) / 100);
+        return profile.material === 2 ? alpha + (1 - alpha) * 0.44 : alpha;
+    }
+
+    Binding {
+        target: container.Kirigami.Theme
+        property: "textColor"
+        when: container.glass
+        value: container.profile.textColor ?? "#f2f6fa"
+        restoreMode: Binding.RestoreBindingOrValue
+    }
 
     property bool animationEnabled: false
     property bool organized: false
@@ -308,7 +331,7 @@ FocusScope {
         FastBlur {
             anchors.fill: parent
             source: backgroundItem
-            radius: 64
+            radius: container.glass ? Math.min(64, (container.profile.blur ?? 5) * 6) : 64
         }
     }
 
@@ -319,11 +342,11 @@ FocusScope {
         color: Kirigami.Theme.backgroundColor
     }
 
-    KSvg.FrameSvgItem {
+    Rectangle {
         anchors.fill: parent
         visible: container.glass
-        imagePath: "widgets/background"
-        enabledBorders: KSvg.FrameSvg.NoBorder
+        color: container.surface
+        opacity: container.coverage
     }
 
     Item {
@@ -364,6 +387,10 @@ FocusScope {
 
         DesktopBar {
             id: bar
+            glass: container.glass
+            profile: container.profile
+            ink: container.ink
+            surface: container.glass ? container.contrastBase : container.surface
             anchors.fill: parent
             windowModel: stackModel
             desktopModel: desktopModel
@@ -382,8 +409,38 @@ FocusScope {
         anchors.topMargin: Kirigami.Units.largeSpacing
         height: searchField.height + 1 * Kirigami.Units.largeSpacing
 
+        Rectangle {
+            anchors.fill: searchField
+            visible: container.glass
+            radius: Math.min(height / 2, container.profile.radius ?? 12)
+            color: Qt.alpha(container.contrastBase, Math.max(0.76, container.coverage))
+            border.width: searchField.activeFocus ? 1 : container.profile.border ?? 1
+            border.color: Qt.alpha(container.ink, searchField.activeFocus ? 0.52 : 0.24)
+        }
+
         PlasmaExtras.SearchField {
             id: searchField
+            Binding {
+                target: searchField.background
+                property: "opacity"
+                when: container.glass && !!searchField.background
+                value: 0
+                restoreMode: Binding.RestoreBindingOrValue
+            }
+            Binding {
+                target: searchField.Kirigami.Theme
+                property: "textColor"
+                when: container.glass
+                value: container.ink
+                restoreMode: Binding.RestoreBindingOrValue
+            }
+            Binding {
+                target: searchField
+                property: "placeholderTextColor"
+                when: container.glass
+                value: container.profile.disabledColor ?? container.ink
+                restoreMode: Binding.RestoreBindingOrValue
+            }
             anchors.centerIn: parent
             width: Math.min(parent.width, 20 * Kirigami.Units.gridUnit)
             focus: enabled
@@ -716,6 +773,9 @@ FocusScope {
                     }
                     delegate: WindowHeapDelegate {
                         windowHeap: heap
+                        captionInk: container.ink
+                        captionSurface: container.glass ? Qt.alpha(container.contrastBase, Math.max(0.85, container.coverage)) : Kirigami.Theme.backgroundColor
+                        previewBacking: container.glass ? Qt.alpha(container.contrastBase, Math.max(0.90, container.coverage)) : "transparent"
                         offsetX: mainBackground.deltaColumn * container.width * (gridVal > 0 ? 0 : 1) + (dragHandler.active ? (dragHandler.centroid.pressPosition.x - dragHandler.centroid.position.x) : 0)
                         offsetY: mainBackground.deltaRow * container.height * (1 - gridVal) + (dragHandler.active ? (dragHandler.centroid.pressPosition.y - dragHandler.centroid.position.y) : 0)
 
@@ -804,6 +864,19 @@ FocusScope {
             width: parent.width
             height: parent.height - topBar.height
             opacity: overviewVal
+
+            Rectangle {
+                visible: container.glass
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Kirigami.Units.largeSpacing
+                width: Math.min(parent.width, milouView.width + 2 * Kirigami.Units.largeSpacing)
+                radius: container.profile.radius ?? 16
+                color: Qt.alpha(container.contrastBase, Math.max(0.78, container.coverage))
+                border.width: container.profile.border ?? 1
+                border.color: Qt.alpha(container.ink, 0.24)
+            }
 
             PlasmaExtras.PlaceholderMessage {
                 id: placeholderMessage

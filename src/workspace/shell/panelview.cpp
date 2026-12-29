@@ -29,6 +29,8 @@
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
+#include <QPainterPath>
+#include <QJSValue>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QRegularExpression>
@@ -85,6 +87,11 @@ PanelView::PanelView(ShellCorona *corona, QScreen *targetScreen, QWindow *parent
     connect(&m_theme, &Plasma::Theme::themeChanged, this, &PanelView::updateEnabledBorders);
     if (Chengyu::isSession()) {
         connect(Chengyu::BlurAvailability::instance(), &Chengyu::BlurAvailability::changed, this, [this] {
+            if (!m_managedAppearance.isEmpty()) {
+                Q_EMIT managedAppearanceChanged();
+                Q_EMIT opacityModeChanged();
+                updateMask();
+            }
             if (Chengyu::isGlass(m_theme.themeName())) {
                 Q_EMIT opacityModeChanged();
                 updateMask();
@@ -100,11 +107,17 @@ PanelView::PanelView(ShellCorona *corona, QScreen *targetScreen, QWindow *parent
     m_unhideTimer.setSingleShot(true);
     m_unhideTimer.setInterval(50ms);
     connect(&m_unhideTimer, &QTimer::timeout, this, &PanelView::restoreAutoHide);
+    m_managedPreviewRevealTimer.setSingleShot(true);
+    connect(&m_managedPreviewRevealTimer, &QTimer::timeout, this, &PanelView::restoreAutoHide);
 
-    connect(m_corona, &Plasma::Corona::editModeChanged, this, &PanelView::restoreAutoHide);
+    connect(m_corona, &Plasma::Corona::editModeChanged, this, [this] {
+        restoreAutoHide();
+        updateMask();
+    });
 
     m_lastScreen = targetScreen;
     connect(this, &PanelView::containmentChanged, this, &PanelView::refreshContainment);
+    connect(this, &PanelView::screenToFollowChanged, this, &PanelView::managedDesktopRootChanged);
     connect(this, &PanelView::locationChanged, this, [this](Plasma::Types::Location location) {
         switch (location) {
         case Plasma::Types::LeftEdge:
@@ -508,6 +521,10 @@ PanelView::VisibilityMode PanelView::visibilityMode() const
 
 PanelView::OpacityMode PanelView::opacityMode() const
 {
+    if (!m_managedAppearance.isEmpty()) {
+        const bool solid = m_managedAppearance.value(u"material"_s).toInt() == 3 || !managedBlurAvailable();
+        return m_managedAppearance.value(u"shape"_s).toInt() == 2 || !solid ? Translucent : Opaque;
+    }
     if (builtinAppearance()) {
         const auto theme = m_theme.themeName();
         const bool translucent = Chengyu::isMacTahoeGlass(theme)
@@ -943,6 +960,73 @@ void PanelView::discardSettingsPreview()
     setLengthMode(saved.lengthMode);
 }
 
+QVariantMap PanelView::managedAppearance() const
+{
+    auto appearance = m_managedAppearance;
+    const auto role = Chengyu::panelRole(containment());
+    if (!appearance.isEmpty()) {
+        appearance.insert(u"role"_s, role == Chengyu::PanelRole::Dock ? u"dock"_s : u"topBar"_s);
+    }
+    return appearance;
+}
+
+bool PanelView::managedBlurAvailable() const
+{
+    return Chengyu::BlurAvailability::instance()->available();
+}
+
+int PanelView::managedDockZoom() const
+{
+    return m_managedAppearance.value(u"zoom"_s, 100).toInt();
+}
+
+QQuickItem *PanelView::managedDesktopRoot() const
+{
+    const auto *desktop = m_corona->desktopForScreen(m_screenToFollow);
+    return desktop ? desktop->rootObject() : nullptr;
+}
+
+void PanelView::setManagedAppearance(const QVariantMap &values, bool preview)
+{
+    const auto role = Chengyu::panelRole(containment());
+    if (role == Chengyu::PanelRole::None || !m_screenToFollow) {
+        return;
+    }
+    const bool dock = role == Chengyu::PanelRole::Dock;
+    const bool changed = m_managedAppearance != values;
+    m_managedAppearance = values;
+    const int shape = values.value(u"shape"_s).toInt();
+
+    // The appearance file is the authoritative state for managed panels.
+    // Reuse the native geometry setters without touching PlasmaViews.
+    const bool alreadyPreviewing = m_savedSettings.has_value();
+    beginSettingsPreview();
+    setFloating(shape == 1);
+    setFloatingApplets(false);
+    setThickness(values.value(u"height"_s).toInt());
+    setOffset(0);
+    setAlignment(Qt::AlignCenter);
+    setLengthMode(dock && shape != 0 ? FitContent : FillAvailable);
+    setVisibilityMode(static_cast<VisibilityMode>(values.value(u"visibility"_s).toInt()));
+    if (!alreadyPreviewing) {
+        m_savedSettings.reset();
+    }
+
+    if (changed) {
+        Q_EMIT managedAppearanceChanged();
+        Q_EMIT opacityModeChanged();
+        updateShadows();
+        updateMask();
+    }
+    if (preview && changed && edgeActivated()) {
+        m_managedPreviewRevealTimer.start(3s);
+        restoreAutoHide();
+    } else if (!preview && m_managedPreviewRevealTimer.isActive()) {
+        m_managedPreviewRevealTimer.stop();
+        restoreAutoHide();
+    }
+}
+
 void PanelView::restore()
 {
     if (settingsPreviewDirty()) {
@@ -955,6 +1039,16 @@ void PanelView::restore()
     }
     panelConfig.parent().writeEntry("shell", m_corona->shell());
     m_corona->requestApplicationConfigSync();
+
+    const auto role = Chengyu::panelRole(containment());
+    if (role != Chengyu::PanelRole::None) {
+        m_initCompleted = true;
+        if (m_managedAppearance.isEmpty()) {
+            setManagedAppearance(m_corona->managedPanelAppearance(role), false);
+        }
+        positionAndResizePanel();
+        return;
+    }
 
     // All the defaults are based on whatever are the current values
     // so won't be weirdly reset after screen resolution change
@@ -996,18 +1090,6 @@ void PanelView::restore()
     setVisibilityMode((VisibilityMode)panelConfig.parent().readEntry<int>("panelVisibility", panelConfig.readEntry<int>("panelVisibility", (int)NormalPanel)));
     setOpacityMode((OpacityMode)resolutionIndependentConfig().readEntry<int>("panelOpacity", defaultOpacityMode()));
     setLengthMode((LengthMode)resolutionIndependentConfig().readEntry<int>("panelLengthMode", PanelView::LengthMode::FillAvailable));
-    const auto managedRole = Chengyu::panelRole(containment());
-    if (managedRole != Chengyu::PanelRole::None) {
-        const bool dock = managedRole == Chengyu::PanelRole::Dock;
-        setFloating(dock);
-        setFloatingApplets(false);
-        setThickness(dock ? 66 : 32);
-        setOffset(0);
-        setAlignment(dock ? Qt::AlignCenter : Qt::AlignLeft);
-        setLengthMode(dock ? FitContent : FillAvailable);
-        setOpacityMode(Translucent);
-        setVisibilityMode(dock ? AutoHide : NormalPanel);
-    }
     positionAndResizePanel();
 
     Q_EMIT maximumLengthChanged();
@@ -1111,7 +1193,7 @@ void PanelView::restoreAutoHide()
 
     if (!edgeActivated()) {
         autoHide = false;
-    } else if (m_containsMouse || m_containsDrag) {
+    } else if (m_containsMouse || m_containsDrag || m_managedPreviewRevealTimer.isActive()) {
         autoHide = false;
     } else if (m_corona->isEditMode() || (Chengyu::panelRole(containment()) == Chengyu::PanelRole::Dock && m_corona->managingPanelWidgets())) {
         autoHide = false;
@@ -1554,11 +1636,28 @@ void PanelView::updateMask()
         }
     }
 
+    const bool managed = !m_managedAppearance.isEmpty();
+    const bool transparent = managed && m_managedAppearance.value(u"shape"_s).toInt() == 2;
+    if (managed && rootObject) {
+        const auto rect = rootObject->property("chengyuSurfaceRect").toRectF();
+        if (rect.isValid()) {
+            QPainterPath shape;
+            const auto radius = rootObject->property("chengyuSurfaceRadius").toReal();
+            shape.addRoundedRect(rect, radius, radius);
+            mask = QRegion(shape.toFillPolygon().toPolygon());
+        }
+    }
+
     if (mask.isEmpty()) {
         mask = QRegion(QRect(screenPanelRect));
     }
 
-    if (m_backgroundHints == Plasma::Types::NoBackground) {
+    if (managed) {
+        const bool glass = m_managedAppearance.value(u"material"_s).toInt() != 3
+            && m_managedAppearance.value(u"blur"_s).toInt() > 0;
+        KWindowEffects::enableBlurBehind(this, !transparent && glass && managedBlurAvailable(), mask);
+        KWindowEffects::enableBackgroundContrast(this, false);
+    } else if (m_backgroundHints == Plasma::Types::NoBackground) {
         KWindowEffects::enableBlurBehind(this, false);
         KWindowEffects::enableBackgroundContrast(this, false);
     } else {
@@ -1594,6 +1693,19 @@ void PanelView::updateMask()
     default:
         break;
     }
+    if (transparent && !m_corona->isEditMode() && rootObject) {
+        const auto property = rootObject->property("chengyuInputRects");
+        const auto rects = property.metaType() == QMetaType::fromType<QJSValue>()
+            ? property.value<QJSValue>().toVariant().toList() : property.toList();
+        QRegion input;
+        for (const auto &rect : rects) {
+            input |= rect.toRectF().toAlignedRect();
+        }
+        if (!input.isEmpty()) {
+            setMask(input);
+            return;
+        }
+    }
     setMask(screenPanelRect);
 }
 
@@ -1627,7 +1739,8 @@ void PanelView::updateExclusiveZone()
     switch (m_visibilityMode) {
     case NormalPanel:
         if (m_corona->shouldPanelReserveSpace(this)) {
-            m_layerWindow->setExclusiveZone(thickness());
+            const int gap = floating() ? m_managedAppearance.value(u"gap"_s, 0).toInt() : 0;
+            m_layerWindow->setExclusiveZone(thickness() + gap);
         } else {
             m_layerWindow->setExclusiveZone(-1);
         }
@@ -1647,6 +1760,7 @@ void PanelView::refreshContainment()
     Plasma::Containment *const cont = containment();
     const auto role = Chengyu::panelRole(cont);
     if (role != Chengyu::PanelRole::None) {
+        m_layerWindow->setScope(u"chengyu-managed-dock"_s);
         connect(m_corona, &ShellCorona::managedPanelChanged, this, &PanelView::restoreAutoHide, Qt::UniqueConnection);
     }
     if (role == Chengyu::PanelRole::Dock) {
@@ -1703,6 +1817,9 @@ void PanelView::handleQmlStatusChange(QQmlComponent::Status status)
         disconnect(this, &ContainmentView::statusChanged, this, &PanelView::handleQmlStatusChange);
 
         updatePadding();
+        connect(rootObject, SIGNAL(chengyuSurfaceRectChanged()), this, SLOT(updateMask()));
+        connect(rootObject, SIGNAL(chengyuSurfaceRadiusChanged()), this, SLOT(updateMask()));
+        connect(rootObject, SIGNAL(chengyuInputRectsChanged()), this, SLOT(updateMask()));
         const int paddingSignal = rootObject->metaObject()->indexOfSignal("bottomPaddingChanged()");
         const int floatingSignal = rootObject->metaObject()->indexOfSignal("floatingnessTargetChanged()");
         const int touchingWindowSignal = rootObject->metaObject()->indexOfSignal("touchingWindowChanged()");
@@ -1735,6 +1852,7 @@ void PanelView::handleQmlStatusChange(QQmlComponent::Status status)
             connect(rootObject, SIGNAL(rightShadowMarginChanged()), this, SLOT(updateShadows()));
             connect(rootObject, SIGNAL(bottomShadowMarginChanged()), this, SLOT(updateShadows()));
             connect(rootObject, SIGNAL(floatingnessAnimationDurationChanged()), this, SLOT(updateFloatingAnimationDuration()));
+            connect(rootObject, SIGNAL(chengyuFloatingGapChanged()), this, SLOT(updateFloating()));
             connect(rootObject, SIGNAL(floatingnessTargetChanged()), this, SLOT(updateFloating()));
         }
 
@@ -1831,7 +1949,8 @@ void PanelView::updateEnabledBorders()
         return;
     }
     KSvg::FrameSvg::EnabledBorders borders = KSvg::FrameSvg::AllBorders;
-    if (m_backgroundHints == Plasma::Types::NoBackground) {
+    if (m_backgroundHints == Plasma::Types::NoBackground || m_managedAppearance.value(u"shape"_s, -1).toInt() == 2
+        || m_managedAppearance.value(u"shadow"_s, 1).toInt() == 0) {
         borders = KSvg::FrameSvg::NoBorder;
     } else if (!Chengyu::isSession() || !Chengyu::isPanelTheme(m_theme.themeName())) {
         if (m_floatingness == 0) {

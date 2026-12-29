@@ -31,6 +31,7 @@ class AppletContainer : public ItemContainer
 
     Q_PROPERTY(PlasmaQuick::AppletQuickItem *applet READ applet NOTIFY appletChanged)
     Q_PROPERTY(Plasma::Types::BackgroundHints displayBackgroundHints READ displayBackgroundHints NOTIFY displayBackgroundHintsChanged)
+    Q_PROPERTY(QString launchError READ launchError NOTIFY launchErrorChanged)
 
     Q_PROPERTY(QQmlComponent *busyIndicatorComponent READ busyIndicatorComponent WRITE setBusyIndicatorComponent NOTIFY busyIndicatorComponentChanged)
 
@@ -43,6 +44,7 @@ public:
 
     PlasmaQuick::AppletQuickItem *applet(); // TODO: appletItem()?
     bool isDesktopWidgetMutable() const;
+    QString launchError() const;
     Plasma::Types::BackgroundHints displayBackgroundHints() const;
     Q_INVOKABLE void setBackgroundVisible(bool visible);
     void finishBackgroundPreview(bool apply);
@@ -75,6 +77,7 @@ protected:
 Q_SIGNALS:
     void appletChanged();
     void displayBackgroundHintsChanged();
+    void launchErrorChanged();
     void busyIndicatorComponentChanged();
     void configurationRequiredComponentChanged();
 

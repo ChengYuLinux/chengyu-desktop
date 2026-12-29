@@ -9,11 +9,5 @@ if [[ ${CHENGYU_SESSION:-} == 1 ]]; then
     if [[ -x $preview ]]; then
         binary="$preview"
     fi
-    theme=$(kreadconfig6 --file plasmarc --group Theme --key name --default chengyu-dark-glass)
-    case "$theme" in
-        chengyu-light|chengyu-dark|chengyu-light-glass|chengyu-dark-glass)
-            exec "$binary" -style ChengyuTerminal -p "ColorScheme=$theme" "$@"
-            ;;
-    esac
 fi
 exec "$binary" -style ChengyuTerminal "$@"

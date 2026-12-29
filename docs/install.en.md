@@ -100,25 +100,31 @@ sudo pacman -S --needed sddm &&
 
 ## Upgrade an existing suite (minimal preserve-versions)
 
-If you have enabled the `[chengyu]` repository, run a full system upgrade. Pacman upgrades the desktop, runtime, installed suite metapackage, and other available package updates in one transaction.
+If you have enabled the `[chengyu]` repository, run a full system upgrade. Pacman upgrades the desktop, runtime, applications, and installed suite metapackage in one transaction.
 
 ```bash
 sudo pacman -Syu
 ```
 
-> [!IMPORTANT]
-> Distinguish **clean first install** from **minimal preserve-versions upgrade**: passing all 13 `./chengyu-*.pkg.tar.zst` archives to `sudo pacman -U` will downgrade newer locally built packages (for example, `chengyu-plasma-systemmonitor 6.8.3-4` down to `6.8.3-3`). On an existing host, include only the updated packages in the transaction (2 packages, or 3 packages when `chengyu-suite` is already installed) so newer custom packages are preserved untouched.
+For a manual upgrade, download the desktop, runtime, and seven updated application archives listed below from the `v2.0.0` release, along with their `.sig` files, `SHA256SUMS`, and `SHA256SUMS.sig`. Keep your installed versions of Dolphin, Gwenview, and the optional Fcitx 5 XCB add-on. If you already have the same or a newer version of an updated application, omit that archive. If `chengyu-suite` is installed, also download the new metapackage and its `.sig` file. The metapackage requires exact desktop and runtime versions and accepts applications at or above their minimum required versions.
 
-For a manual minimal upgrade, download desktop `1.2.8-1`, runtime `6.8.3-34`, their `.sig` files, `SHA256SUMS`, and `SHA256SUMS.sig` from the `v1.2.8` release. If an older `chengyu-suite` is installed on the host, you must also download `chengyu-suite-1.2.8-1-any.pkg.tar.zst` and its `.sig` file (3 packages total). Otherwise install desktop and runtime together. Because `chengyu-suite` pins exact desktop and runtime versions while allowing newer builds of suite applications (`>=`), both the 2-package and 3-package transactions preserve newer custom packages such as `chengyu-plasma-systemmonitor 6.8.3-4`. Upgrade all selected packages in one transaction. The base `SHA256SUMS` covers the release packages and source records. Verify the metapackage with its detached signature. If your system needs to trust the release key, follow the key import steps under [First install (clean system)](#first-install-clean-system).
+Use the commands below to verify the release manifest and package signatures, then install the selected packages in one transaction. Verify the metapackage using its detached signature. If your system needs to trust the release key, follow the key import steps under [First install (clean system)](#first-install-clean-system).
 
 ```bash
 (
   packages=(
-    ./chengyu-desktop-1.2.8-1-x86_64.pkg.tar.zst
-    ./chengyu-runtime-6.8.3-34-x86_64.pkg.tar.zst
+    ./chengyu-desktop-2.0.0-1-x86_64.pkg.tar.zst
+    ./chengyu-runtime-6.8.3-35-x86_64.pkg.tar.zst
+    ./chengyu-konsole-26.08.3-4-x86_64.pkg.tar.zst
+    ./chengyu-krdp-6.8.3-3-x86_64.pkg.tar.zst
+    ./chengyu-kup-6.8.3-3-x86_64.pkg.tar.zst
+    ./chengyu-okular-26.08.3-5-x86_64.pkg.tar.zst
+    ./chengyu-partitionmanager-26.08.3-3-x86_64.pkg.tar.zst
+    ./chengyu-plasma-systemmonitor-6.8.3-5-x86_64.pkg.tar.zst
+    ./chengyu-spectacle-6.8.3-3-x86_64.pkg.tar.zst
   )
   if pacman -Q chengyu-suite >/dev/null 2>&1; then
-    packages+=(./chengyu-suite-1.2.8-1-any.pkg.tar.zst)
+    packages+=(./chengyu-suite-2.0.0-1-any.pkg.tar.zst)
   fi
   sudo pacman-key --verify SHA256SUMS.sig SHA256SUMS || exit 1
   sha256sum -c --ignore-missing SHA256SUMS || exit 1

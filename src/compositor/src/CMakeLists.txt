@@ -420,7 +420,8 @@ ecm_qt_declare_logging_category(kwin
     CATEGORY_NAME kwin_output_config
 )
 
-add_executable(kwin_wayland main_wayland.cpp ../../common/settings/themepreviewwatcher.h)
+add_executable(kwin_wayland main_wayland.cpp ../../common/settings/themepreviewwatcher.h
+    ../../common/glass/glassprofilewatcher.cpp ../../common/glass/glassprofilewatcher.h)
 
 if(TARGET PkgConfig::libsystemd)
     ecm_qt_declare_logging_category(kwin_wayland

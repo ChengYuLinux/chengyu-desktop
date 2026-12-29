@@ -3,6 +3,7 @@
 #pragma once
 
 #include "theme.h"
+#include "../settings/panelappearance.h"
 
 #include <KConfigGroup>
 #include <KConfigWatcher>
@@ -25,7 +26,8 @@ inline QString plasmaTheme()
 
 inline bool glassEnabled()
 {
-    return !isSession() || isCompatibleGlassTheme(plasmaTheme());
+    return !isSession() || (isCompatibleGlassTheme(plasmaTheme())
+        && liveGlassProfile().value(QStringLiteral("material"), 0).toInt() != 3);
 }
 
 inline bool highContrastColorScheme()
@@ -39,7 +41,8 @@ inline bool highContrastColorScheme()
 
 inline bool liquidMaterialEnabled(QStringView theme)
 {
-    return liquidEdgeConfigured() && isLiquidEdgeTheme(theme) && !highContrastColorScheme();
+    return liquidEdgeConfigured() && isLiquidEdgeTheme(theme) && !highContrastColorScheme()
+        && liveGlassProfile().value(QStringLiteral("material"), 0).toInt() == 0;
 }
 
 struct InlineGlassMaterial {
@@ -74,6 +77,10 @@ inline const InlineGlassMaterial &inlineGlassMaterial()
         }
     };
     static State state;
+    if (!liveGlassProfile().isEmpty()) {
+        const auto name = plasmaTheme();
+        state.material = {liquidMaterialEnabled(name), isMacTahoeGlass(name)};
+    }
     return state.material;
 }
 
@@ -156,9 +163,31 @@ inline const ChromeMaterial &chromeMaterial()
 }
 
 // Composite a white reflection over a local fill, leaving the window backdrop untouched.
+inline qreal adjustedGlassOpacity(qreal fallback)
+{
+    const auto profile = liveGlassProfile();
+    if (profile.isEmpty()) {
+        return fallback;
+    }
+    if (profile.value(QStringLiteral("material")).toInt() == 3) {
+        return 1;
+    }
+    const qreal tint = profile.value(QStringLiteral("tint")).toReal() / 100;
+    const qreal minimum = profile.value(QStringLiteral("backing"), 48).toReal() / 100;
+    const qreal alpha = minimum + (1 - minimum) * tint;
+    return profile.value(QStringLiteral("material")).toInt() == 2 ? alpha + (1 - alpha) * 0.44 : alpha;
+}
+
+inline qreal glassSheenStrength()
+{
+    const qreal fallback = chromeMaterial().liquidEdgeHighlight;
+    const auto profile = liveGlassProfile();
+    return profile.isEmpty() ? fallback : fallback * profile.value(QStringLiteral("highlight")).toReal() / 50;
+}
+
 inline QColor glassSheen(const QColor &fill)
 {
-    const auto strength = chromeMaterial().liquidEdgeHighlight;
+    const auto strength = glassSheenStrength();
     const qreal base = fill.alphaF() * (1 - strength);
     const qreal alpha = base + strength;
     if (alpha <= 0) {
@@ -172,8 +201,8 @@ inline QColor glassSheen(const QColor &fill)
 inline QColor glassTint(bool light = false)
 {
     const auto &chrome = chromeMaterial();
-    auto color = light ? chrome.lightTint : chrome.darkTint;
-    color.setAlphaF(chrome.opacity);
+    auto color = liveGlassProfile().value(QStringLiteral("baseColor"), light ? chrome.lightTint : chrome.darkTint).value<QColor>();
+    color.setAlphaF(adjustedGlassOpacity(chrome.opacity));
     return color;
 }
 
@@ -187,7 +216,7 @@ inline QColor paletteGlassTint(const QPalette &palette)
 inline QColor glassDialogTint(bool light)
 {
     auto color = glassTint(light);
-    color.setAlphaF(chromeMaterial().dialogOpacity);
+    color.setAlphaF(adjustedGlassOpacity(chromeMaterial().dialogOpacity));
     return color;
 }
 
@@ -195,12 +224,12 @@ inline QColor popupTint(QColor surface)
 {
     // A solid fallback remains solid when the compositor cannot blur behind it.
     if (surface.alphaF() < 1) {
-        surface.setAlphaF(isMacTahoeGlass(plasmaTheme()) ? 0.86 : chromeMaterial().popupOpacity);
+        surface.setAlphaF(isMacTahoeGlass(plasmaTheme()) ? 0.86 : adjustedGlassOpacity(chromeMaterial().popupOpacity));
     }
     return surface;
 }
 
-inline QColor glassForeground(bool light = false)
+inline QColor legacyGlassForeground(bool light)
 {
     const auto readForeground = [](bool lighter) {
         const auto path = appearanceFile(u"glass.ini");
@@ -216,6 +245,11 @@ inline QColor glassForeground(bool light = false)
     static const QColor darkForeground = readForeground(false);
     static const QColor lightForeground = readForeground(true);
     return light ? lightForeground : darkForeground;
+}
+
+inline QColor glassForeground(bool light = false)
+{
+    return liveGlassProfile().value(QStringLiteral("textColor"), legacyGlassForeground(light)).value<QColor>();
 }
 
 inline QColor surfaceEdge(const QColor &surface, bool divider = false)

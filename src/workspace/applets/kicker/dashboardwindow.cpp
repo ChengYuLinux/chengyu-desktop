@@ -6,6 +6,10 @@
 
 #include "dashboardwindow.h"
 
+#include "../../../common/glass/bluravailability.h"
+#include "../../../common/glass/glassprofilewatcher.h"
+#include "../../../common/glass/material.h"
+
 #include <QCoreApplication>
 #include <QIcon>
 #include <QScreen>
@@ -27,6 +31,10 @@ DashboardWindow::DashboardWindow(QQuickItem *parent)
     setIcon(QIcon::fromTheme(QStringLiteral("plasma")));
 
     connect(&m_theme, &Plasma::Theme::themeChanged, this, &DashboardWindow::updateTheme);
+    if (Chengyu::isSession()) {
+        connect(Chengyu::GlassProfileWatcher::instance(), &Chengyu::GlassProfileWatcher::changed, this, &DashboardWindow::updateTheme);
+        connect(Chengyu::BlurAvailability::instance(), &Chengyu::BlurAvailability::changed, this, &DashboardWindow::updateTheme);
+    }
 
     // this takes care of SkipSwitcher and SkipTaskbar
     PlasmaShellWaylandIntegration::get(this);
@@ -191,9 +199,30 @@ void DashboardWindow::keyPressEvent(QKeyEvent *e)
     QQuickWindow::keyPressEvent(e);
 }
 
+QVariantMap DashboardWindow::glassProfile() const
+{
+    return Chengyu::isSession() && Chengyu::isGlass(Chengyu::plasmaTheme()) ? Chengyu::liveGlassProfile() : QVariantMap{};
+}
+
+QColor DashboardWindow::glassTint() const
+{
+    const auto &tints = Chengyu::chromeMaterial();
+    return Chengyu::plasmaTheme() == u"chengyu-light-glass" ? tints.lightTint : tints.darkTint;
+}
+
+bool DashboardWindow::glassBlurAvailable() const
+{
+    return Chengyu::BlurAvailability::instance()->available();
+}
+
 void DashboardWindow::updateTheme()
 {
-    KWindowEffects::enableBlurBehind(this, true);
+    const auto profile = glassProfile();
+    const bool blur = profile.isEmpty() ? !Chengyu::isSession()
+        : glassBlurAvailable() && profile.value(QStringLiteral("material")).toInt() != 3
+            && profile.value(QStringLiteral("blur")).toInt() > 0;
+    KWindowEffects::enableBlurBehind(this, blur);
+    Q_EMIT glassAppearanceChanged();
 }
 
 void DashboardWindow::visualParentWindowChanged(QQuickWindow *window)
