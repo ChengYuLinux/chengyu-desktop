@@ -149,7 +149,7 @@ inline void drawGlassMenuItem(QStyle *style, const QStyleOptionMenuItem &origina
         item.checkType = QStyleOptionMenuItem::NotCheckable;
         item.checked = false;
     }
-    const bool outline = automatic && surface.alpha() < 255 && !(item.state & QStyle::State_Selected)
+    const bool outline = automatic && surface.alpha() < 255
         && (item.menuItemType == QStyleOptionMenuItem::Normal || item.menuItemType == QStyleOptionMenuItem::SubMenu)
         && !item.text.isEmpty() && !item.rect.isEmpty();
     if (outline) {
