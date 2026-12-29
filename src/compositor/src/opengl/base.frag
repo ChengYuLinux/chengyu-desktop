@@ -54,15 +54,6 @@ uniform vec4 glassPaper;
 uniform vec3 glassTargetLuminance;
 uniform vec2 surfaceTexelSize;
 
-vec4 glassInTargetEncoding(vec4 source)
-{
-#if TRAIT_TRANSFORM_COLORSPACE
-    return nitsToDestinationEncoding(sourceEncodingToNitsInDestinationColorspace(source));
-#else
-    return source;
-#endif
-}
-
 float glassLuminance(vec3 targetRgb)
 {
     vec3 nits = encodingToNits(vec4(targetRgb, 1.0), destinationNamedTransferFunction,
@@ -80,23 +71,10 @@ vec3 glassChooseInk(float paperLuminance, float whiteLuminance, float blackLumin
     return vec3(glassContrastRatio(paperLuminance, whiteLuminance) > glassContrastRatio(paperLuminance, blackLuminance) ? 1.0 : 0.0);
 }
 
-vec3 glassReadableInk(vec4 base, vec3 backdrop)
-{
-    vec3 paper = glassInTargetEncoding(base).rgb + backdrop * (1.0 - base.a);
-    float paperLuminance = glassLuminance(paper);
-    float inkLuminance = glassLuminance(glassInTargetEncoding(vec4(glassInk, 1.0)).rgb);
-    if (glassContrastRatio(paperLuminance, inkLuminance) >= 4.5) {
-        return glassInk;
-    }
-    return glassChooseInk(paperLuminance,
-                          glassLuminance(glassInTargetEncoding(vec4(1.0)).rgb),
-                          glassLuminance(glassInTargetEncoding(vec4(0.0, 0.0, 0.0, 1.0)).rgb));
-}
-
 // Simulate the same operations as the rendering path below before GL's
 // premultiplied source-over blend. In particular modulation precedes tone
 // mapping when the destination is HDR or otherwise changes color space.
-vec3 glassDecorationPixel(vec4 source, vec3 backdrop)
+vec3 glassCompositedPixel(vec4 source, vec3 backdrop)
 {
 #if TRAIT_TRANSFORM_COLORSPACE
     source = encodingToNits(source, sourceNamedTransferFunction, sourceTransferFunctionParams.x, sourceTransferFunctionParams.y);
@@ -115,23 +93,23 @@ vec3 glassDecorationPixel(vec4 source, vec3 backdrop)
     return source.rgb + backdrop * (1.0 - source.a);
 }
 
-float glassDecorationPenLuminance(vec3 pen, vec4 base, vec3 backdrop)
+float glassPenLuminance(vec3 pen, vec4 base, vec3 backdrop)
 {
     vec4 fullPen = vec4(pen * glassInkAlpha + base.rgb * (1.0 - glassInkAlpha),
                         glassInkAlpha + base.a * (1.0 - glassInkAlpha));
-    return glassLuminance(glassDecorationPixel(fullPen, backdrop));
+    return glassLuminance(glassCompositedPixel(fullPen, backdrop));
 }
 
-vec3 glassDecorationReadableInk(vec4 base, vec3 backdrop)
+vec3 glassReadableInk(vec4 base, vec3 backdrop)
 {
-    float paperLuminance = glassLuminance(glassDecorationPixel(base, backdrop));
-    float inkLuminance = glassDecorationPenLuminance(glassInk, base, backdrop);
+    float paperLuminance = glassLuminance(glassCompositedPixel(base, backdrop));
+    float inkLuminance = glassPenLuminance(glassInk, base, backdrop);
     if (glassContrastRatio(paperLuminance, inkLuminance) >= 4.5) {
         return glassInk;
     }
     return glassChooseInk(paperLuminance,
-                          glassDecorationPenLuminance(vec3(1.0), base, backdrop),
-                          glassDecorationPenLuminance(vec3(0.0), base, backdrop));
+                          glassPenLuminance(vec3(1.0), base, backdrop),
+                          glassPenLuminance(vec3(0.0), base, backdrop));
 }
 #endif
 
@@ -152,7 +130,7 @@ void main(void)
             vec4 base = texture(glassBacking, texcoord0);
             float coverage = clamp((result.a - base.a) / max(1.0 - base.a, 0.001), 0.0, 1.0);
             if (coverage > 0.0 && base.a < 0.999) {
-                vec3 ink = glassDecorationReadableInk(base, texture(glassBackdrop, backdropPixel * glassBackdropTexelSize).rgb);
+                vec3 ink = glassReadableInk(base, texture(glassBackdrop, backdropPixel * glassBackdropTexelSize).rgb);
                 if (any(notEqual(ink, glassInk))) {
                     result.rgb = clamp(result.rgb + (ink - glassInk) * coverage, vec3(0.0), vec3(result.a));
                 }

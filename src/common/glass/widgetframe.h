@@ -6,9 +6,12 @@
 
 #include <KWindowEffects>
 #include <QGuiApplication>
+#include <QImage>
 #include <QPainter>
 #include <QPainterPath>
 #include <QStyleOption>
+#include <QtMath>
+#include <utility>
 
 namespace Chengyu
 {
@@ -57,6 +60,59 @@ inline QColor glassPopupWidgetTint(bool blurAvailable = true)
     return tint;
 }
 
+// Ask the effective style to place the text, then isolate its pixels without
+// reimplementing menu geometry, mnemonics, icons or shortcut alignment.
+inline void drawGlassMenuTextOutline(QStyle *style, const QStyleOptionMenuItem &item, QPainter *painter,
+                                     const QWidget *widget, const QColor &ink)
+{
+    const qreal scale = painter->device()->devicePixelRatioF();
+    const QSizeF rasterSize = QSizeF(item.rect.size()) * scale;
+    if (scale <= 0 || rasterSize.width() <= 0 || rasterSize.height() <= 0
+        || rasterSize.width() > 4096 || rasterSize.height() > 4096
+        || rasterSize.width() * rasterSize.height() > 4 * 1024 * 1024) {
+        return;
+    }
+    const QSize pixels(qCeil(rasterSize.width()), qCeil(rasterSize.height()));
+    QImage text(pixels, QImage::Format_ARGB32_Premultiplied);
+    QImage blank(pixels, QImage::Format_ARGB32_Premultiplied);
+    if (text.isNull() || blank.isNull()) {
+        return;
+    }
+    text.setDevicePixelRatio(scale);
+    blank.setDevicePixelRatio(scale);
+    text.fill(Qt::transparent);
+    blank.fill(Qt::transparent);
+    auto empty = item;
+    empty.text.clear();
+    for (const auto &[image, option] : {std::pair{&text, &item}, std::pair{&blank, static_cast<const QStyleOptionMenuItem *>(&empty)}}) {
+        QPainter buffer(image);
+        buffer.setRenderHints(painter->renderHints());
+        buffer.translate(-item.rect.topLeft());
+        style->drawControl(QStyle::CE_MenuItem, option, &buffer, widget);
+    }
+    const QColor edge = contrastingForeground(Qt::black, ink);
+    for (int y = 0; y < pixels.height(); ++y) {
+        auto *out = reinterpret_cast<QRgb *>(text.scanLine(y));
+        const auto *background = reinterpret_cast<const QRgb *>(blank.constScanLine(y));
+        for (int x = 0; x < pixels.width(); ++x) {
+            const int alpha = qMax(qMax(qAbs(qRed(out[x]) - qRed(background[x])), qAbs(qGreen(out[x]) - qGreen(background[x]))),
+                                   qMax(qAbs(qBlue(out[x]) - qBlue(background[x])), qAbs(qAlpha(out[x]) - qAlpha(background[x]))));
+            out[x] = qPremultiply(qRgba(edge.red(), edge.green(), edge.blue(), alpha));
+        }
+    }
+    painter->save();
+    painter->setClipRect(item.rect, Qt::IntersectClip);
+    const qreal pixel = 1.0 / scale;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            if (x || y) {
+                painter->drawImage(QPointF(item.rect.topLeft()) + QPointF(x * pixel, y * pixel), text);
+            }
+        }
+    }
+    painter->restore();
+}
+
 inline void drawGlassMenuItem(QStyle *style, const QStyleOptionMenuItem &original, QPainter *painter,
                              const QWidget *widget, const QColor &surface, bool windowMenu = false)
 {
@@ -93,6 +149,12 @@ inline void drawGlassMenuItem(QStyle *style, const QStyleOptionMenuItem &origina
         item.checkType = QStyleOptionMenuItem::NotCheckable;
         item.checked = false;
     }
+    const bool outline = automatic && surface.alpha() < 255 && !(item.state & QStyle::State_Selected)
+        && (item.menuItemType == QStyleOptionMenuItem::Normal || item.menuItemType == QStyleOptionMenuItem::SubMenu)
+        && !item.text.isEmpty() && !item.rect.isEmpty();
+    if (outline) {
+        drawGlassMenuTextOutline(style, item, painter, widget, item.state & QStyle::State_Enabled ? ink : disabled);
+    }
     style->drawControl(QStyle::CE_MenuItem, &item, painter, widget);
     if (indicator && checked) {
         const int size = style->pixelMetric(QStyle::PM_SmallIconSize, &item, widget);
@@ -106,11 +168,27 @@ inline void drawGlassMenuItem(QStyle *style, const QStyleOptionMenuItem &origina
     if (customShortcut) {
         painter->save();
         painter->setFont(item.font);
-        painter->setPen(foreground(profile.value(QStringLiteral("shortcutColor")).value<QColor>()));
+        const auto shortcutInk = foreground(profile.value(QStringLiteral("shortcutColor")).value<QColor>());
         const auto alignment = item.direction == Qt::RightToLeft ? Qt::AlignLeft : Qt::AlignRight;
         const int margin = style->pixelMetric(QStyle::PM_SmallIconSize, &item, widget) + 6;
-        painter->drawText(item.rect.adjusted(margin, 0, -margin, 0), alignment | Qt::AlignVCenter,
-                          original.text.mid(tab + 1));
+        const auto bounds = item.rect.adjusted(margin, 0, -margin, 0);
+        const auto shortcut = original.text.mid(tab + 1);
+        if (outline) {
+            painter->setPen(contrastingForeground(Qt::black, shortcutInk));
+            const qreal pixel = 1.0 / painter->device()->devicePixelRatioF();
+            for (int y = -1; y <= 1; ++y) {
+                for (int x = -1; x <= 1; ++x) {
+                    if (x || y) {
+                        painter->save();
+                        painter->translate(x * pixel, y * pixel);
+                        painter->drawText(bounds, alignment | Qt::AlignVCenter, shortcut);
+                        painter->restore();
+                    }
+                }
+            }
+        }
+        painter->setPen(shortcutInk);
+        painter->drawText(bounds, alignment | Qt::AlignVCenter, shortcut);
         painter->restore();
     }
 }

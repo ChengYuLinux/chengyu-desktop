@@ -1422,7 +1422,7 @@ void BlurEffect::blur(const RenderTarget &renderTarget, const RenderViewport &vi
     };
     const auto *output = m_currentView ? m_currentView->backendOutput() : nullptr;
     const bool hdrTarget = (output && output->highDynamicRange()) || encodesHdr(*renderTarget.colorDescription());
-    const auto *surface = profile && opacity == 1 && !hdrTarget ? windowItem->surfaceItem() : nullptr;
+    const auto *surface = profile && !hdrTarget ? windowItem->surfaceItem() : nullptr;
     if (surface && (!surface->hasAlphaChannel() || surface->colorDescription()->yuvCoefficients() != YUVMatrixCoefficients::Identity
                     || encodesHdr(*surface->colorDescription()))) {
         report("inactive: unsupported client surface");
